@@ -54,7 +54,7 @@ export function initBoard({ api, $, esc, ago, toast, agents, openAgent, upsert }
         <span class="spacer"></span>
         ${ps.length > 1 ? `<select data-board-project aria-label="Project"><option value="">Every project</option>${ps.map(([k, n]) => `<option value="${esc(k)}" ${k === project ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
         ${expandButton(dialog)}
-        <button class="small" data-board="close">Close</button>
+        <button class="small head-close" data-board="close" title="Close (Esc)">Close</button>
       </div>
       <div class="board-cols">
         ${BOARD_COLUMNS.map((c) => {

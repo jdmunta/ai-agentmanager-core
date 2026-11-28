@@ -75,7 +75,7 @@ export function initSystem({ api, $, esc, toast, openAgent, openPort }) {
   const row = (k, v) => (v ? `<tr><th>${esc(k)}</th><td>${v}</td></tr>` : '');
 
   function draw() {
-    if (!data) return `<div class="issues-head"><h2>OS</h2><span class="spacer"></span><button class="small" data-os="close">Close</button></div><p class="hint">${problem ? esc(problem) : 'Loading…'}</p>`;
+    if (!data) return `<div class="issues-head"><h2>OS</h2><span class="spacer"></span><button class="small head-close" data-os="close" title="Close (Esc)">Close</button></div><p class="hint">${problem ? esc(problem) : 'Loading…'}</p>`;
     const { host, cpu, memory: mem, disks, agents, processes, app, history, lanes } = data;
     const minutes = Math.max(1, Math.round((history.length * data.sampleSeconds) / 60));
     return `
@@ -85,7 +85,7 @@ export function initSystem({ api, $, esc, toast, openAgent, openPort }) {
         <span class="hint os-host">${esc(host.name)} · ${esc(host.os)}</span>
         <span class="spacer"></span>
         ${expandButton(dialog)}
-        <button class="small" data-os="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-os="close" title="Close (Esc)">Close</button>
       </div>
       ${problem ? `<p class="issues-problem">${esc(problem)}</p>` : ''}
       <div class="issues-scroll os-scroll">

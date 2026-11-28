@@ -167,7 +167,7 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
         <span class="spacer"></span>
         <button class="small" data-rv="refresh" title="Look again now, including GitHub">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-rv="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-rv="close" title="Close (Esc)">Close</button>
       </div>
       ${requested.length ? `<div class="issues-pickbar"><span>${requested.length} pull request${requested.length === 1 ? '' : 's'} where your review is requested.</span>
           <button class="small primary" data-rv="start" ${ticked.size && !busy ? '' : 'disabled'}>Review ${ticked.size || ''} with agents</button>

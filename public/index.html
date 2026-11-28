@@ -478,17 +478,21 @@
       <div id="value-body"></div>
     </dialog>
     <dialog id="understand-dialog" class="update-dialog readfirst-dialog" aria-label="Understanding check">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2 id="understand-title">Do you understand it?</h2>
       <div id="understand-body"></div>
       <div class="dialog-actions"><button type="button" class="small" data-us="make" title="Write new questions from its changes as they are now">New questions</button><button type="button" class="small" data-us="changes">Review changes</button><span class="spacer"></span><button type="button" class="small primary" data-us="close">Close</button></div>
     </dialog>
 
     <dialog id="glance-dialog" class="update-dialog readfirst-dialog" aria-label="At a glance">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2>At a glance</h2>
       <div id="glance-body"></div>
       <div class="dialog-actions"><button type="button" class="small" data-gl="calibration" title="Your guesses when you started agents, against what happened">Your calibration</button><button type="button" class="small" data-gl="night" title="Does merged work still hold on the latest main? Its recorded checks, run again">Night watch</button><span class="spacer"></span><button type="button" class="small primary" data-gl="close">Close</button></div>
     </dialog>
     <dialog id="readfirst-dialog" class="update-dialog readfirst-dialog" aria-label="Read first">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2>Read first</h2>
       <div id="readfirst-body"></div>
       <div class="dialog-actions"><span class="spacer"></span><button type="button" class="small primary" data-rf="close">Close</button></div>
@@ -579,7 +583,7 @@
     </dialog>
 
     <dialog id="built-dialog" class="doc-dialog">
-      <div class="doc-head"><h2 id="built-title"></h2><span class="spacer"></span><button type="button" id="built-close" class="small ghost">Close</button></div>
+      <div class="doc-head"><h2 id="built-title"></h2><span class="spacer"></span><button type="button" id="built-close" class="small ghost head-close" title="Close (Esc)">Close</button></div>
       <div id="built-body" class="built-body"></div>
     </dialog>
 
@@ -595,7 +599,7 @@
         <button type="button" id="doc-openapi" class="small" hidden title="The OpenAPI 3 spec of the API changes, as a YAML file for Swagger, Postman or your API docs">Download OpenAPI</button>
         <button type="button" id="doc-html" class="small" hidden title="One HTML file with every diagram: open it anywhere, attach it, or print it">Download .html</button>
         <button type="button" id="doc-print" class="small primary" title="Open a print-ready page (Save as PDF)">Print / PDF</button>
-        <button type="button" id="doc-close" class="small ghost">Close</button>
+        <button type="button" id="doc-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <p id="doc-meta" class="hint"></p>
       <article id="doc-body" class="md doc-body"></article>
@@ -611,7 +615,7 @@
           <option value="30" selected>Last 30 days</option>
           <option value="90">Last 90 days</option>
         </select>
-        <button type="button" id="import-close" class="small ghost">Close</button>
+        <button type="button" id="import-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div class="import-body">
         <p class="hint">Sessions you started with <code>claude</code> in a terminal, or in the Claude desktop app, on this machine. Each one you pick becomes an agent in the same folder that continues the same conversation, with the brief, inbox, PRs and usage tracked here.</p>
@@ -631,7 +635,7 @@
         <span class="spacer"></span>
         <button type="button" id="team-stop" class="small ghost" title="Close the team's agents; nothing is deleted">Stop team</button>
         <button type="button" id="team-delete" class="small ghost" title="Forget this team">Forget team</button>
-        <button type="button" id="team-close" class="small ghost">Close</button>
+        <button type="button" id="team-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div id="team-body" class="race-body team-body"></div>
     </dialog>
@@ -641,7 +645,7 @@
         <h2>MCP servers and tools</h2>
         <span class="spacer"></span>
         <span id="mcp-head" class="mcp-head"></span>
-        <button type="button" id="mcp-close" class="small ghost">Close</button>
+        <button type="button" id="mcp-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div id="mcp-body" class="needs-body mcp-body"></div>
     </dialog>
@@ -650,7 +654,7 @@
       <div class="doc-head">
         <h2 id="needs-title">Overview</h2>
         <span class="spacer"></span>
-        <button type="button" id="needs-close" class="small ghost">Close</button>
+        <button type="button" id="needs-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div id="needs-body" class="needs-body"></div>
     </dialog>
@@ -659,7 +663,7 @@
       <div class="doc-head">
         <h2 id="review-title">Review</h2>
         <span class="spacer"></span>
-        <button type="button" id="review-close" class="small ghost">Close</button>
+        <button type="button" id="review-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div id="review-body" class="review-body"></div>
     </dialog>
@@ -669,12 +673,14 @@
         <h2 id="race-title">Race</h2>
         <span class="spacer"></span>
         <button type="button" id="race-delete" class="small ghost" title="Forget this race (its agents stay)">Forget race</button>
-        <button type="button" id="race-close" class="small ghost">Close</button>
+        <button type="button" id="race-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div id="race-body" class="race-body"></div>
     </dialog>
 
     <dialog id="alerts-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form id="alerts-form" method="dialog" class="alerts-body">
         <h2>Alerts</h2>
         <p class="hint">Get a Slack message, a notification on the phone, or both, when an agent needs you. <b>Slack:</b> use a <b>Workflow Builder</b> webhook (<code>…/triggers/…</code>, with one Text variable named <code>text</code>), an app's <b>incoming webhook</b> (<code>…/services/…</code>), or a <b>bot token</b> and channel. Stored only on this computer.</p>
@@ -754,6 +760,8 @@
     </dialog>
 
     <dialog id="assistant-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form id="assistant-form" method="dialog" class="alerts-body">
         <h2>Assistant</h2>
         <p class="hint">An always-on Claude session that works on your behalf. Every few minutes it checks for new work with its own Jira, GitHub and Slack tools, and starts an agent for each new item, or passes news to the agent already on it. It never merges, approves, comments or sends messages as you.</p>
@@ -793,6 +801,8 @@
     </dialog>
 
     <dialog id="triggers-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form id="triggers-form" method="dialog" class="alerts-body">
         <h2>Triggers</h2>
         <p class="hint">Start agents from where the work is, with no model watching (no tokens spent on it). Agents started this way are marked <b>⚡ GitHub</b> or <b>⚡ webhook</b>.</p>
@@ -851,7 +861,7 @@
         <h2>Playbooks</h2>
         <span class="spacer"></span>
         <button type="button" id="pb-new" class="small">+ New playbook</button>
-        <button type="button" id="pb-close" class="small ghost">Close</button>
+        <button type="button" id="pb-close" class="small ghost head-close" title="Close (Esc)">Close</button>
       </div>
       <div class="race-body">
         <p class="hint">Saved requests you run again, in one or more projects (one agent each), by hand or on a schedule. Write <code>{{name}}</code> for a value you fill in when it runs.</p>
@@ -885,6 +895,8 @@
     </dialog>
 
     <dialog id="spend-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form id="spend-form" method="dialog" class="alerts-body">
         <h2>Results <select id="stats-days" class="inline-select"><option value="7">last 7 days</option><option value="30" selected>last 30 days</option><option value="90">last 90 days</option><option value="0">all time</option></select></h2>
         <div id="stats-body"></div>
@@ -925,6 +937,8 @@
     </dialog>
 
     <dialog id="weekly-dialog" class="update-dialog weekly-dialog" aria-label="Weekly summary">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <div class="issues-head"><h2>Summary</h2><div class="chips" role="tablist" id="weekly-tabs"></div></div>
       <div id="weekly-body"></div>
       <p id="weekly-note" class="hint"></p>
@@ -932,6 +946,8 @@
     </dialog>
 
     <dialog id="worklog-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form method="dialog" class="alerts-body">
         <h2>Work record <select id="worklog-days" class="inline-select"><option value="7">last 7 days</option><option value="30" selected>last 30 days</option><option value="90">last 90 days</option><option value="365">last year</option><option value="0">all time</option></select></h2>
         <div id="worklog-body"></div>
@@ -948,6 +964,8 @@
     </dialog>
 
     <dialog id="cleanup-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <form id="cleanup-form" method="dialog" class="alerts-body">
         <h2>Clean up old agents</h2>
         <p class="hint">Closing an agent ends its session; resume it any time. Deleting removes it from your list, with the worktree AI Agent Manager created (Claude's own transcripts stay). Never touched: agents marked <b>Keep</b>, agents working or setting up, and members of a team that is still going. Not deleted: agents with an open pull request, or with uncommitted changes or commits that aren't on any other branch.</p>
@@ -976,6 +994,8 @@
     </dialog>
 
     <dialog id="remote-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <div class="remote-body">
         <h2>Remote access</h2>
         <div id="remote-content">Loading…</div>
@@ -984,6 +1004,8 @@
     </dialog>
 
     <dialog id="accept-dialog" class="update-dialog accept-dialog" aria-label="What done means">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2 id="acc-title">What done means</h2>
       <div id="acc-body"></div>
       <div class="dialog-actions" id="acc-actions"></div>
@@ -994,18 +1016,24 @@
     </div>
 
     <dialog id="auto-dialog" class="update-dialog auto-dialog" aria-label="Without you">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2 id="auto-title">Without you</h2>
       <div id="auto-body"></div>
       <div class="dialog-actions"><button type="button" class="small primary" data-auto="close">Close</button></div>
     </dialog>
 
     <dialog id="proof-dialog" class="update-dialog proof-dialog" aria-label="Proof">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2 id="proof-title">Proof</h2>
       <div id="proof-body"></div>
       <div class="dialog-actions"><button type="button" class="small" data-proof="run" hidden>Run again here</button><span class="spacer"></span><button type="button" class="small primary" data-proof="close">Close</button></div>
     </dialog>
 
     <dialog id="timeline-dialog" class="update-dialog timeline-dialog" aria-label="Timeline">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2 id="timeline-title">Timeline</h2>
       <div id="timeline-body"></div>
       <div class="dialog-actions"><button type="button" class="small" data-timeline="copy" title="The timeline as Markdown, for a status update or a pull request">Copy as Markdown</button><span class="spacer"></span><button type="button" class="small primary" data-timeline="close">Close</button></div>
@@ -1018,6 +1046,8 @@
     </dialog>
 
     <dialog id="about-dialog" class="about-dialog">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
       <h2>AI Agent Manager</h2>
       <p class="hint">Run and track background coding agents, one per intent.</p>
       <dl id="about-list" class="about-list"></dl>
@@ -1165,7 +1195,7 @@
         </span>
         <button class="ghost small" data-open-files title="This computer's folders: send it a file from this device, or fetch one from it">Files</button>
         <button id="screen-off" class="ghost small" data-screen="off" title="No device can reach this computer's screen until you turn it on again here" hidden>Turn off</button>
-        <button class="ghost small" data-screen="close" title="Close (ends your connection to the screen)">Close</button>
+        <button class="ghost small head-close" data-screen="close" title="Close (ends your connection to the screen)">Close</button>
       </div>
       <div id="screen-clip" class="screen-clip" hidden>
         <textarea id="screen-clip-text" rows="2" aria-label="Text for the computer's clipboard, or fetched from it" placeholder="Text to put on the computer's clipboard. Or fetch what was copied there." autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
@@ -1182,7 +1212,7 @@
       <div class="files-head">
         <b>Files on this computer</b>
         <span class="spacer"></span>
-        <button id="files-close" class="ghost small">Close</button>
+        <button id="files-close" class="ghost small head-close" title="Close (Esc)">Close</button>
       </div>
       <div class="files-bar">
         <button id="files-up" class="ghost small" title="The folder above" aria-label="The folder above">↑</button>

@@ -178,7 +178,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
         ${modes}
         <span class="spacer"></span>
         ${expandButton(dialog)}
-        <button class="small" data-quality="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-quality="close" title="Close (Esc)">Close</button>
       </div>
       ${std.html()}`;
       return;
@@ -191,7 +191,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
         <span class="spacer"></span>
         <button class="small" data-quality="copy-record" title="Copy the track record as Markdown">Copy</button>
         ${expandButton(dialog)}
-        <button class="small" data-quality="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-quality="close" title="Close (Esc)">Close</button>
       </div>
       ${recordHtml()}`;
       return;
@@ -213,7 +213,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
         <span class="spacer"></span>
         <button class="small" data-quality="copy" title="Copy this period's report as Markdown">Copy report</button>
         ${expandButton(dialog)}
-        <button class="small" data-quality="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-quality="close" title="Close (Esc)">Close</button>
       </div>
       <p class="value-period"><b>${esc(p.label)}</b>${p.current ? ' <span class="hint">so far</span>' : ''} · ${t.prs} pull request${t.prs === 1 ? '' : 's'} from agents merged${t.unchecked ? ` · <span class="hint">${t.unchecked} not looked at yet</span>` : ''}</p>
       ${data.github ? '' : '<p class="hint">GitHub is not asked on this computer, so merged pull requests are listed but not looked at.</p>'}

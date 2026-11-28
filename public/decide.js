@@ -182,7 +182,7 @@ export function initDecide({ api, $, esc, ago, toast, openAgent, openRace, openP
         <div class="chips" role="tablist">${TABS.map(([k, label]) => `<button class="chip ${k === tab ? 'active' : ''}" role="tab" aria-selected="${k === tab}" data-decide-tab="${k}">${label}${count[k] ? ` <span class="count">${count[k]}</span>` : ''}</button>`).join('')}</div>
         <span class="spacer"></span>
         ${expandButton(dialog)}
-        <button class="small" data-decide="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-decide="close" title="Close (Esc)">Close</button>
       </div>
       ${!d ? '<p class="hint">Loading…</p>' : d.enabled === false ? '<p class="hint issues-empty">Decide is off. Turn it on with <code>"decide": { "enabled": true }</code> in config.json.</p>' : `<div class="issues-scroll decide-scroll">${{ waiting: waitingHtml, handled: handledHtml, standing: standingHtml, priority: priorityHtml, tradeoffs: tradeoffsHtml, lookback: lookbackHtml }[tab]()}</div>`}`;
   }

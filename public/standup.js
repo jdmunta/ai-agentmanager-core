@@ -272,7 +272,7 @@ export function initStandup({ api, $, esc, agents, needsFor, needCard, onNeed, t
     body.innerHTML = `
       <div class="standup-top"><b>Standup</b> <span class="hint">${esc(when)} · ${list.length} agent${list.length === 1 ? '' : 's'}</span><span class="spacer"></span>
         <button class="small" data-su="fresh" title="A new standup with what's happened since this one">↻ New</button>
-        <button class="small" data-su="close">Close</button></div>
+        <button class="small head-close" data-su="close" title="Close (Esc)">Close</button></div>
       <div class="standup-chips">${chips}</div>
       ${card}
       <div class="standup-controls">

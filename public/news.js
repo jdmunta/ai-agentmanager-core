@@ -90,7 +90,7 @@ export function initNews({ api, $, esc, ago, toast }) {
         <button class="small" data-news="refresh" ${data.refreshing || !data.enabled ? 'disabled' : ''} title="Read the release notes again now${s.summaries ? ' and summarize what is new' : ''}">${data.refreshing ? 'Refreshing…' : '↻ Refresh'}</button>
         ${s.search ? `<button class="small" data-news="search" ${data.refreshing || !data.enabled ? 'disabled' : ''} title="Also search the web now for the top 10 AI labs' latest releases (otherwise once every ${s.searchHours} hours). One Claude Code call that may only search and read the web">🔎 Search top labs</button>` : ''}
         ${expandButton(dialog)}
-        <button class="small" data-news="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-news="close" title="Close (Esc)">Close</button>
       </div>
       <p class="hint">The frontier labs' latest releases from the last ${esc(String(s.days ?? 30))} days, newest first${s.summaries ? ', each summarized by a model in a sentence or two' : ''}. Read from ${data.sources.map(source).join(', ')}${data.refreshedAt ? `; updated ${esc(ago(data.refreshedAt))}, again every ${esc(String(s.refreshHours))} hours` : ''}. Sources and timing: <code>"news"</code> in config.json.</p>
       ${!data.enabled

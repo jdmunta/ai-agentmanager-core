@@ -170,7 +170,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
         <span class="spacer"></span>
         <button class="small" data-bug="refresh" title="Look again (r)">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-bug="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-bug="close" title="Close (Esc)">Close</button>
       </div>
       ${data.running ? `<p class="hunt-running">Hunting now: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. Its findings come in when it's done.</p>` : ''}
       ${filter === 'hunts'
