@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.86.0 (2026-11-28)
+
+- **Pulse,** a thin strip under each agent in the agents list: what it did over the last 6 hours, now at the right. Green is working, blue waiting for you to say more, red with ticks needing you (a permission prompt, a question, a usage limit or a crash), empty off. Hovering shows each stretch's times and a summary (working 3h 36m, waiting for you 1h 36m, needs you 18m), which screen readers read too. The daemon records each change of state (a day of it, kept with the agent); time it was down shows as off. An agent off the whole time has no strip.
+
 ## 1.85.0 (2026-11-28)
 
 - **Close is a ✕ at the top right** of every view and panel (Architecture, Map, Today, Jira, Actions, Bugs, Reviews, Designs, Plan, Decide, Quality, News, Skills, Usage, OS, Board, Standup, Docs, Import, Team, Playbooks, Files, Screen and the others). On a phone it stays on the first line of the bar, however the bar's buttons wrap, so it is one tap away. Dialogs whose Close was only at the bottom (Glance, Read first, Alerts, Assistant, Triggers, Weekly summary, Work log, Clean up, About and the others) have a ✕ at the top right too, which does what their Close does. Hovering says Close (Esc); screen readers still read Close.

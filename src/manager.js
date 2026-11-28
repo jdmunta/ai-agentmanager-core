@@ -178,6 +178,7 @@ import { continuePrompt, findLimit } from './limits.js';
 import { runningClaude, scanClaudeSessions } from './sessions.js';
 import { builderAllowedTools, builderPrompt } from './builder.js';
 import { parseUpdate, stageOf, updatePrompt, withLink } from './announce.js';
+import { notePulse, pulseKind, pulseRestart, pulseView } from './pulse.js';
 import { DRIVE_DOCS, DRIVE_TOOLS, docUrl, driveHtml, drivePrompt, folderUrl, parseDrive } from './drive.js';
 import {
   bugFromRef,
@@ -433,6 +434,8 @@ export class AgentManager extends EventEmitter {
     // Project shortcuts ("cc" -> cloud-console), keyed by shortcut; every project gets one.
     store.data.projects ??= {};
     for (const agent of store.list()) this.registerProject(agent);
+    // The time the daemon was down shows as off in each agent's pulse (pulse.js).
+    for (const agent of store.list()) agent.pulse = pulseRestart(agent.pulse, Date.now());
 
     this.timer = setInterval(() => this.tick(), 1000);
     this.timer.unref();
@@ -505,6 +508,8 @@ export class AgentManager extends EventEmitter {
       questions: this.questionsView(agent),
       outbox: this.outbox.get(agent.id)?.length ?? 0,
       signIn: this.signInView(agent),
+      // What it was doing over the last hours (pulse.js): [[ms, kind], ...] or null.
+      pulse: pulseView(agent.pulse, Date.now()),
       runtime: {
         running: Boolean(rt?.pty),
         busy: Boolean(rt?.pty && rt.busy),
@@ -572,7 +577,12 @@ export class AgentManager extends EventEmitter {
   }
 
   changed(agent) {
-    this.emit('change', this.view(agent));
+    const v = this.view(agent);
+    // Its pulse (pulse.js): the state it is in from now, when that changed.
+    const t = Date.now();
+    agent.pulse = notePulse(agent.pulse, pulseKind(v), t);
+    v.pulse = pulseView(agent.pulse, t);
+    this.emit('change', v);
   }
 
   patch(id, fields) {
@@ -4990,6 +5000,8 @@ export class AgentManager extends EventEmitter {
   tick() {
     this.tickCount++;
     const t = Date.now();
+    // The daemon is up: a pulse saved from here on shows the agents' states lasting until now.
+    if (this.tickCount % 30 === 0) for (const a of this.store.list()) if (a.pulse) a.pulse.seen = t;
     for (const [id, rt] of this.runtimes) {
       if (rt.busy && t - rt.lastOutputAt > BUSY_IDLE_MS) {
         rt.busy = false;

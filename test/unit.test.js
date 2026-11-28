@@ -31,6 +31,8 @@ import { isText, languageOf, resolveInside } from '../src/studio.js';
 import { moveTranscript } from '../src/handoff.js';
 import { commentsMessage, parseBaseRef, prBase } from '../src/review.js';
 import { parseDiff } from '../public/review.js';
+import { pulseSegments, pulseStrip, spanText } from '../public/pulse.js';
+import { notePulse, pulseKind, pulseRestart, pulseView } from '../src/pulse.js';
 import { normalizeReview, parsePrUrl, recheckMessage, reviewDraft, reviewRows, reviewerPrompt, Reviews } from '../src/reviews.js';
 import { reviewerSpeech } from '../public/reviews.js';
 import { MAX_CLAIMS, claimsMarkdown, claimsPrompt, combineClaims, parseClaims, countsLine, inSources, missing as claimsMissing, specifics, totals as claimTotals, verdictOf } from '../src/claims.js';
@@ -8268,4 +8270,52 @@ test("a pull request's changes as a comment: names a model wrote can't format it
   assert.match(md, /  - new: `f7` in `a\.js:8`\n  - and 4 more functions/);
   assert.doesNotMatch(md, /`f8`/);
   assert.match(md, /- new: A\\_b → @\u200bteam \(writes\)/);
+});
+
+test("an agent's pulse: its states over the last hours, the daemon's downtime as off, and the strip drawn from them", () => {
+  const H = 3600e3;
+  const now = 1e12;
+  const at = (log) => log.map(([t, k]) => [(t - now) / H, k]);
+  // What its view says it is doing.
+  const run = (rt) => ({ status: 'running', runtime: { running: true, ...rt } });
+  assert.equal(pulseKind(run({ busy: true })), 'working');
+  assert.equal(pulseKind(run({ busy: false })), 'waiting');
+  assert.equal(pulseKind(run({ attention: 'permission' })), 'needs');
+  assert.equal(pulseKind(run({ limited: { kind: 'usage' } })), 'needs');
+  assert.equal(pulseKind({ status: 'error', runtime: { running: false } }), 'needs');
+  assert.equal(pulseKind({ status: 'preparing', runtime: { running: false } }), 'working');
+  assert.equal(pulseKind({ status: 'exited', runtime: { running: false } }), 'off');
+
+  // Only changes are kept, and nothing older than a day but the state the day opens on.
+  let p;
+  p = notePulse(p, 'working', now - 30 * H);
+  p = notePulse(p, 'waiting', now - 5 * H);
+  assert.equal(notePulse(p, 'waiting', now - 4 * H), p);
+  p = notePulse(p, 'needs', now - 3 * H);
+  p = notePulse(p, 'working', now - 2.9 * H);
+  assert.deepEqual(at(p.log), [[-30, 'working'], [-5, 'waiting'], [-3, 'needs'], [-2.9, 'working']]);
+  // A day on, the state the day opened on is the first kept.
+  p = notePulse(p, 'waiting', now + 22 * H);
+  assert.deepEqual(at(p.log), [[-2.9, 'working'], [22, 'waiting']]);
+
+  // The view: the last six hours, the first entry moved to where they start.
+  const v = pulseView({ log: [[now - 30 * H, 'working'], [now - 5 * H, 'waiting'], [now - 3 * H, 'needs'], [now - 2.9 * H, 'working']] }, now);
+  assert.deepEqual(at(v), [[-6, 'working'], [-5, 'waiting'], [-3, 'needs'], [-2.9, 'working']]);
+  assert.equal(pulseView(null, now), null);
+
+  // A daemon start: an agent last seen working was off from the last time the daemon was up.
+  const down = pulseRestart({ seen: now - H, log: [[now - 2 * H, 'working']] }, now);
+  assert.deepEqual(at(down.log), [[-2, 'working'], [-1, 'off']]);
+  const off = { seen: now - H, log: [[now - 2 * H, 'off']] };
+  assert.equal(pulseRestart(off, now), off);
+
+  // The strip: segments in proportion, a summary to read, and nothing when it was off throughout.
+  assert.deepEqual(pulseSegments(v, now).map((s) => [s.kind, (s.to - s.from) / H]), [['working', 1], ['waiting', 2], ['needs', 0.1], ['working', 2.9]]);
+  const html = pulseStrip(v, now);
+  assert.match(html, /aria-label="Last 6 hours: working 3h 54m, waiting for you 2h, needs you 6m"/);
+  assert.equal((html.match(/class="pulse-seg /g) ?? []).length, 4);
+  assert.match(pulseStrip([[now - H, 'working']], now), /^<div class="pulse"[^>]*><span class="pulse-seg pulse-off" style="flex-grow:18000000"><\/span><span class="pulse-seg pulse-working" style="flex-grow:3600000"/);
+  assert.equal(pulseStrip([[now - 10 * H, 'off']], now), '');
+  assert.equal(pulseStrip(null, now), '');
+  assert.deepEqual([spanText(40e3), spanText(25 * 60e3), spanText(60 * 60e3), spanText(95 * 60e3)], ['<1m', '25m', '1h', '1h 35m']);
 });

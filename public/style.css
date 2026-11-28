@@ -355,6 +355,12 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 .pill.waiting, .pill.planning { color: var(--accent); }
 .pill.preparing, .pill.exited { color: var(--yellow); }
 .pill.error, .pill.attention { color: var(--red); }
+/* The pulse strip under an agent (pulse.js): its last hours, now at the right. */
+.pulse { display: flex; height: 6px; margin-top: 6px; border-radius: 3px; overflow: hidden; background: var(--border); }
+.pulse-seg { min-width: 0; }
+.pulse-working { background: var(--green); }
+.pulse-waiting { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.pulse-needs { min-width: 3px; background: var(--red) repeating-linear-gradient(90deg, transparent 0 3px, rgba(0, 0, 0, .3) 3px 4px); }
 .pill.attention::before { animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 

@@ -3,6 +3,7 @@ import { FitAddon } from '/vendor/xterm-addon-fit/lib/addon-fit.mjs';
 import { marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import { touchScroll } from '/touchscroll.js';
+import { pulseStrip } from '/pulse.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initDropZone } from '/dropzone.js';
@@ -1297,6 +1298,7 @@ function agentItem(a, { project = false } = {}) {
         : ''}
       ${a.runtime.clients ? `<span title="terminals attached">◉ ${a.runtime.clients}</span>` : ''}
     </div>
+    ${pulseStrip(a.pulse)}
   </li>`;
 }
 
@@ -5841,3 +5843,4 @@ dock = initDock({ $, onDock: () => (columns.showPage(), closeMap()), onCloseAll:
 
 boot();
 setInterval(renderDetail, 30_000); // keep "x ago" labels fresh
+setInterval(renderList, 60_000); // and the pulse strips moving with the clock
