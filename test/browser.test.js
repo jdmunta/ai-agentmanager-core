@@ -583,6 +583,11 @@ test('design layers: from an agent to where its changes sit, out to the system, 
   await js(`document.getElementById('about-dialog').showModal()`);
   await js(`history.back()`);
   await until(`!document.getElementById('about-dialog').open`, 'Back closes a dialog');
+  // One closed by its own Close, then another opened just after: the step taken back off leaves the new one open.
+  for (const delay of [0, 2, 5, 9]) {
+    const stays = await js(`await new Promise((done) => { const a = document.getElementById('about-dialog'), b = document.getElementById('readfirst-dialog'); a.showModal(); setTimeout(() => { a.close(); setTimeout(() => { b.showModal(); setTimeout(() => { const ok = b.open; b.close(); setTimeout(() => done(ok), 100); }, 150); }, ${delay}); }, 30); })`);
+    assert.equal(stays, true, `opened ${delay} ms after another closed`);
+  }
   await js(`document.querySelector('#arch-btn').click()`);
   await until(`${crumbs} === 'System › src › lib' && document.querySelector('[data-map-layer="design"].active')`, 'Architecture again, where it was');
   // Out to the system: web uses what it changed, with an arrow to src.

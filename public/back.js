@@ -8,6 +8,7 @@ let next = 1;
 // The last one opened just closed itself: its entry goes, unless something opens at once (one
 // dialog opening another as it closes) and takes the entry over.
 let going = null;
+let backing = 0; // Backs of our own on the way: they close nothing
 
 const inPage = typeof window !== 'undefined';
 // The page's own address changes (an agent picked, a view's hash) keep the entry's place.
@@ -32,6 +33,7 @@ export function overPage(close) {
     if (i === open.length && history.state?.over === id)
       going = setTimeout(() => {
         going = null;
+        backing++;
         history.back();
       }, 0);
   };
@@ -40,6 +42,13 @@ export function overPage(close) {
 if (inPage)
   addEventListener('popstate', (e) => {
     const at = e.state?.over ?? 0;
+    if (backing) {
+      // Ours. Something opened while it was on the way gets its entry back on top.
+      backing--;
+      const top = open.at(-1);
+      if (top && top.id > at) history.pushState({ over: top.id }, '');
+      return;
+    }
     while (open.length && open.at(-1).id > at) open.pop().close();
   });
 
