@@ -398,7 +398,7 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
         : '<span class="map-legend"><span class="map-key solid"></span>changing <span class="map-key ring"></span>reading <span class="map-key red"></span>same file changed <span class="map-key dash"></span>reading what another changed</span>'}
       <span class="spacer"></span>
       <button class="small" data-map="refresh" title="Look again now (it refreshes every few seconds)">↻</button>
-      <button class="small" data-map="close" title="Back (Esc)">Close</button>`;
+      <button class="small head-close" data-map="close" title="Back (Esc)">Close</button>`;
     if (layer === 'bugs') return drawBugs();
     if (layer === 'speed') return drawSpeed();
     if (layer === 'logical') {

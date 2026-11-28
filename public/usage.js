@@ -63,11 +63,11 @@ export function initUsage({ api, $, esc, ago, toast }) {
   }
 
   function draw() {
-    if (!data) return (body.innerHTML = '<div class="issues-head"><h2>Usage</h2><span class="spacer"></span><button class="small" data-usage="close">Close</button></div><p class="hint">Loading…</p>');
+    if (!data) return (body.innerHTML = '<div class="issues-head"><h2>Usage</h2><span class="spacer"></span><button class="small head-close" data-usage="close" title="Close (Esc)">Close</button></div><p class="hint">Loading…</p>');
     const s = data.settings;
     const level = (name, v, off) => `<select data-usage-set="${name}" aria-label="${name}"><option value="off" ${v ? '' : 'selected'}>${off}</option>${[50, 60, 70, 75, 80, 85, 90, 95, 100].map((n) => `<option value="${n}" ${v === n ? 'selected' : ''}>${n}% used</option>`).join('')}${v && ![50, 60, 70, 75, 80, 85, 90, 95, 100].includes(v) ? `<option value="${v}" selected>${v}% used</option>` : ''}</select>`;
     body.innerHTML = `
-      <div class="issues-head"><h2>Usage</h2><span class="hint">What is used and left of each engine's plan limits</span><span class="spacer"></span><button class="small" data-usage="refresh" ${reading ? 'disabled' : ''} title="Take a reading now. Claude Code only reports its limits to a session that has had a reply, so this starts a short one that says one word on its smallest model (a very small amount of usage)">${reading ? 'Reading…' : '↻ Read now'}</button><button class="small" data-usage="close" title="Close (Esc)">Close</button></div>
+      <div class="issues-head"><h2>Usage</h2><span class="hint">What is used and left of each engine's plan limits</span><span class="spacer"></span><button class="small" data-usage="refresh" ${reading ? 'disabled' : ''} title="Take a reading now. Claude Code only reports its limits to a session that has had a reply, so this starts a short one that says one word on its smallest model (a very small amount of usage)">${reading ? 'Reading…' : '↻ Read now'}</button><button class="small head-close" data-usage="close" title="Close (Esc)">Close</button></div>
       <div class="issues-scroll usage-scroll">
         ${data.engines.map(engineHtml).join('') || '<p class="hint issues-empty">No engine is installed.</p>'}
         <div class="usage-settings">

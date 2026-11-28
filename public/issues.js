@@ -167,7 +167,7 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
         <button class="small" data-issues="copy" title="Copy this list as a Markdown table, to paste into Slack, Jira or a doc" ${rows.length ? '' : 'disabled'}>Copy</button>
         <button class="small" data-issues="refresh" title="Look again now">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-issues="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-issues="close" title="Close (Esc)">Close</button>
       </div>
       ${boxes
         ? `<div class="issues-pickbar">

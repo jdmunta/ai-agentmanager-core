@@ -87,9 +87,9 @@ export function initSkills({ api, $, esc, ago, md, toast, openAgent }) {
   }
 
   function draw() {
-    const head = `<div class="issues-head"><h2>Skills</h2><span class="hint">What Claude Code's agents know how to do here</span><span class="spacer"></span><button class="small" data-skills="check-all" title="Look at every repository skills came from for newer versions" ${busy ? 'disabled' : ''}>Check all</button><button class="small" data-skills="history" title="Who changed which skill, and when">History</button><button class="small" data-skills="refresh" title="Read again">↻</button><button class="small" data-skills="close" title="Close (Esc)">Close</button></div>`;
+    const head = `<div class="issues-head"><h2>Skills</h2><span class="hint">What Claude Code's agents know how to do here</span><span class="spacer"></span><button class="small" data-skills="check-all" title="Look at every repository skills came from for newer versions" ${busy ? 'disabled' : ''}>Check all</button><button class="small" data-skills="history" title="Who changed which skill, and when">History</button><button class="small" data-skills="refresh" title="Read again">↻</button><button class="small head-close" data-skills="close" title="Close (Esc)">Close</button></div>`;
     if (shown) {
-      body.innerHTML = `<div class="issues-head"><button class="small" data-skills="back">← Skills</button><h2>${esc(shown.name)}</h2><span class="spacer"></span><button class="small" data-skills="close">Close</button></div>
+      body.innerHTML = `<div class="issues-head"><button class="small" data-skills="back">← Skills</button><h2>${esc(shown.name)}</h2><span class="spacer"></span><button class="small head-close" data-skills="close" title="Close (Esc)">Close</button></div>
         <div class="issues-scroll skills-scroll">
           <p class="hint">${esc(shown.dir)}</p>
           <details class="skills-files"><summary>${shown.list.length} file${shown.list.length === 1 ? '' : 's'}${shown.scripts.length ? `, ${shown.scripts.length} of them script${shown.scripts.length === 1 ? '' : 's'}` : ''}</summary><ul>${shown.list.map((f) => `<li>${esc(f.path)} <span class="hint">${size(f.size)}${f.script ? ' · script' : ''}</span></li>`).join('')}</ul></details>
@@ -100,7 +100,7 @@ export function initSkills({ api, $, esc, ago, md, toast, openAgent }) {
     if (!data) return (body.innerHTML = `${head}<p class="hint">${problem ? esc(problem) : 'Loading…'}</p>`);
     if (history) {
       const what = { added: 'Added', replaced: 'Replaced', installed: 'Installed', updated: 'Updated', removed: 'Removed', fixed: 'Fixed paths', 'drift.dismissed': 'Dismissed an alert', 'proposal.dismissed': 'Dismissed a proposal' };
-      body.innerHTML = `<div class="issues-head"><button class="small" data-skills="history-close">← Skills</button><h2>Skills history</h2><span class="spacer"></span><button class="small" data-skills="close">Close</button></div>
+      body.innerHTML = `<div class="issues-head"><button class="small" data-skills="history-close">← Skills</button><h2>Skills history</h2><span class="spacer"></span><button class="small head-close" data-skills="close" title="Close (Esc)">Close</button></div>
         <div class="issues-scroll skills-scroll">${
           history.length
             ? `<table class="skills-history"><thead><tr><th>When</th><th>What</th><th>Skill</th><th>By</th></tr></thead><tbody>${history

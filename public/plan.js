@@ -191,7 +191,7 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
         <span class="spacer"></span>
         <button class="small" data-plan="refresh" title="Look again">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-plan="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-plan="close" title="Close (Esc)">Close</button>
       </div>
       <div class="issues-scroll plan-scroll">${tab === 'dates' ? datesHtml() : tab === 'decisions' ? decisionsHtml() : tab === 'runbooks' ? runbooks.html() : debtHtml()}</div>`;
   }

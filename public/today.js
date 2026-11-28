@@ -165,7 +165,7 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
         ${listenHtml('today', { title: 'Read the top of the list aloud', label: 'Listen' })}
         <button class="small" data-today="refresh" title="Look again (r)">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-today="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-today="close" title="Close (Esc)">Close</button>
       </div>
       ${dayHtml()}
       ${items.length

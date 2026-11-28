@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.85.0 (2026-11-28)
+
+- **Close is a ✕ at the top right** of every view and panel (Architecture, Map, Today, Jira, Actions, Bugs, Reviews, Designs, Plan, Decide, Quality, News, Skills, Usage, OS, Board, Standup, Docs, Import, Team, Playbooks, Files, Screen and the others). On a phone it stays on the first line of the bar, however the bar's buttons wrap, so it is one tap away. Dialogs whose Close was only at the bottom (Glance, Read first, Alerts, Assistant, Triggers, Weekly summary, Work log, Clean up, About and the others) have a ✕ at the top right too, which does what their Close does. Hovering says Close (Esc); screen readers still read Close.
+
 ## 1.84.0 (2026-11-28)
 
 - **What it changes,** on each pull request in **Land**: the features whose flow it changes (routes added or removed; functions changed, new or gone, with files and lines; callers) and the links between components that came, went or call other routes. It compares the pull request's head commit with where it branched from its target branch, both read from git, so the agent's uncommitted work is left out. **Post on the pull request** adds it as a comment, as you. See "Landing" in the [README](README.md).

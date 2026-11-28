@@ -283,6 +283,17 @@ const watchUi = initWatch({
   projectLabel: (a) => a.projectInfo?.name ?? 'Other',
   openAgent: (id) => (showTab('agents'), select(id), term.open(id)),
 });
+// The ✕ at the top of a dialog does what its Close at the bottom does, or what Escape does when it has none showing.
+document.addEventListener('click', (e) => {
+  const x = e.target.closest('[data-dialog-x]');
+  if (!x) return;
+  const d = x.closest('dialog');
+  const close = [...d.querySelectorAll('button')].find((b) => b !== x && b.textContent.trim() === 'Close' && b.offsetParent);
+  if (close) return close.click();
+  if (d.requestClose) return d.requestClose();
+  if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+});
+
 // Split screen: more groups beside the main panel, each with an agent's session (set up once the terminal is).
 let groupsUi = null;
 $('#watch-btn').onclick = () => (mapUi.isOpen() && mapUi.show(false), watchUi.show(!watchUi.isOpen()));

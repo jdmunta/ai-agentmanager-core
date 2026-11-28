@@ -117,7 +117,7 @@ export function initActions({ api, $, esc, ago, toast, openAgent, projects = () 
         ${['skipped', 'snoozed', 'done', 'removed'].includes(filter) && rows.length ? `<button class="small" data-act="back-all" title="Every one here back to open, undecided">Bring all ${rows.length} back</button>` : ''}
         <button class="small" data-act="refresh" title="Look again (r)">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-act="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-act="close" title="Close (Esc)">Close</button>
       </div>
       <p class="hint">What's asked of you in ${esc(from || 'Slack and meeting notes')}, found by the assistant on its checks. Decide on the left; <b>Discuss</b> talks one through with Claude. Questions put to you come with a drafted answer to edit, copy and send yourself. Keys: j/k move, a assign, s skip, z snooze, d done, x remove, o open again, c discuss, Enter opens the source, f bigger.</p>
       ${rows.length

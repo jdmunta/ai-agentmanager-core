@@ -103,7 +103,7 @@ export function initDesigns({ api, $, esc, ago, openAgent, openDoc, toast }) {
         <button class="small" data-designs="copy" title="Copy this list as Markdown, to paste into Slack, Jira or a doc" ${shown.length ? '' : 'disabled'}>Copy</button>
         <button class="small" data-designs="refresh" title="Look again now">↻</button>
         ${expandButton(dialog)}
-        <button class="small" data-designs="close" title="Close (Esc)">Close</button>
+        <button class="small head-close" data-designs="close" title="Close (Esc)">Close</button>
       </div>
       ${shown.length ? `<div class="designs-list">${shown.map(card).join('')}</div>` : `<p class="hint issues-empty">${esc(empty)}</p>`}`;
     if (focused) {
