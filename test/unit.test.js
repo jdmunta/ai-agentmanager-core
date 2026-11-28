@@ -32,6 +32,7 @@ import { moveTranscript } from '../src/handoff.js';
 import { commentsMessage, parseBaseRef, prBase } from '../src/review.js';
 import { parseDiff } from '../public/review.js';
 import { pulseSegments, pulseStrip, spanText } from '../public/pulse.js';
+import { drawChangeMap } from '../public/logical.js';
 import { notePulse, pulseKind, pulseRestart, pulseView } from '../src/pulse.js';
 import { normalizeReview, parsePrUrl, recheckMessage, reviewDraft, reviewRows, reviewerPrompt, Reviews } from '../src/reviews.js';
 import { reviewerSpeech } from '../public/reviews.js';
@@ -8319,3 +8320,30 @@ test("an agent's pulse: its states over the last hours, the daemon's downtime as
   assert.equal(pulseStrip(null, now), '');
   assert.deepEqual([spanText(40e3), spanText(25 * 60e3), spanText(60 * 60e3), spanText(95 * 60e3)], ['<1m', '25m', '1h', '1h 35m']);
 });
+
+test("a pull request's diagram: the components it touches, callers above, the links that came, went or call other routes", () => {
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const el = { clientWidth: 360, style: {}, innerHTML: '' };
+  const I = {
+    names: { 'c:web': 'Gallery UI', 'c:api': 'Photos API', 'x:files:': 'Files on disk', 'c:store': 'Photo <Store>' },
+    links: {
+      added: [{ from: 'c:api', to: 'x:files:', found: 'writes' }],
+      gone: [],
+      changed: [{ from: 'c:web', to: 'c:api', routes: { added: ['DELETE /api/photos/*'], gone: [] } }],
+    },
+    features: [{ steps: [{ file: 'a.py', name: 'f', comp: 'c:api', how: 'new' }, { file: 'a.py', name: 'g', comp: 'c:api', how: 'changed' }, { file: 's.py', name: 'h', comp: 'c:store', how: 'changed' }], callers: [{ file: 'w.js', name: 'k', comp: 'c:web', how: null }] }],
+  };
+  drawChangeMap(el, I, esc);
+  const top = (name) => Number(el.innerHTML.match(new RegExp(`top:(\\d+(?:\\.\\d+)?)px[^>]*title="${name}`))?.[1]);
+  // Callers above what they use; a component with only functions changed below them all.
+  assert.ok(top('Gallery UI') < top('Photos API') && top('Photos API') < top('Files on disk') && top('Files on disk') < top('Photo &#60;Store&#62;'));
+  assert.match(el.innerHTML, /change-arrow came/);
+  assert.match(el.innerHTML, /change-arrow routes[^]*\+ DELETE \/api\/photos\/\*/);
+  assert.match(el.innerHTML, /title="Photos API: 2 functions changed, new or gone"/);
+  assert.match(el.innerHTML, /Photo &#60;Store&#62;/, 'names escaped');
+  assert.ok(Number.parseInt(el.style.height) > 0);
+  // Nothing it touches: nothing drawn.
+  drawChangeMap(el, { links: { added: [], gone: [], changed: [] }, features: [] }, esc);
+  assert.equal(el.innerHTML, '');
+});
+

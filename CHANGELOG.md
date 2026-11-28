@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.87.0 (2026-11-28)
+
+- **A diagram in Land's What it changes:** the components the pull request touches, callers above what they use, with the links that came (green), went (dotted) or call other routes (yellow, the route named on the arrow), and the components whose functions changed outlined with how many. Components with only functions changed sit in a row below, so no arrow runs behind them. A legend under it; each arrow's full link on hover.
+- **Back stays in the app:** the browser's Back closes Map, Architecture or a dialog over the page, one at a time, instead of leaving the app. One closed by its own Close takes its step back off, so the next Back isn't wasted. Dialogs docked beside the page are left alone.
+
 ## 1.86.0 (2026-11-28)
 
 - **Pulse,** a thin strip under each agent in the agents list: what it did over the last 6 hours, now at the right. Green is working, blue waiting for you to say more, red with ticks needing you (a permission prompt, a question, a usage limit or a crash), empty off. Hovering shows each stretch's times and a summary (working 3h 36m, waiting for you 1h 36m, needs you 18m), which screen readers read too. The daemon records each change of state (a day of it, kept with the agent); time it was down shows as off. An agent off the whole time has no strip.

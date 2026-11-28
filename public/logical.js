@@ -64,7 +64,6 @@ export function mainEdges(V, all) {
   return { edges: drawn, hidden: V.edges.length - keep.length };
 }
 
-/** What changed in a feature, in a few words: "+1 route, 2 changed, 1 new". */
 /** A feature's change in a few words: "+1 route, 2 changed, 1 new". */
 export function featureChangeWords(f) {
   const n = (how) => f.steps.filter((s) => s.how === how).length + f.callers.filter((c) => c.how === how).length;
@@ -261,3 +260,54 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
   const head = (cls) => `<marker id="logical-head-${cls}" class="${cls}" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker>`;
   box.innerHTML = `<svg class="design-arrows logical-arrows" width="${W}" height="${height}"><defs>${['http', 'imports', 'ext', 'guessed'].map(head).join('')}</defs>${arrows}</svg>${tiles}`;
 }
+
+/**
+ * A change's diagram (Land's What it changes): the components it touches, callers above what they
+ * use, with the links that came (green), went (dotted) or call other routes (yellow, named on the
+ * arrow), and the components whose functions changed lit up. Drawn into `el` at its width.
+ */
+export function drawChangeMap(el, I, esc) {
+  const L = I?.links ?? { added: [], gone: [], changed: [] };
+  const edges = [...L.added.map((e) => ({ ...e, how: 'came' })), ...L.gone.map((e) => ({ ...e, how: 'went' })), ...L.changed.map((e) => ({ ...e, how: 'routes' }))];
+  // Functions changed, new or gone in each component (steps and callers of the features changed).
+  const touched = new Map();
+  for (const f of I?.features ?? []) for (const s of [...f.steps, ...f.callers]) if (s.comp && s.how) touched.set(s.comp, (touched.get(s.comp) ?? new Set()).add(`${s.file}#${s.name}`));
+  const ids = [...new Set([...edges.flatMap((e) => [e.from, e.to]), ...touched.keys()])];
+  if (!ids.length) return void (el.innerHTML = '');
+  const name = (id) => I.names?.[id] ?? String(id).replace(/^x:\w+:/, '').replace(/^c:/, '');
+  // Rows: each component one below the lowest that calls it (a loop stops at the components' count).
+  const rank = Object.fromEntries(ids.map((id) => [id, 0]));
+  for (let i = 0; i < ids.length; i++) for (const e of edges) if (e.from !== e.to && rank[e.to] <= rank[e.from]) rank[e.to] = Math.min(ids.length, rank[e.from] + 1);
+  // Components with only functions changed go below, so no arrow runs behind them.
+  const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
+  const last = Math.max(0, ...Object.values(rank)) + 1;
+  for (const id of ids) if (!linked.has(id)) rank[id] = last;
+  const W = el.clientWidth || 280;
+  const { pos, height } = layout(ids.map((id) => ({ id })), rank, W, 46, 54);
+  const routes = (r) => [...r.added.map((x) => `+ ${x}`), ...r.gone.map((x) => `− ${x}`)];
+  const word = { came: 'New link', went: 'Link gone', routes: 'Calls other routes' };
+  const arrows = edges
+    .filter((e) => e.from !== e.to)
+    .map((e, i) => {
+      const { d, at } = arrowPath(pos[e.from], pos[e.to]);
+      const r = e.how === 'routes' ? routes(e.routes) : [];
+      const tip = `${word[e.how]}: ${name(e.from)} → ${name(e.to)}${r.length ? `: ${r.join(', ')}` : e.found ? ` (${e.found})` : ''}`;
+      const [x, y] = at([0.5, 0.35, 0.65][i % 3]);
+      const cut = W < 500 ? 22 : 34;
+      const label = r.length ? `${r[0].length > cut ? `${r[0].slice(0, cut - 1)}…` : r[0]}${r.length > 1 ? ` +${r.length - 1}` : ''}` : '';
+      return `<path class="design-arrow change-arrow ${e.how}" d="${d}" marker-end="url(#change-head-${e.how})"><title>${esc(tip)}</title></path>${label ? `<text class="change-label" x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" dominant-baseline="middle">${esc(label)}</text>` : ''}`;
+    })
+    .join('');
+  const head = (how) => `<marker id="change-head-${how}" class="change-head ${how}" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker>`;
+  const tiles = ids
+    .map((id) => {
+      const p = pos[id];
+      const n = touched.get(id)?.size ?? 0;
+      return `<div class="design-box logical-box change-box ${id.startsWith('x:') ? 'external' : ''} ${n ? 'changed' : ''}" style="left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px" title="${esc(name(id))}${n ? `: ${n} function${n === 1 ? '' : 's'} changed, new or gone` : ''}">
+        <span class="design-name">${esc(name(id))}</span>${n ? `<span class="design-tags"><span class="design-tag changed">${n} changed</span></span>` : ''}</div>`;
+    })
+    .join('');
+  el.style.height = `${height}px`;
+  el.innerHTML = `<svg class="design-arrows" width="${W}" height="${height}" role="img" aria-label="${esc(`What it changes: ${edges.map((e) => `${word[e.how]}, ${name(e.from)} to ${name(e.to)}`).join('; ') || `functions changed in ${ids.map(name).join(', ')}`}`)}"><defs>${['came', 'went', 'routes'].map(head).join('')}</defs>${arrows}</svg>${tiles}`;
+}
+

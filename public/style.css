@@ -2325,4 +2325,21 @@ table.eval-items tr.eval-na td { color: var(--muted); }
 .drop-frame .drop-icon { font-size: 44px; color: var(--accent); }
 .land-impact { margin: 8px 0 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 8px; }
 .land-impact details > summary { cursor: pointer; }
+.land-diagram { position: relative; margin: 2px 0; }
+.land-diagram .change-box { cursor: default; padding: 6px 10px; justify-content: center; }
+.land-diagram .change-box .design-name { padding-right: 0; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-arrow { fill: none; stroke-width: 2; }
+.change-arrow.came { stroke: var(--green); }
+.change-arrow.went { stroke: var(--muted); stroke-dasharray: 2 5; }
+.change-arrow.routes { stroke: var(--yellow); }
+.change-head.came path { fill: var(--green); }
+.change-head.went path { fill: var(--muted); }
+.change-head.routes path { fill: var(--yellow); }
+.change-label { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.land-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; }
+.land-legend > span { white-space: nowrap; }
+.change-key { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--green); vertical-align: middle; }
+.change-key.went { border-top: 2px dotted var(--muted); }
+.change-key.routes { border-top-color: var(--yellow); }
+.change-key.box { width: 12px; height: 10px; border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .land-impact .logical-routes { margin: 4px 0 2px 14px; }
