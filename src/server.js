@@ -802,6 +802,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     }),
   );
   api.post('/agents/:id/plan', wrap((req) => manager.startPlanning(req.params.id)));
+  api.get('/agents/:id/plan-flow', wrap((req) => manager.planFlow(req.params.id)));
   api.post('/agents/:id/plan/approve', wrap((req) => manager.approvePlan(req.params.id, req.body?.note)));
   api.post('/agents/:id/plan/changes', wrap((req) => manager.requestPlanChanges(req.params.id, req.body?.note)));
   api.post('/agents/:id/plan/review', wrap((req) => manager.setPlanReview(req.params.id, req.body?.on === true)));
@@ -1459,6 +1460,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/layers', wrap((req) => manager.codeLayers(req.query.project ? String(req.query.project) : null, { agentId: req.query.agent ? String(req.query.agent) : null, at: req.query.focus ? null : req.query.at ? String(req.query.at) : '' })));
   api.get('/logical', wrap((req) => manager.logicalLayer(req.query.project ? String(req.query.project) : null, { agentId: req.query.agent ? String(req.query.agent) : null, feature: req.query.feature ? String(req.query.feature) : null })));
   api.post('/logical/describe', wrap((req) => manager.describeLogical(req.body?.project ? String(req.body.project) : null, { agentId: req.body?.agent ? String(req.body.agent) : null, feature: req.body?.feature ? String(req.body.feature) : null })));
+  // Architecture rules: set by you, not by an agent (archrules.js).
+  api.put('/logical/rules', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw Object.assign(new Error('Architecture rules are set by the person, not by an agent'), { status: 403 });
+    return manager.setArchRules(String(req.body?.project ?? ''), req.body?.rules);
+  }));
   api.post('/logical/request', wrap((req) => {
     const b = req.body ?? {};
     return manager.logicalRequest(b.project ? String(b.project) : null, { agentId: b.agent ? String(b.agent) : null, target: b.target, words: b.words, to: b.to ? String(b.to) : null, text: b.text ? String(b.text).slice(0, 20_000) : null, preview: b.preview === true });

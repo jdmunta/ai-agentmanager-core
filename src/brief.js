@@ -822,7 +822,7 @@ export const planPath = (agentId) => path.join(briefDir(agentId), PLAN_FILE);
 export const planReviewPrompt = (file) =>
   'The user reviews your implementation plan before you implement anything. First investigate as much as you need ' +
   `(reading code, docs and running read-only commands is fine), then write the plan to ${file} (Markdown) with these sections:\n` +
-  '# Plan: <short name>\n## Goal\n## Approach\n## Steps\nNumbered, each small enough to check.\n## Files to change\n' +
+  '# Plan: <short name>\n## Goal\n## Approach\n## Steps\nA task list ("- [ ]" each), each step small enough to check; once approved, tick each ("- [x]") as you finish it.\n## Files to change\n' +
   '## Tests and verification\n## Risks and open questions\n' +
   'Then stop and wait. Until a message starting with "Plan approved" arrives, do not edit, create or delete files in ' +
   'the repository, commit, or run commands that change anything. If a message starting with "Plan changes requested" ' +

@@ -183,7 +183,7 @@ export function reviewRows(views, requested = [], read = readReview) {
     taken.add(v.reviewing.url);
     const head = pr.head ?? null;
     rows.push({
-      pr: { url: v.reviewing.url, repo: v.reviewing.slug, number: v.reviewing.number, title: pr.title ?? v.reviewing.title ?? null, state: pr.state ?? null, isDraft: Boolean(pr.isDraft), checks: pr.checks ?? null, head },
+      pr: { url: v.reviewing.url, repo: v.reviewing.slug, number: v.reviewing.number, title: pr.title ?? v.reviewing.title ?? null, state: pr.state ?? null, isDraft: Boolean(pr.isDraft), checks: pr.checks ?? null, head, size: pr.size ?? null, parts: pr.parts ?? null },
       agent: { id: v.id, name: v.name, running: Boolean(v.runtime?.running), busy: Boolean(v.runtime?.busy) },
       review,
       updatedAt: got?.updatedAt ?? v.createdAt ?? null,

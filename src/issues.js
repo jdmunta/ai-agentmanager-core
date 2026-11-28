@@ -75,6 +75,33 @@ export function stageOf(v) {
   return { stage: 'working', note: v.runtime?.busy ? 'Agent working' : v.runtime?.running ? 'Agent idle' : 'Agent not running', pr };
 }
 
+const STEP = /^\s*(?:[-*]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.+?)\s*$/;
+
+/**
+ * A plan's steps as a list: [{ text, done }], from its "## Steps" section (numbered or "- [ ]"
+ * items), else from its "- [x]" / "- [ ]" items anywhere. Top-level items only; at most 40.
+ */
+export function planStepList(markdown) {
+  const lines = String(markdown ?? '').split('\n');
+  const at = lines.findIndex((l) => /^#{2,3}\s+(implementation\s+)?steps\b/i.test(l));
+  let section = [];
+  if (at >= 0) {
+    const end = lines.findIndex((l, i) => i > at && /^#{1,3}\s/.test(l));
+    section = lines.slice(at + 1, end < 0 ? lines.length : end);
+  }
+  const indent = (l) => l.match(/^\s*/)[0].length;
+  const take = (ls, needBox) => {
+    const items = ls.filter((l) => STEP.test(l) && (!needBox || /^\s*[-*]\s+\[[ xX]\]/.test(l)));
+    const top = Math.min(...items.map(indent));
+    return items.filter((l) => indent(l) === top).map((l) => {
+      const m = l.match(STEP);
+      return { text: m[2].replace(/\*\*|`/g, '').slice(0, 160), done: /[xX]/.test(m[1] ?? '') };
+    });
+  };
+  const steps = section.length ? take(section, false) : [];
+  return (steps.length ? steps : take(lines, true)).slice(0, 40);
+}
+
 /** A plan's steps: { done, total } from its "- [x]" and "- [ ]" items. */
 export function planSteps(markdown) {
   const items = String(markdown ?? '').match(/^\s*[-*]\s+\[[ xX]\]/gm) ?? [];

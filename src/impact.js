@@ -126,12 +126,19 @@ export function changeImpact(now, before, { notes = null } = {}) {
  * A pull request's changes at the level of features and components, as Markdown for a comment on
  * it: each feature with its routes and the functions changed, new or gone, then the links.
  */
-export function impactMarkdown(impact, { from = 'its base' } = {}) {
+export function impactMarkdown(impact, { from = 'its base', tests = null, broken = [] } = {}) {
   // Names written by a model: no Markdown of their own, and no @mention that would notify someone.
   const plain = (s) => String(s).replace(/[\\`*_[\]<>#|~]/g, (c) => `\\${c}`).replace(/@/g, '@\u200b');
   const name = (id) => plain(impact.names?.[id] ?? id);
   const code = (s) => `\`${String(s).replace(/`/g, "'")}\``;
   const out = [`### What this changes in the system`, '', `Features and the links between components, against ${from}. Read from the code by AI Agent Manager; no model wrote it.`, ''];
+  if (broken.length) {
+    out.push('**Breaks architecture rules**', '');
+    for (const b of broken) out.push(`- ${plain(b.fromName ?? name(b.from))} must not use ${plain(b.toName ?? name(b.to))}${b.why ? ` (${plain(b.why)})` : ''}: it adds this link`);
+    out.push('');
+  }
+  const untested = (tests?.untested ?? []).map((k) => impact.features.find((f) => f.key === k)?.name ?? k);
+  if (untested.length) out.push(`**No test reaches** ${untested.map(plain).join(', ')} (no test calls its routes or names its functions).`, '');
   if (impact.features.length) {
     out.push(`**Features** (${impact.featureCount})`, '');
     for (const f of impact.features) {

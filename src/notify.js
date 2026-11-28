@@ -238,11 +238,17 @@ export class Notifier {
       }
     }
     for (const g of a.conflicts ?? []) {
-      const k = `conflict:${g.agent.id}:${g.files.map((f) => f.file).join(',')}`;
+      const feats = g.features ?? [];
+      const k = `conflict:${g.agent.id}:${g.files.map((f) => f.file).join(',')}${feats.length ? `:${feats.map((f) => f.key).join(',')}` : ''}`;
       // Announce each pair once, from the agent that should rebase.
       if (g.mergeFirst !== a.id && !s.sent.has(k)) {
         s.sent.add(k);
-        this.send('conflict', a, `changes the same files as *${g.agent.name}*: ${g.files.slice(0, 3).map((f) => f.file).join(', ')}${g.files.length > 3 ? '…' : ''}`);
+        const what = g.files.length
+          ? `changes the same files as *${g.agent.name}*: ${g.files.slice(0, 3).map((f) => f.file).join(', ')}${g.files.length > 3 ? '…' : ''}`
+          : feats.length
+            ? `changes the same feature as *${g.agent.name}*, from other files: ${feats.slice(0, 3).map((f) => f.name).join(', ')}`
+            : `may collide with *${g.agent.name}*`;
+        this.send('conflict', a, what);
       }
     }
     for (const q of a.questions ?? []) {

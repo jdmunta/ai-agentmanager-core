@@ -1352,7 +1352,7 @@ test('plan review: the agent writes a plan and waits; approve or send it back fr
 
   const ok = await call('POST', `/agents/${a.id}/plan/approve`, { note: 'Ship it' });
   assert.equal(ok.body.planReview.status, 'approved');
-  assert.match(told.at(-1), /^Plan approved\. Go ahead and implement it\.\n\nNotes from the review:\nShip it$/);
+  assert.match(told.at(-1), /^Plan approved\. Go ahead and implement it, ticking each step in the plan file \("- \[x\]"\) as you finish it\.\n\nNotes from the review:\nShip it$/);
   // Progress edits after approval don't ask for review again, and a restart says it was approved.
   fs.writeFileSync(planFile, '# Plan: do it, with tests\n- [x] step 1\n');
   await new Promise((r) => setTimeout(r, 1500));
@@ -1835,6 +1835,72 @@ test('design layers: the code in nested boxes from an agent\'s folder, its chang
   assert.equal((await call('DELETE', '/logical/request/nope')).status, 404);
   restore2();
   await call('DELETE', `/agents/${a.id}`);
+});
+
+test('architecture rules: set by you, told to agents, a link that breaks one marked in Architecture, and told to the agent that adds it when it says it is done', async () => {
+  const origin = makeOrigin('archrules');
+  const seed = path.join(home, 'archrules-seed');
+  fs.mkdirSync(path.join(seed, 'server'));
+  fs.mkdirSync(path.join(seed, 'web'));
+  fs.writeFileSync(path.join(seed, 'package.json'), '{"name":"shop","dependencies":{"express":"4"}}\n');
+  fs.writeFileSync(path.join(seed, 'server', 'app.js'), "import express from 'express';\nconst app = express();\napp.get('/api/items', (q, r) => r.json([]));\n");
+  fs.writeFileSync(path.join(seed, 'web', 'page.js'), 'export function show() {\n  return [];\n}\n');
+  gitc(seed, 'add', '.');
+  gitc(seed, 'commit', '-q', '-m', 'shop');
+  gitc(seed, 'push', '-q', 'origin', 'main');
+  const [x] = (await call('POST', '/agents', { intent: 'Look around', repo: `file://${origin}`, start: false })).body;
+  await waitFor(async () => ((await agentNow(x.id)).status === 'stopped' ? true : null), 20000, 'ready');
+  const at = (await call('GET', `/logical?agent=${x.id}`)).body;
+  const id = (n) => at.view.components.find((c) => c.name === n)?.id;
+  const rule = { from: id('web'), to: id('server'), fromName: 'web', toName: 'server', why: 'pages go through the client library' };
+  assert.ok(rule.from && rule.to, JSON.stringify(at.view.components.map((c) => [c.id, c.name])));
+  const project = at.project.key;
+  assert.equal((await call('PUT', '/logical/rules', { project, rules: [rule] }, { 'x-agentmgr': '1', 'x-agentmgr-agent': x.id })).status, 403, 'not by an agent');
+  assert.equal((await call('PUT', '/logical/rules', { project, rules: [{ from: rule.from, to: rule.from }] })).status, 400);
+  assert.equal((await call('PUT', '/logical/rules', { project: 'nope', rules: [] })).status, 404);
+  assert.deepEqual((await call('PUT', '/logical/rules', { project, rules: [rule] })).body.rules.map((r) => r.id), [`${rule.from}>${rule.to}`]);
+  assert.deepEqual((await call('GET', `/logical?project=${encodeURIComponent(project)}`)).body.broken, [], 'nothing breaks it yet');
+
+  // A new agent there is told the rules.
+  const { told, restore } = recordTold();
+  const [y] = (await call('POST', '/agents', { intent: 'Show the items on the page', repo: `file://${origin}` })).body;
+  const launch = await waitFor(() => launches().find((l) => l.args.includes(y.sessionId) && l.args.includes('--append-system-prompt')), 20000, 'launch');
+  assert.match(launch.args[launch.args.indexOf('--append-system-prompt') + 1], /Architecture rules of this project[^]*- web must not use server \(pages go through the client library\)/);
+  // Its change calls the server from the page: marked in Architecture, and told to it when it says it is done.
+  const ry = await runningAgent(y.id);
+  fs.writeFileSync(path.join(ry.workdir, 'web', 'page.js'), "export function show() {\n  return fetch('/api/items');\n}\n");
+  const lv = (await call('GET', `/logical?agent=${y.id}`)).body;
+  assert.deepEqual(lv.broken.map((b) => b.rule), [`${rule.from}>${rule.to}`]);
+  assert.deepEqual(lv.brokenByAgent.map((b) => b.rule), [`${rule.from}>${rule.to}`]);
+  const dir = fs.realpathSync(path.join(home, 'briefs', y.id));
+  await waitFor(() => fs.existsSync(path.join(dir, 'BRIEF.md')), 15000, "the stand-in's brief");
+  await new Promise((r) => setTimeout(r, 300));
+  fs.writeFileSync(path.join(dir, 'BRIEF.md'), 'Status: done\n## Results\nOutcome: done\n- Delivered: the page shows items\n');
+  manager.reloadBrief(y.id);
+  const done = await waitFor(async () => ((await agentNow(y.id)).archBreaks ? agentNow(y.id) : null), 15000, 'the breaks kept on it');
+  assert.deepEqual(done.archBreaks.breaks.map((b) => b.name), ['web → server']);
+  assert.ok(told.some((t) => /^Your changes break the project's architecture rules:\n- web must not use server \(pages go through the client library\): your changes add this link/.test(t)), told.join('\n---\n'));
+  restore();
+
+  // Flow before code: with its plan, an agent writes the flow it plans in the project's components;
+  // each step is marked against the code and the rules before any code is written.
+  const [z] = (await call('POST', '/agents', { intent: 'Cache the items', repo: `file://${origin}`, planReview: true })).body;
+  const zl = await waitFor(() => launches().find((l) => l.args.includes(z.sessionId) && l.args.includes('--append-system-prompt')), 20000, 'launch z');
+  const zdir = fs.realpathSync(path.join(home, 'briefs', z.id));
+  assert.ok(zl.args[zl.args.indexOf('--append-system-prompt') + 1].includes(`With the plan, write ${path.join(zdir, 'FLOW.json')}`));
+  assert.match(zl.args[zl.args.indexOf('--append-system-prompt') + 1], /The project's components: (server, web|web, server)\. Use these names/);
+  assert.equal((await call('GET', `/agents/${z.id}/plan-flow`)).status, 404, 'not written yet');
+  fs.writeFileSync(path.join(zdir, 'PLAN.md'), '# Plan: cache\n## Goal\nFaster items\n');
+  fs.writeFileSync(path.join(zdir, 'FLOW.json'), JSON.stringify({ flows: [{ name: 'Show items', steps: [{ from: 'Web', to: 'server', call: 'GET /api/items' }, { from: 'server', to: 'Cache', call: 'get(items)' }] }], newComponents: [{ name: 'Cache', why: 'keeps the list' }] }));
+  await waitFor(async () => ((await agentNow(z.id)).planReview?.flowAt ? true : null), 10000, 'its flow read');
+  const fl = (await call('GET', `/agents/${z.id}/plan-flow`)).body;
+  assert.deepEqual(fl.flows[0].steps.map((s) => [s.from, s.to, s.how]), [['web', 'server', 'broken'], ['server', 'Cache', 'new']], 'the rule holds whatever the case');
+  assert.deepEqual(fl.components.map((c) => [c.name, c.here]), [['web', true], ['server', true], ['Cache', false]]);
+  fs.writeFileSync(path.join(zdir, 'FLOW.json'), '{ not json');
+  await waitFor(async () => (/isn't JSON/.test((await call('GET', `/agents/${z.id}/plan-flow`)).body.error ?? '') ? true : null), 10000, 'a broken flow file said');
+
+  assert.deepEqual((await call('PUT', '/logical/rules', { project, rules: [] })).body.rules, []);
+  for (const a of [x, y, z]) await call('DELETE', `/agents/${a.id}?deleteWorkspace=1`);
 });
 
 test('proof: the agent is told to record it; what it recorded is shown with what it left out; the commands are run again when you ask, not when the agent does', async () => {
@@ -3244,8 +3310,9 @@ test('intent, spec and plan: INTENT.md on create, the agent told to keep SPEC.md
   assert.deepEqual(Object.keys((await agentNow(a.id)).specDocs), ['intent']);
   // The agent writes them; the page sees and reads them.
   fs.writeFileSync(path.join(dir, 'SPEC.md'), '# Spec: toggle\n## Requirements\n- remembers the choice\n');
-  fs.writeFileSync(path.join(dir, 'PLAN.md'), '# Plan: toggle\n## Steps\n- [x] add the switch\n');
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), '# Plan: toggle\n## Steps\n- [x] add the switch\n- [ ] remember it\n');
   assert.deepEqual(Object.keys((await agentNow(a.id)).specDocs).sort(), ['intent', 'plan', 'spec']);
+  assert.deepEqual((await agentNow(a.id)).planSteps, [{ text: 'add the switch', done: true }, { text: 'remember it', done: false }], 'its steps, for the stepper');
   assert.match((await call('GET', `/agents/${a.id}/specs/spec`)).body.markdown, /remembers the choice/);
   assert.equal((await call('GET', `/agents/${a.id}/specs/nope`)).status, 400);
   // A design doc by default: written after the plan, published as an Artifact, updated when done.
@@ -4203,6 +4270,39 @@ test('conflict radar: agents in one repo editing the same lines are flagged, wit
   assert.equal(map.map.agents.find((a) => a.id === z.id).reading, 1);
   for (const id of [x.id, y.id, z.id]) await call('DELETE', `/agents/${id}?deleteWorkspace=1`);
   assert.equal((await call('GET', `/agents/${x.id}`)).status, 404);
+});
+
+test('conflict radar at the level of features: one agent changes a route, another the page that calls it', async () => {
+  const origin = makeOrigin('featradar');
+  const seed = path.join(home, 'featradar-seed');
+  fs.mkdirSync(path.join(seed, 'server'));
+  fs.mkdirSync(path.join(seed, 'web'));
+  fs.writeFileSync(path.join(seed, 'package.json'), '{"name":"shop","dependencies":{"express":"4"}}\n');
+  fs.writeFileSync(path.join(seed, 'server', 'app.js'), "import express from 'express';\nimport { listItems } from './items.js';\nconst app = express();\napp.get('/api/items', (q, r) => r.json(listItems()));\n");
+  fs.writeFileSync(path.join(seed, 'server', 'items.js'), 'export function listItems() {\n  return [];\n}\n');
+  fs.writeFileSync(path.join(seed, 'web', 'page.js'), "export function show() {\n  return fetch('/api/items');\n}\n");
+  gitc(seed, 'add', '.');
+  gitc(seed, 'commit', '-q', '-m', 'shop');
+  gitc(seed, 'push', '-q', 'origin', 'main');
+  const [x, y] = (await call('POST', '/agents', { intents: ['Page items by 20', 'Show items in a grid'], repo: `file://${origin}` })).body;
+  const [rx, ry] = [await runningAgent(x.id), await runningAgent(y.id)];
+  fs.writeFileSync(path.join(rx.workdir, 'server', 'items.js'), 'export function listItems(page = 0) {\n  return [].slice(page * 20, page * 20 + 20);\n}\n');
+  fs.writeFileSync(path.join(ry.workdir, 'web', 'page.js'), "export function show() {\n  return fetch('/api/items').then((r) => r.json()).then(grid);\n}\nfunction grid(xs) {\n  return xs;\n}\n");
+  const vy = await waitFor(async () => {
+    await call('POST', `/agents/${x.id}/refresh`);
+    await call('POST', `/agents/${y.id}/refresh`);
+    const v = await agentNow(y.id);
+    return v.conflicts.length ? v : null;
+  }, 15000, 'feature overlap found');
+  const g = vy.conflicts[0];
+  assert.equal(g.agent.id, x.id);
+  assert.deepEqual(g.files, [], 'no file in common');
+  assert.deepEqual(g.features, [{ key: 'items', name: 'items', mine: ['web/page.js'], theirs: ['server/items.js'] }]);
+  const inbox = (await call('GET', '/inbox')).body.filter((i) => i.kind === 'conflict' && [x.id, y.id].includes(i.agentId));
+  assert.equal(inbox.length, 1, 'one inbox entry, on the agent that should rebase');
+  const warned = await call('POST', `/agents/${inbox[0].agentId}/conflicts/warn`, { with: inbox[0].agentId === x.id ? y.id : x.id });
+  assert.equal(warned.status, 200, JSON.stringify(warned.body));
+  for (const id of [x.id, y.id]) await call('DELETE', `/agents/${id}?deleteWorkspace=1`);
 });
 
 test('checkpoints and forks: same code and conversation in a new worktree, new session ID', async () => {
@@ -5840,10 +5940,19 @@ test("a pull request at the feature level: its head against where it branched, n
     const opened = await call('POST', `/agents/${a.id}/changes/pr`, { title: 'Delete items', draft: false });
     assert.equal(opened.status, 200, JSON.stringify(opened.body));
     const st = JSON.parse(fs.readFileSync(ghState, 'utf8'));
-    Object.assign(st.prs[0], { headRefOid: head, baseRefName: 'main' });
+    const files = [{ path: 'server/app.js', additions: 4, deletions: 0 }, { path: 'web/page.js', additions: 3, deletions: 0 }];
+    Object.assign(st.prs[0], { headRefOid: head, baseRefName: 'main', additions: 7, deletions: 0, files });
     fs.writeFileSync(ghState, JSON.stringify(st));
     await call('POST', `/agents/${a.id}/refresh`);
-    await waitFor(async () => ((await agentNow(a.id)).prs ?? []).find((p) => p.head === head), 10000, 'its head commit');
+    const withHead = await waitFor(async () => ((await agentNow(a.id)).prs ?? []).find((p) => p.head === head), 10000, 'its head commit');
+    // Its size, and where its lines are: no high-risk paths marked here, and none of the usual ones.
+    assert.deepEqual(withHead.size, { add: 7, del: 0, files: 2, paths: [['server/app.js', 4], ['web/page.js', 3]] });
+    assert.deepEqual(withHead.parts, { risk: 0, code: 7, tests: 0, docs: 0, other: 0, riskPaths: [], guessed: true });
+    // Marked high risk in Standards: those lines are, and nothing is guessed.
+    const repoKey = (await call('GET', '/standards')).body.repos.find((r) => r.key.endsWith('/primpact-origin'))?.key;
+    assert.equal((await call('PUT', '/standards/repo', { key: repoKey, risk: [{ pattern: 'server/**', why: 'the API' }] })).status, 200);
+    assert.deepEqual((await agentNow(a.id)).prs.find((p) => p.head === head).parts, { risk: 4, code: 3, tests: 0, docs: 0, other: 0, riskPaths: ['server/app.js'], guessed: false });
+    assert.equal((await call('PUT', '/standards/repo', { key: repoKey, risk: [] })).status, 200);
     fs.appendFileSync(path.join(dir, 'server', 'app.js'), "app.get('/api/stats', (q, r) => r.json({}));\n");
 
     const r = await call('GET', `/agents/${a.id}/pr-impact?url=${encodeURIComponent(opened.body.url)}`);
@@ -5859,6 +5968,8 @@ test("a pull request at the feature level: its head against where it branched, n
     assert.ok(!I.features.some((f) => f.key === 'stats'), 'the uncommitted route is not in it');
     const web = I.links.changed.find((e) => I.names[e.from] === 'web' && I.names[e.to] === 'server');
     assert.deepEqual(web?.routes.added, ['DELETE /api/items/*'], JSON.stringify(I.links));
+    assert.deepEqual(r.body.tests, { tested: [], untested: ['items'], changed: 0 }, 'no test reaches it');
+    assert.deepEqual(r.body.broken, [], 'no architecture rules here');
 
     const posted = await call('POST', `/agents/${a.id}/pr-impact/post`, { url: opened.body.url });
     assert.equal(posted.status, 200, JSON.stringify(posted.body));
@@ -5868,6 +5979,7 @@ test("a pull request at the feature level: its head against where it branched, n
     assert.match(body, /^### What this changes in the system/);
     assert.match(body, /\*\*items\*\*: \+1 route[\s\S]*route added: `DELETE \/api\/items\/\*`[\s\S]*new: `drop` in `server\/app\.js:\d+`/);
     assert.match(body, /changed: web → server, now also `DELETE \/api\/items\/\*`/);
+    assert.match(body, /\*\*No test reaches\*\* items/);
     assert.match(body, new RegExp(`At ${head.slice(0, 7)}`));
 
     assert.equal((await call('GET', `/agents/${a.id}/pr-impact?url=nope`)).status, 404);
@@ -5877,6 +5989,8 @@ test("a pull request at the feature level: its head against where it branched, n
       else process.env[k] = v;
     }
   }
+  // Its pull request has the URL the landing test's fake GitHub gives its own.
+  await call('DELETE', `/agents/${a.id}`);
 });
 
 test('landing: open a PR, failing checks and requested changes go back to the agent once per commit, update, merge', async () => {
@@ -6936,6 +7050,29 @@ test("reviews: a reviewer agent on someone else's PR finds blockers and question
     rows = (await call('GET', '/reviews')).body.rows;
     assert.equal(rows[0].pr.number, 5, 'stale reviews first');
     assert.equal(rows[0].stale, true);
+
+    // What it changes: read from the head in the reviewer's folder, as in Land; never posted from here.
+    const rdir = (await agentNow(id)).workdir;
+    const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: rdir }).toString().trim();
+    g('checkout', '-q', '-b', 'review/pr-5');
+    fs.mkdirSync(path.join(rdir, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(rdir, 'web'), { recursive: true });
+    fs.writeFileSync(path.join(rdir, 'package.json'), '{"name":"demo","dependencies":{"express":"4"}}\n');
+    fs.writeFileSync(path.join(rdir, 'server', 'app.js'), "import express from 'express';\nconst app = express();\napp.post('/api/uploads', (q, r) => r.json(retry()));\nfunction retry() {\n  return 1;\n}\n");
+    fs.writeFileSync(path.join(rdir, 'web', 'page.js'), "export function send() {\n  return fetch('/api/uploads', { method: 'POST' });\n}\n");
+    g('add', '.');
+    g('commit', '-q', '-m', 'Retry uploads');
+    const rhead = g('rev-parse', 'HEAD');
+    setGh((s) => (Object.assign(s.prs[0], { headRefOid: rhead, baseRefName: 'main' }), s));
+    await call('POST', `/agents/${id}/refresh`, { withPrs: true });
+    await waitFor(async () => ((await agentNow(id)).prs.find((p) => p.url === pr5)?.head === rhead ? true : null), 8000, 'the new head');
+    const imp = await call('GET', `/agents/${id}/pr-impact?url=${encodeURIComponent(pr5)}`);
+    assert.equal(imp.status, 200, JSON.stringify(imp.body));
+    assert.equal(imp.body.base.ref, 'main');
+    assert.equal(imp.body.files, 3);
+    assert.ok(imp.body.impact.features.some((f) => f.routes.added.includes('POST /api/uploads')), JSON.stringify(imp.body.impact.features));
+    assert.equal((await call('GET', `/agents/${id}/pr-impact`)).body.pr?.url, pr5, 'its reviewed PR by default');
+    assert.equal((await call('POST', `/agents/${id}/pr-impact/post`, { url: pr5 })).status, 400, 'not posted on their PR');
 
     assert.equal((await call('POST', '/reviews/dismiss', { urls: [pr6] })).body.dismissed, 1);
     rows = (await call('GET', '/reviews')).body.rows;

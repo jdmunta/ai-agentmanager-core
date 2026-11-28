@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.88.0 (2026-11-28)
+
+- **What it changes in Reviews:** a reviewed pull request (someone else's) gets the same view as in Land: the diagram of the components it touches and the links that came, went or call other routes, its features and links, read from the head in the reviewer's folder (fetched from `pull/N/head` when it isn't there). Nothing is posted from here.
+- **Size and risk bar** on each pull request in Land and Reviews: a bar that grows with its lines changed (`+193 −12`), split into lines under a high-risk path (red, striped), other code, tests, docs, and lock files and the like. The high-risk paths are those marked in Standards; in a repository with none, the usual ones (migrations, auth, payments, CI workflows, SQL) stand in, in yellow, marked as a guess. From the line counts GitHub gives for each file.
+- **Overlaps at the level of features:** two agents in one repository that change the same feature from different files (one the route's code, another the page that calls it) are flagged like agents changing the same file: in the agent's **Overlaps**, the inbox, alerts and the note **Tell** sends ("agree on how they fit together before either of you lands"). Features are Architecture's; a shared helper on the way of most of them doesn't count.
+- **Architecture rules,** in Architecture → Logical: what must not use what, with why (or **Not allowed…** on a link). Agents in the project are told them when they start; a link that breaks one is drawn red; a pull request that adds one says so first in What it changes (Land and Reviews) and in the comment it posts; and an agent whose changes add one is told when it says it is done, with ⛔ by its name. Set by you only. `PUT /api/logical/rules`.
+- **Untested features:** What it changes marks each feature a pull request changes **tested** or **no test**, and says which no test reaches: a test reaches a feature when it calls one of its routes, or names one of its functions with the file that holds it. Read from the tests at its head; a hint, not coverage.
+- **Flow before code:** with plan review on, the agent also writes `FLOW.json`, the calls between the project's components its change will add or go through, and it is drawn above the plan: each step numbered, green when new to the code, grey when there already, red when it breaks an architecture rule; a new component dashed. `GET /api/agents/<id>/plan-flow`; `"planFlow": false` leaves it out.
+- **Plan steps:** an agent's plan shows in its Brief as a bar of its steps (done, the one it is on now, to do) that opens to the list. Plans under review are written as task lists too, and the agent is asked to tick each step as it finishes it.
+- **Meters for usage:** the usage chip by the connection light shows a small meter for each limit beside its number, and an agent's cost a meter against its budget.
+
 ## 1.87.0 (2026-11-28)
 
 - **A diagram in Land's What it changes:** the components the pull request touches, callers above what they use, with the links that came (green), went (dotted) or call other routes (yellow, the route named on the arrow), and the components whose functions changed outlined with how many. Components with only functions changed sit in a row below, so no arrow runs behind them. A legend under it; each arrow's full link on hover.

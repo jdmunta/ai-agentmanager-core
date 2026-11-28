@@ -1,10 +1,13 @@
 // Reviews: pull requests you review. Reviewer agents read someone else's change, ask the critical
 // questions and find what blocks approval; you pick what to send and post it as a pending review
 // under your name (or copy it). PRs where your review is requested and no reviewer has started
-// come first, with a box to tick.
+// come first, with a box to tick. What it changes draws the change at the level of features and
+// the links between components, as in Land, from the head in the reviewer's folder.
 
 import { expandButton, expandable } from './expand.js';
 import { listenHtml, speakable } from './speak.js';
+import { changeImpactHtml, drawChangeMaps } from './logical.js';
+import { sizeBar } from './prsize.js';
 
 const VERDICT = { approve: ['Approve', 'ok'], approve_with_nits: ['Approve with nits', 'ok'], blocked: ['Blocked', 'bad'] };
 const CHECKS = { passed: ['✓', 'Checks pass'], failed: ['✗', 'Checks failing'], running: ['●', 'Checks running'] };
@@ -39,6 +42,8 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
   const picks = new Map();
   // Requested PRs ticked to start a reviewer, by URL.
   const ticked = new Set();
+  // What a reviewed PR changes, by agent id: { open, loading, head, data, error, expanded }.
+  const impacts = new Map();
   let busy = false;
 
   async function load({ quiet = false, fresh = false } = {}) {
@@ -84,9 +89,30 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
   const where = (x) => (x.file ? `<code class="rv-where">${esc(x.file)}${x.line ? `:${esc(x.line)}` : ''}</code>` : '');
   const box = (id, picked, label) => `<input type="checkbox" data-rv-pick="${esc(id)}" ${picked.has(id) ? 'checked' : ''} aria-label="Send: ${esc(label)}" />`;
 
+  function impactHtml(r) {
+    const x = impacts.get(r.agent.id);
+    const button = `<button class="small ${x?.open ? 'active' : ''}" data-rv="impact" title="The features and links between components it changes: its head against where it branched">What it changes</button>`;
+    if (!x?.open) return `<div class="rv-impact-bar">${button}</div>`;
+    const inner = x.loading ? '<p class="hint">Reading its code at its head and where it branched…</p>' : x.error ? `<p class="hint fail">${esc(x.error)}</p>` : changeImpactHtml(x.data, esc, { key: r.agent.id, expanded: x.expanded });
+    return `<div class="rv-impact-bar">${button}</div><div class="land-impact" data-rv-impact="${esc(r.agent.id)}">${inner}</div>`;
+  }
+
+  async function loadImpact(r) {
+    const x = { open: true, loading: true, head: r.pr.head, expanded: impacts.get(r.agent.id)?.expanded };
+    impacts.set(r.agent.id, x);
+    render();
+    try {
+      x.data = await api('GET', `/agents/${r.agent.id}/pr-impact?url=${encodeURIComponent(r.pr.url)}`);
+    } catch (err) {
+      x.error = err.message;
+    }
+    x.loading = false;
+    render();
+  }
+
   function detail(r) {
     const rv = r.review;
-    if (!rv) return `<p class="hint">The reviewer is reading the change. Its blockers and questions show here when it has written them.</p>`;
+    if (!rv) return `${impactHtml(r)}<p class="hint">The reviewer is reading the change. Its blockers and questions show here when it has written them.</p>`;
     const picked = defaults(r);
     const blockers = rv.blockers.map(
       (b) => `<li class="rv-item ${b.status}">
@@ -102,6 +128,7 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
       <p class="rv-why"><strong>${esc(VERDICT[rv.verdict]?.[0] ?? 'No verdict yet')}.</strong> ${esc(rv.why)}</p>
       ${rv.summary ? `<p>${esc(rv.summary)}</p>` : ''}
       ${r.stale ? '<p class="rv-stale">The author pushed since this review. The reviewer has been told to check again.</p>' : ''}
+      ${impactHtml(r)}
       ${blockers.length ? `<h4>Blockers</h4><ul class="rv-list">${blockers.join('')}</ul>` : '<h4>Blockers</h4><p class="hint">None found.</p>'}
       ${questions.length ? `<h4>Questions for the author</h4><ul class="rv-list">${questions.join('')}</ul>` : ''}
       ${plain('Risks', rv.risks)}
@@ -141,6 +168,7 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
         </header>
         <div class="design-meta">
           ${ext('Pull request', r.pr.url)}
+          ${sizeBar(r.pr, esc)}
           <button class="link" data-rv-open="${esc(r.agent.id)}" title="Open the reviewer's session: ask it about the change">${dot}${esc(r.agent.name)}</button>
           ${r.review ? `<span class="hint">${r.review.questions.length} question${r.review.questions.length === 1 ? '' : 's'} · ${esc(ago(r.updatedAt))}</span>` : ''}
         </div>
@@ -173,6 +201,7 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
           <button class="small primary" data-rv="start" ${ticked.size && !busy ? '' : 'disabled'}>Review ${ticked.size || ''} with agents</button>
           <button class="small" data-rv="dismiss" ${ticked.size && !busy ? '' : 'disabled'} title="Take the ticked ones off this list">Dismiss</button></div>` : ''}
       ${rows.length ? `<div class="designs-list">${[...requested, ...mine].map(card).join('')}</div>` : '<p class="hint issues-empty">No reviews yet. Paste a pull request link above, or turn on "GitHub reviews" in Assistant to find the ones where your review is requested.</p>'}`;
+    drawChangeMaps(body, (id) => impacts.get(id)?.data, esc);
     if (focused !== null) {
       const u = body.querySelector('[data-rv="url"]');
       u.value = focused;
@@ -232,6 +261,20 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
     openId = openId === id ? null : id;
     render();
   };
+  // A feature opened in What it changes stays open when the list is drawn again.
+  body.addEventListener(
+    'toggle',
+    (e) => {
+      const d = e.target.closest?.('[data-impact-feature]');
+      const x = d && impacts.get(d.closest('[data-rv-impact]')?.dataset.rvImpact);
+      if (!x) return;
+      x.expanded ??= new Set();
+      if (d.open) x.expanded.add(d.dataset.impactFeature);
+      else x.expanded.delete(d.dataset.impactFeature);
+    },
+    true,
+  );
+
   body.addEventListener('keydown', (e) => {
     const t = e.target.closest('[data-rv-toggle]');
     if (t && (e.key === 'Enter' || e.key === ' ')) {
@@ -279,6 +322,13 @@ export function initReviews({ api, $, esc, ago, openAgent, toast }) {
       return;
     }
     const r = rowOf(openId);
+    if (b === 'impact' && r?.agent) {
+      const x = impacts.get(r.agent.id);
+      if (x?.open) return (x.open = false), render();
+      // Read again when the author pushed.
+      if (x?.data && x.head === r.pr.head) return (x.open = true), render();
+      return loadImpact(r);
+    }
     if (!r?.review) return;
     if (b === 'copy') return copy(r);
     if (b === 'post') {

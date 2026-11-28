@@ -1063,6 +1063,19 @@ tr.rv-note td { padding: 6px 10px; background: var(--panel); font-family: inheri
 .land-row .name { white-space: normal; color: var(--text); text-decoration: none; font-weight: 600; }
 .land-row .name:hover { text-decoration: underline; }
 .land-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+/* A pull request's size and where its lines are (prsize.js): the fill grows with its lines. */
+.size-bar { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; vertical-align: middle; }
+.size-track { display: inline-block; width: 72px; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.size-fill { display: flex; height: 100%; }
+.size-seg { min-width: 2px; }
+.size-flag { color: var(--red); font-weight: 600; }
+.size-flag.guessed { color: var(--yellow); }
+.size-seg.size-risk { min-width: 4px; background: var(--red) repeating-linear-gradient(90deg, transparent 0 3px, rgba(0, 0, 0, .3) 3px 4px); }
+.size-seg.size-risk.guessed { background: var(--yellow) repeating-linear-gradient(90deg, transparent 0 3px, rgba(0, 0, 0, .3) 3px 4px); }
+.size-code { background: var(--accent); }
+.size-tests { background: var(--green); }
+.size-docs { background: color-mix(in srgb, var(--muted) 70%, transparent); }
+.size-other { background: color-mix(in srgb, var(--muted) 35%, transparent); }
 .tag.fail { color: var(--red); }
 .badge.ready { background: var(--green); color: #fff; border-color: var(--green); }
 .land-empty { padding: 10px 14px; }
@@ -1603,6 +1616,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 5px; border: 1px sol
 .map-key.logical-guessed { height: 0; border-top: 2px dotted var(--muted); border-radius: 0; }
 .logical-arrow.came { stroke: var(--green); stroke-width: 3px; }
 .logical-arrow.went { stroke: var(--red); stroke-dasharray: 5 4; opacity: 0.8; }
+.logical-arrow.broken { stroke: var(--red); stroke-width: 4px; stroke-dasharray: none; opacity: 1; }
+.logical-rules { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.logical-rules > summary { cursor: pointer; }
+.logical-rule-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.logical-rule-form select, .logical-rule-form input { min-width: 0; flex: 1 1 140px; }
 .design-tag.new { border-color: var(--green); color: var(--green); }
 .design-tag.gone { border-color: var(--red); color: var(--red); }
 .logical-panel li.gone, .logical-panel code.gone { opacity: 0.7; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); }
@@ -2112,6 +2130,7 @@ input.inline { width: 64px; display: inline-block; padding: 2px 4px; }
 .rv-plain { margin: 0; padding-left: 20px; }
 .rv-stale { color: var(--yellow); font-weight: 600; }
 .rv-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.rv-impact-bar { margin: 8px 0 4px; }
 @media (max-width: 640px) {
   .rv-new { max-width: none; order: 10; flex-basis: 100%; }
   .rv-card header { flex-wrap: wrap; }
@@ -2335,11 +2354,55 @@ table.eval-items tr.eval-na td { color: var(--muted); }
 .change-head.came path { fill: var(--green); }
 .change-head.went path { fill: var(--muted); }
 .change-head.routes path { fill: var(--yellow); }
+.change-arrow.broken { stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 8 3; }
+.change-head.broken path { fill: var(--red); }
+.impact-broken { border: 1px solid var(--red); border-radius: 8px; padding: 8px 10px; background: color-mix(in srgb, var(--red) 8%, transparent); }
+.impact-broken ul { margin: 4px 0 0; padding-left: 18px; }
+.impact-untested { margin: 0; color: var(--yellow); }
+.impact-untested .hint { color: var(--muted); }
+.design-tag.untested { color: var(--yellow); border-color: var(--yellow); }
+.design-tag.tested { color: var(--green); border-color: var(--green); }
 .change-label { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .land-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; }
 .land-legend > span { white-space: nowrap; }
 .change-key { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--green); vertical-align: middle; }
 .change-key.went { border-top: 2px dotted var(--muted); }
 .change-key.routes { border-top-color: var(--yellow); }
+.change-key.broken { border-top: 2px dashed var(--red); }
+.change-key.known { border-top-color: var(--muted); }
+.change-key.fresh { width: 12px; height: 10px; border: 1px dashed var(--green); border-radius: 3px; }
+.flow-arrow.new { stroke: var(--green); }
+.flow-arrow.known { stroke: var(--muted); }
+.flow-arrow.broken { stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 8 3; }
+.flow-head.new path { fill: var(--green); }
+.flow-head.known path { fill: var(--muted); }
+.flow-head.broken path { fill: var(--red); }
+.design-box.flow-new { border-style: dashed; border-color: var(--green); }
+.plan-flow { display: grid; gap: 8px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.plan-flow-one { display: grid; gap: 4px; }
 .change-key.box { width: 12px; height: 10px; border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .land-impact .logical-routes { margin: 4px 0 2px 14px; }
+
+/* An agent's plan as steps (plansteps.js): one part per step, done green, the one it is on now. */
+.plan-steps { margin: 6px 0; }
+.plan-steps > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.plan-steps > summary::-webkit-details-marker { display: none; }
+.steps-bar { display: flex; gap: 3px; flex: 1 1 160px; max-width: 320px; height: 8px; }
+.steps-seg { flex: 1; border-radius: 2px; background: var(--border); }
+.steps-seg.done { background: var(--green); }
+.steps-seg.now { background: var(--accent); animation: pulse 1.6s infinite; }
+.steps-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 200px; }
+.steps-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.steps-list li { display: flex; gap: 8px; align-items: baseline; }
+.steps-list li.done { color: var(--muted); }
+.steps-dot { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; border: 1px solid var(--border); }
+.steps-list li.done .steps-dot { background: var(--green); border-color: var(--green); color: #fff; }
+.steps-list li.now .steps-dot { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .steps-seg.now { animation: none; } }
+
+/* Small meters: each usage window in the chip, an agent's spend against its budget. */
+.chip-gauge { display: inline-block; width: 28px; height: 6px; margin: 0 4px 0 2px; border-radius: 3px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; vertical-align: middle; }
+.chip-gauge > i { display: block; height: 100%; background: var(--green); }
+.chip-gauge.busy > i { background: var(--yellow); }
+.chip-gauge.heavy > i { background: var(--red); }
+.budget-gauge { width: 60px; }
