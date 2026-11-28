@@ -10,6 +10,7 @@
 
 import { drawDesign, partName } from './design.js';
 import { drawLogical } from './logical.js';
+import { overPage } from './back.js';
 
 const SAVED = 'agentmgr.mapProject';
 const LAYER = 'agentmgr.mapLayer';
@@ -704,9 +705,13 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
     load();
   }
 
+  let leave = null;
   /** Open or close the pane; `which` ('map' or 'arch') goes to that button's last view. */
   function show(on, which) {
     if (on && which && (which === 'arch') !== archOf(layer)) setLayer(which === 'arch' ? archLayer : mapLayer);
+    // Back closes it (back.js).
+    if (on && !open) leave = overPage(() => show(false));
+    else if (!on && open) leave?.();
     open = on;
     view.hidden = !on;
     view.setAttribute('aria-label', archOf(layer) ? "Architecture: the system's components and its code in layers" : 'Map: where agents are in the code');

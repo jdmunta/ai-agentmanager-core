@@ -577,6 +577,14 @@ test('design layers: from an agent to where its changes sit, out to the system, 
   await until(`${chips} === 'agents,bugs,speed' && document.querySelector('#map-btn').classList.contains('active') && location.hash === '#map'`, 'Map on its own views');
   await js(`document.querySelector('#arch-btn').click()`);
   await until(`${crumbs} === 'System › src › lib' && document.querySelector('[data-map-layer="design"].active')`, 'back on Architecture where it was');
+  // The browser's Back closes it, and a dialog over the page, instead of leaving the app.
+  await js(`history.back()`);
+  await until(`!document.body.classList.contains('mapping') && document.querySelector('#map-view').hidden`, 'Back closes Architecture');
+  await js(`document.getElementById('about-dialog').showModal()`);
+  await js(`history.back()`);
+  await until(`!document.getElementById('about-dialog').open`, 'Back closes a dialog');
+  await js(`document.querySelector('#arch-btn').click()`);
+  await until(`${crumbs} === 'System › src › lib' && document.querySelector('[data-map-layer="design"].active')`, 'Architecture again, where it was');
   // Out to the system: web uses what it changed, with an arrow to src.
   await js(`document.querySelector('#map-warn [data-design-at=""]').click()`);
   await until(`${crumbs} === 'System' && document.querySelector('#map-box .design-box.dependent[data-design-at="web"]')`, 'the system, web lit up as using it');

@@ -7,7 +7,7 @@
 import { listenHtml } from './speak.js';
 import { evalChip } from './eval.js';
 import { sureToMerge } from './sure.js';
-import { featureChangeWords } from './logical.js';
+import { drawChangeMap, featureChangeWords } from './logical.js';
 const SHORT = { ready: 'ready', fix: 'to fix', behind: 'behind', waiting: 'waiting', draft: 'draft' };
 const GROUPS = [
   ['ready', 'Ready to merge'],
@@ -101,8 +101,10 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
       ...L.gone.map((e) => `<li>${tag('gone')}${esc(name(e.from))} → ${esc(name(e.to))}</li>`),
       ...L.changed.map((e) => `<li>${tag('changed')}${esc(name(e.from))} → ${esc(name(e.to))} <span class="hint">${esc(routes(e.routes))}</span></li>`),
     ];
+    const drawn = L.added.length + L.gone.length + L.changed.length || I.features.length;
     return `<div class="land-impact">
       <p class="hint">${files} file${files === 1 ? '' : 's'} changed, against where it branched from <code>${esc(base.ref)}</code> (${esc(base.sha.slice(0, 7))})${x.data.components === 'folders' ? '. Components are the top folders until Architecture → Logical → Find components with AI names them' : ''}.</p>
+      ${drawn ? `<div class="land-diagram" data-land-diagram="${esc(pr.url)}"></div><p class="hint land-legend"><span><span class="change-key came"></span> new link</span><span><span class="change-key went"></span> link gone</span><span><span class="change-key routes"></span> calls other routes</span><span><span class="change-key box"></span> functions changed</span></p>` : ''}
       ${I.features.length ? `<div><b>Features</b> <span class="hint">${I.featureCount}</span><ul class="logical-links">${I.features.map(feature).join('')}</ul>${I.featureCount > I.features.length ? `<span class="hint">and ${I.featureCount - I.features.length} more</span>` : ''}</div>` : '<p class="hint">No feature\'s flow changed.</p>'}
       ${links.length ? `<div><b>Links between components</b><ul class="logical-links">${links.join('')}</ul></div>` : '<p class="hint">No link between components came, went or changed its routes.</p>'}
       <div class="bl-actions">${x.posted ? '<span class="hint">Posted on the pull request</span>' : `<button class="small" data-land="impact-post" ${x.posting ? 'disabled' : ''} title="Add this as a comment on the pull request on GitHub, as you">${x.posting ? 'Posting…' : 'Post on the pull request'}</button>`}</div>
@@ -174,6 +176,8 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
         <label class="check"><input type="checkbox" data-set="sureNeedsApproval" ${s.sureNeedsApproval ? 'checked' : ''}> Only once a reviewer has approved it</label>
         <p class="hint">Each commit is tried once, and your policies and branch protection still apply. When this is off, these pull requests are only listed first, marked <b>Sure to merge</b>.</p>
       </details>` : ''}`;
+    // The diagrams, at the width they were given.
+    for (const el of view.querySelectorAll('[data-land-diagram]')) drawChangeMap(el, impacts.get(el.dataset.landDiagram)?.data?.impact, esc);
   }
 
   async function load() {

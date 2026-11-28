@@ -4,6 +4,7 @@ import { marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import { touchScroll } from '/touchscroll.js';
 import { pulseStrip } from '/pulse.js';
+import { cancelDialog } from '/back.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initDropZone } from '/dropzone.js';
@@ -291,8 +292,7 @@ document.addEventListener('click', (e) => {
   const d = x.closest('dialog');
   const close = [...d.querySelectorAll('button')].find((b) => b !== x && b.textContent.trim() === 'Close' && b.offsetParent);
   if (close) return close.click();
-  if (d.requestClose) return d.requestClose();
-  if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+  cancelDialog(d);
 });
 
 // Split screen: more groups beside the main panel, each with an agent's session (set up once the terminal is).
