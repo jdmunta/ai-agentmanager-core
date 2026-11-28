@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from './git.js';
+import { prSize } from './prsize.js';
 
 /** Claude Code stores transcripts at ~/.claude/projects/<cwd with non-alphanumerics as '-'>/<session>.jsonl */
 export function claudeProjectDir(cwd) {
@@ -222,7 +223,7 @@ export function scanTranscript(file, cursor, bugPatterns = []) {
 /** The gh CLI to run (AGENTMGR_GH_BIN points the tests at a fake one). */
 export const ghBin = () => process.env.AGENTMGR_GH_BIN || 'gh';
 
-const PR_FIELDS = 'number,title,url,state,isDraft,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,createdAt,mergedAt,closedAt';
+const PR_FIELDS = 'number,title,url,state,isDraft,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,createdAt,mergedAt,closedAt,additions,deletions,files';
 const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const PASSED = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 
@@ -268,8 +269,10 @@ export function landState(pr) {
 /** Keep what we use from gh's PR JSON, small enough to store per agent. */
 export function compactPr(p) {
   if (!p) return p;
-  const { statusCheckRollup, reviewDecision, mergeStateStatus, headRefOid, mergeable, createdAt, mergedAt, ...rest } = p;
+  const { statusCheckRollup, reviewDecision, mergeStateStatus, headRefOid, mergeable, createdAt, mergedAt, additions, deletions, files, ...rest } = p;
   const out = { ...rest };
+  const size = prSize({ additions, deletions, files });
+  if (size) out.size = size;
   if (createdAt) out.openedAt = createdAt;
   if (mergedAt) out.mergedAt = mergedAt;
   if (statusCheckRollup !== undefined) out.checks = checkSummary(statusCheckRollup);

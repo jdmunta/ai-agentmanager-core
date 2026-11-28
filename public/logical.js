@@ -81,9 +81,9 @@ export function featureChangeWords(f) {
 /**
  * pick: { kind: 'box', id } or { kind: 'edge', from, to }, shown under the head. all: every link
  * drawn. compose: a change being asked ({ target, title, words, text, to, sending }; text null until
- * written).
+ * written). rulesOpen: the architecture rules shown; ruleDraft: { from, to } a rule being written.
  */
-export function drawLogical({ data, box, warn, esc, describing = false, pick = null, all = false, compose = null }) {
+export function drawLogical({ data, box, warn, esc, describing = false, pick = null, all = false, compose = null, rulesOpen = false, ruleDraft = null }) {
   const V = data?.view;
   if (!V) {
     box.innerHTML = `<p class="hint map-empty">${data?.project ? 'No agent in this project has its folder on this computer.' : 'No agents with a repository yet.'}</p>`;
@@ -110,6 +110,11 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
     ? `<label class="design-agent">Follow <select data-logical-feature aria-label="Follow a feature through the code"><option value="">a feature…</option>${[...feats].sort((a, b) => (a.kind !== b.kind ? (a.kind === 'start' ? 1 : -1) : a.name.localeCompare(b.name))).map((f) => `<option value="${esc(f.key)}" ${f.key === F?.key ? 'selected' : ''}>${esc(f.name)}${f.routes ? ` (${plural(f.routes, 'route')})` : ''}</option>`).join('')}</select></label>`
     : '';
   const I = !F && data.agent ? data.impact : null;
+  // Architecture rules (archrules.js): the links that break one are drawn red.
+  const rules = data.rules ?? [];
+  const ruleOf = (from, to) => rules.find((r) => r.from === from && r.to === to);
+  const brokenNow = new Set((data.broken ?? []).map((b) => `${b.from}\n${b.to}`));
+  const ruleWords = (r) => `${esc(r.fromName ?? name(r.from))} must not use ${esc(r.toName ?? name(r.to))}${r.why ? ` <span class="hint">(${esc(r.why)})</span>` : ''}`;
   const toOptions = (to) => agents.map((a) => `<option value="${esc(a.id)}" ${a.id === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   const changeBtn = (target) => `<button class="small" data-logical-change="${esc(JSON.stringify(target))}" title="Say what should change here; it becomes a request to an agent, with what the code shows of it, that you read before it is sent">Change this…</button>`;
   const tag = (how) => (how ? `<span class="design-tag ${how}">${how}</span> ` : '');
@@ -155,6 +160,7 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
       below = `<div class="design-panel logical-panel"><div class="design-panel-row"><b><button class="link" data-logical-box="${esc(e.from)}">${esc(name(e.from))}</button> → <button class="link" data-logical-box="${esc(e.to)}">${esc(name(e.to))}</button></b><span class="spacer"></span>${changeBtn({ kind: 'edge', from: e.from, to: e.to })}<button class="small" data-logical-close>Close</button></div>
         ${e.data ? `<p><b>${esc(e.data)}</b> <span class="hint">(${esc(way)}; named by the model)</span></p>` : ''}
         <p>${e.guessed ? '<span class="hint">The model saw this link from the names; the code does not show it.</span>' : `<span class="hint">The code shows:</span> ${esc(e.found)}`}</p>
+        ${ruleOf(e.from, e.to) ? `<p class="impact-broken">⛔ ${e.guessed ? 'Would break' : 'Breaks'} a rule: ${ruleWords(ruleOf(e.from, e.to))}</p>` : `<div class="design-panel-row"><button class="small" data-logical-rule="${esc(JSON.stringify([e.from, e.to]))}" title="Make it an architecture rule that ${esc(name(e.from))} must not use ${esc(name(e.to))}: agents are told, and a change that adds this link is flagged">Not allowed…</button></div>`}
         ${e.routes.length ? `<details ${e.routeCount <= 12 ? 'open' : ''}><summary class="hint">${plural(e.routeCount, 'route')} called</summary><ul class="logical-routes">${e.routes.map((r) => `<li><code>${esc(r)}</code></li>`).join('')}</ul>${e.routeCount > e.routes.length ? `<span class="hint">and ${e.routeCount - e.routes.length} more</span>` : ''}</details>` : ''}
         ${e.evidence.length ? `<details><summary class="hint">Where in the code</summary><ul class="logical-routes">${e.evidence.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul></details>` : ''}</div>`;
     }
@@ -164,7 +170,9 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
     const linkLi = (e, how, more = '') => `<li class="${how}">${tag(how)}<button class="link" data-logical-edge="${esc(JSON.stringify([e.from, e.to]))}">${esc(name(e.from))} → ${esc(name(e.to))}</button> <span class="hint">${esc(more || e.found)}</span></li>`;
     const routesWords = (r) => [r.added.length && `now also ${r.added.slice(0, 3).join(', ')}${r.added.length > 3 ? '…' : ''}`, r.gone.length && `no longer ${r.gone.slice(0, 3).join(', ')}${r.gone.length > 3 ? '…' : ''}`].filter(Boolean).join('; ');
     const links = [...L.added.map((e) => linkLi(e, 'new')), ...L.gone.map((e) => linkLi(e, 'gone')), ...L.changed.map((e) => linkLi(e, 'changed', routesWords(e.routes)))];
+    const byAgent = (data.brokenByAgent ?? []).map((b) => ruleOf(b.from, b.to)).filter(Boolean);
     below = `<div class="design-panel logical-panel logical-impact"><div><b>What ${esc(agentName)}'s changes touch</b> <span class="hint">against its code when it started</span></div>
+      ${byAgent.length ? `<div class="impact-broken"><b>⛔ Its changes break ${byAgent.length === 1 ? 'an architecture rule' : `${byAgent.length} architecture rules`}</b><ul>${byAgent.map((r) => `<li>${ruleWords(r)}</li>`).join('')}</ul></div>` : ''}
       ${I.features.length ? `<div><span class="hint">${plural(I.featureCount, 'feature')}; follow one for its steps</span><ul class="logical-links">${I.features.map((f) => `<li>${tag(f.how)}${f.how === 'gone' ? esc(f.name) : `<button class="link" data-logical-follow="${esc(f.key)}">${esc(f.name)}</button>`} <span class="hint">${esc(featureChangeWords(f))}</span></li>`).join('')}</ul>${I.featureCount > I.features.length ? `<span class="hint">and ${I.featureCount - I.features.length} more</span>` : ''}</div>` : '<p class="hint">No feature\'s flow changed.</p>'}
       ${links.length ? `<div><span class="hint">Links between components</span><ul class="logical-links">${links.join('')}</ul></div>` : '<p class="hint">No link between components came, went or changed its routes.</p>'}</div>`;
   }
@@ -180,6 +188,17 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
     ? `<div class="design-requests">${reqs.map((r) => `<div class="design-request"><b>Asked ${esc(r.agent.name)}</b> <span class="hint">${esc(when(r.when))}</span> to change ${r.target.kind === 'feature' && r.agent.here && !r.gone ? `<button class="link" data-logical-follow="${esc(r.target.key)}">${esc(r.title)}</button>` : `<b>${esc(r.title)}</b>`}: ${esc(r.words)}
         <div><span class="hint">${esc(sinceWords(r))}</span> <button class="small" data-logical-dismiss="${esc(r.id)}">Put away</button></div></div>`).join('')}</div>`
     : '';
+  // The rules, and one being written.
+  const ruleComps = V.components.filter((c) => c.kind === 'component' || c.kind === 'external');
+  const pickComp = (field, at) => `<select name="${field}" aria-label="${field === 'from' ? 'The component' : 'must not use'}" required><option value="">${field === 'from' ? 'Component…' : 'must not use…'}</option>${ruleComps.map((c) => `<option value="${esc(c.id)}" ${c.id === at ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  const nBroken = (data.broken ?? []).length;
+  const rulesHtml = compose
+    ? ''
+    : `<details class="logical-rules" data-logical-rules ${rulesOpen || ruleDraft ? 'open' : ''}><summary><b>Architecture rules</b> <span class="hint">${rules.length || 'none yet'}</span>${nBroken ? ` <span class="tag fail">${nBroken} broken</span>` : ''}</summary>
+      <p class="hint">What must not use what. Agents in this project are told; a change that adds such a link is flagged in Land, Reviews and here, and to the agent when it says it is done.</p>
+      ${rules.length ? `<ul class="logical-links">${rules.map((r) => `<li>${brokenNow.has(`${r.from}\n${r.to}`) ? '<span class="design-tag gone">broken</span> ' : ''}${ruleWords(r)} <button class="link" data-logical-rule-remove="${esc(r.id)}" title="Remove this rule">Remove</button></li>`).join('')}</ul>` : ''}
+      <form class="logical-rule-form" data-logical-rule-form>${pickComp('from', ruleDraft?.from)}${pickComp('to', ruleDraft?.to)}<input name="why" maxlength="300" placeholder="Why (optional)" aria-label="Why" /><button class="small primary" type="submit">Add rule</button></form>
+    </details>`;
   let { edges, hidden } = mainEdges(V, all);
   // Following a feature: only its hops, the components it goes through lit, the rest dimmed.
   const onPath = new Set(F ? [...F.comps, ...F.outsideIds] : []);
@@ -197,8 +216,10 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
     for (const e of V.edges) if (came.has(`${e.from}\n${e.to}`) && !edges.some((x) => x.from === e.from && x.to === e.to)) edges.push({ ...e, came: true });
     for (const e of I.links.gone) edges.push({ from: e.from, to: e.to, found: e.found, routes: [], routeCount: 0, data: null, flow: null, guessed: false, evidence: [], weight: 1, went: true });
   }
+  // A link that breaks a rule is drawn, also where only the main links are.
+  if (!F) for (const e of V.edges) if (brokenNow.has(`${e.from}\n${e.to}`) && !edges.some((x) => x.from === e.from && x.to === e.to)) edges.push(e);
   const toggle = hidden || all ? `<button class="small" data-logical-all aria-pressed="${all}" title="${all ? 'Only HTTP, live streams, outside systems and each component\'s biggest code links' : 'Every link the code shows, and the files read and written'}">${all ? 'Main links only' : `Show all ${V.edges.length} links`}</button>` : '';
-  warn.innerHTML = `<div class="design-head"><span class="design-crumbs"><b>Components</b></span>${agentPick}${featurePick}${F ? '' : toggle}${describe}</div>${about}<p class="hint design-facts">${facts}${hidden ? ` Showing the main links; ${plural(hidden, 'more link')} in each box (tap it) or with Show all.` : ''}</p>${below}${requests}`;
+  warn.innerHTML = `<div class="design-head"><span class="design-crumbs"><b>Components</b></span>${agentPick}${featurePick}${F ? '' : toggle}${describe}</div>${about}<p class="hint design-facts">${facts}${hidden ? ` Showing the main links; ${plural(hidden, 'more link')} in each box (tap it) or with Show all.` : ''}</p>${below}${requests}${rulesHtml}`;
   if (!V.components.length) {
     box.innerHTML = '<p class="hint map-empty">No source files here.</p>';
     return;
@@ -221,7 +242,8 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
       const end = e.flow !== 'from' ? `marker-end="url(#logical-head-${cls})"` : '';
       const start = e.flow === 'from' || e.flow === 'both' ? `marker-start="url(#logical-head-${cls})"` : '';
       const on = pick?.kind === 'edge' && ((pick.from === e.from && pick.to === e.to) || (e.twin && pick.from === e.to && pick.to === e.from));
-      const tip = `${e.went ? 'Went: ' : e.came ? 'Came: ' : ''}${name(e.from)} ${e.twin ? '⇄' : '→'} ${name(e.to)}${e.data ? `: ${e.data}` : ''}${e.found ? ` (${e.found})` : e.guessed ? ' (guessed by the model)' : ''}`;
+      const broke = brokenNow.has(`${e.from}\n${e.to}`);
+      const tip = `${broke ? 'Breaks an architecture rule. ' : ''}${e.went ? 'Went: ' : e.came ? 'Came: ' : ''}${name(e.from)} ${e.twin ? '⇄' : '→'} ${name(e.to)}${e.data ? `: ${e.data}` : ''}${e.found ? ` (${e.found})` : e.guessed ? ' (guessed by the model)' : ''}`;
       // Named on the arrow: HTTP and live streams between rows, and the one picked; the rest in their tips and panels.
       const across = pos[e.from].y !== pos[e.to].y;
       const label = ((cls === 'http' || cls === 'guessed') && across) || on ? edgeLabel(e) : '';
@@ -236,7 +258,7 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
         const cut = W < 600 ? 18 : 26;
         text = `<text class="logical-label ${cls}" x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" dominant-baseline="middle">${esc(label.length > cut ? `${label.slice(0, cut - 1)}…` : label)}</text>`;
       }
-      return `<path class="design-arrow logical-arrow ${cls} ${down ? '' : 'back'} ${on ? 'on' : ''} ${e.follow ? 'follow' : ''} ${e.came ? 'came' : ''} ${e.went ? 'went' : ''}" d="${d}" stroke-width="${sw}" ${end} ${start}><title>${esc(tip)}</title></path><path class="design-hit" d="${d}" data-logical-edge="${esc(JSON.stringify([e.from, e.to]))}"><title>${esc(tip)}</title></path>${text}`;
+      return `<path class="design-arrow logical-arrow ${cls} ${down ? '' : 'back'} ${on ? 'on' : ''} ${e.follow ? 'follow' : ''} ${e.came ? 'came' : ''} ${e.went ? 'went' : ''} ${broke ? 'broken' : ''}" d="${d}" stroke-width="${sw}" ${end} ${start}><title>${esc(tip)}</title></path><path class="design-hit" d="${d}" data-logical-edge="${esc(JSON.stringify([e.from, e.to]))}"><title>${esc(tip)}</title></path>${text}`;
     })
     .join('');
   const tiles = boxes
@@ -262,13 +284,15 @@ export function drawLogical({ data, box, warn, esc, describing = false, pick = n
 }
 
 /**
- * A change's diagram (Land's What it changes): the components it touches, callers above what they
- * use, with the links that came (green), went (dotted) or call other routes (yellow, named on the
- * arrow), and the components whose functions changed lit up. Drawn into `el` at its width.
+ * A change's diagram (What it changes, in Land and Reviews): the components it touches, callers
+ * above what they use, with the links that came (green), went (dotted) or call other routes (yellow,
+ * named on the arrow), and the components whose functions changed lit up. Drawn into `el` at its
+ * width.
  */
-export function drawChangeMap(el, I, esc) {
+export function drawChangeMap(el, I, esc, broken = []) {
   const L = I?.links ?? { added: [], gone: [], changed: [] };
-  const edges = [...L.added.map((e) => ({ ...e, how: 'came' })), ...L.gone.map((e) => ({ ...e, how: 'went' })), ...L.changed.map((e) => ({ ...e, how: 'routes' }))];
+  const breaks = new Set(broken.map((b) => `${b.from}\n${b.to}`));
+  const edges = [...L.added.map((e) => ({ ...e, how: 'came', broken: breaks.has(`${e.from}\n${e.to}`) })), ...L.gone.map((e) => ({ ...e, how: 'went' })), ...L.changed.map((e) => ({ ...e, how: 'routes' }))];
   // Functions changed, new or gone in each component (steps and callers of the features changed).
   const touched = new Map();
   for (const f of I?.features ?? []) for (const s of [...f.steps, ...f.callers]) if (s.comp && s.how) touched.set(s.comp, (touched.get(s.comp) ?? new Set()).add(`${s.file}#${s.name}`));
@@ -291,11 +315,12 @@ export function drawChangeMap(el, I, esc) {
     .map((e, i) => {
       const { d, at } = arrowPath(pos[e.from], pos[e.to]);
       const r = e.how === 'routes' ? routes(e.routes) : [];
-      const tip = `${word[e.how]}: ${name(e.from)} → ${name(e.to)}${r.length ? `: ${r.join(', ')}` : e.found ? ` (${e.found})` : ''}`;
+      const tip = `${e.broken ? 'Breaks an architecture rule. ' : ''}${word[e.how]}: ${name(e.from)} → ${name(e.to)}${r.length ? `: ${r.join(', ')}` : e.found ? ` (${e.found})` : ''}`;
       const [x, y] = at([0.5, 0.35, 0.65][i % 3]);
       const cut = W < 500 ? 22 : 34;
       const label = r.length ? `${r[0].length > cut ? `${r[0].slice(0, cut - 1)}…` : r[0]}${r.length > 1 ? ` +${r.length - 1}` : ''}` : '';
-      return `<path class="design-arrow change-arrow ${e.how}" d="${d}" marker-end="url(#change-head-${e.how})"><title>${esc(tip)}</title></path>${label ? `<text class="change-label" x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" dominant-baseline="middle">${esc(label)}</text>` : ''}`;
+      const how = e.broken ? 'broken' : e.how;
+      return `<path class="design-arrow change-arrow ${how}" d="${d}" marker-end="url(#change-head-${how})"><title>${esc(tip)}</title></path>${label ? `<text class="change-label" x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" dominant-baseline="middle">${esc(label)}</text>` : ''}`;
     })
     .join('');
   const head = (how) => `<marker id="change-head-${how}" class="change-head ${how}" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker>`;
@@ -308,6 +333,118 @@ export function drawChangeMap(el, I, esc) {
     })
     .join('');
   el.style.height = `${height}px`;
-  el.innerHTML = `<svg class="design-arrows" width="${W}" height="${height}" role="img" aria-label="${esc(`What it changes: ${edges.map((e) => `${word[e.how]}, ${name(e.from)} to ${name(e.to)}`).join('; ') || `functions changed in ${ids.map(name).join(', ')}`}`)}"><defs>${['came', 'went', 'routes'].map(head).join('')}</defs>${arrows}</svg>${tiles}`;
+  el.innerHTML = `<svg class="design-arrows" width="${W}" height="${height}" role="img" aria-label="${esc(`What it changes: ${edges.map((e) => `${word[e.how]}, ${name(e.from)} to ${name(e.to)}`).join('; ') || `functions changed in ${ids.map(name).join(', ')}`}`)}"><defs>${['came', 'went', 'routes', 'broken'].map(head).join('')}</defs>${arrows}</svg>${tiles}`;
 }
 
+
+/**
+ * What a pull request changes (`data` from /agents/:id/pr-impact), for Land and Reviews: where it
+ * branched, the diagram (drawn after by drawChangeMaps), its features and the links that changed.
+ * `key` names the diagram; `expanded` holds the features left open.
+ */
+export function changeImpactHtml(data, esc, { key, expanded = null } = {}) {
+  const { impact: I, base, files } = data;
+  const tag = (how) => `<span class="design-tag ${how}">${how}</span> `;
+  // The features it changes that no test reaches (src/untested.js).
+  const testedBy = new Map((data.tests?.tested ?? []).map((t) => [t.key, t.by]));
+  const untested = (data.tests?.untested ?? []).map((k) => I.features.find((f) => f.key === k)?.name ?? k);
+  const name = (id) => I.names?.[id] ?? id;
+  const at = (s) => `<code>${esc(s.file)}${s.line ? `:${s.line}` : ''}</code>`;
+  const feature = (f) => {
+    const inner = [
+      ...f.routes.added.map((r) => `<li>${tag('new')}route <code>${esc(r)}</code></li>`),
+      ...f.routes.gone.map((r) => `<li>${tag('gone')}route <code>${esc(r)}</code></li>`),
+      ...f.callers.map((c) => `<li>${tag(c.how)}called from <b>${esc(c.name)}</b> ${at(c)}</li>`),
+      ...f.steps.map((st) => `<li>${tag(st.how)}<b>${esc(st.name)}</b> ${at(st)}</li>`),
+      f.more ? `<li class="hint">and ${f.more} more</li>` : '',
+    ].join('');
+    const t = testedBy.get(f.key);
+    const testTag = f.how === 'gone' || !data.tests ? '' : t ? ` <span class="design-tag tested" title="${esc(`Reached by ${t.join(', ')}`)}">tested</span>` : ' <span class="design-tag untested" title="No test calls its routes or names its functions">no test</span>';
+    return `<li>${f.how === 'changed' ? '' : tag(f.how)}<details data-impact-feature="${esc(f.key)}" ${expanded?.has(f.key) ? 'open' : ''}><summary><b>${esc(f.name)}</b>${testTag} <span class="hint">${esc(featureChangeWords(f) || 'its flow changed')}</span></summary><ul class="logical-routes">${inner}</ul></details></li>`;
+  };
+  const L = I.links;
+  const routes = (r) => [r.added.length && `now also ${r.added.join(', ')}`, r.gone.length && `no longer ${r.gone.join(', ')}`].filter(Boolean).join('; ');
+  const links = [
+    ...L.added.map((e) => `<li>${tag('new')}${esc(name(e.from))} → ${esc(name(e.to))} <span class="hint">${esc(e.found)}</span></li>`),
+    ...L.gone.map((e) => `<li>${tag('gone')}${esc(name(e.from))} → ${esc(name(e.to))}</li>`),
+    ...L.changed.map((e) => `<li>${tag('changed')}${esc(name(e.from))} → ${esc(name(e.to))} <span class="hint">${esc(routes(e.routes))}</span></li>`),
+  ];
+  const drawn = L.added.length + L.gone.length + L.changed.length || I.features.length;
+  const broken = (data.broken ?? []).map((b) => `<li><b>${esc(b.fromName ?? name(b.from))} must not use ${esc(b.toName ?? name(b.to))}</b>${b.why ? ` <span class="hint">(${esc(b.why)})</span>` : ''}: it adds this link${b.found ? ` <span class="hint">${esc(b.found)}</span>` : ''}</li>`);
+  const checked = untested.length + testedBy.size;
+  const testsNote = untested.length
+    ? `<p class="impact-untested">⚠ No test reaches ${untested.length === checked ? (checked === 1 ? 'the feature' : `any of the ${checked} features`) : `${untested.length} of the ${checked} features`} it changes: <b>${esc(untested.slice(0, 4).join(', '))}</b>${untested.length > 4 ? ` and ${untested.length - 4} more` : ''}${data.tests.changed ? '' : '; it changes no test file'}. <span class="hint">From the tests' text: one that calls its routes or names its functions.</span></p>`
+    : '';
+  return `${broken.length ? `<div class="impact-broken"><b>⛔ Breaks ${broken.length === 1 ? 'an architecture rule' : `${broken.length} architecture rules`}</b><ul>${broken.join('')}</ul></div>` : ''}${testsNote}<p class="hint">${files} file${files === 1 ? '' : 's'} changed, against where it branched from <code>${esc(base.ref)}</code> (${esc(base.sha.slice(0, 7))})${data.components === 'folders' ? '. Components are the top folders until Architecture → Logical → Find components with AI names them' : ''}.</p>
+    ${drawn ? `<div class="land-diagram" data-change-map="${esc(key)}"></div><p class="hint land-legend"><span><span class="change-key came"></span> new link</span>${broken.length ? '<span><span class="change-key broken"></span> breaks a rule</span>' : ''}<span><span class="change-key went"></span> link gone</span><span><span class="change-key routes"></span> calls other routes</span><span><span class="change-key box"></span> functions changed</span></p>` : ''}
+    ${I.features.length ? `<div><b>Features</b> <span class="hint">${I.featureCount}</span><ul class="logical-links">${I.features.map(feature).join('')}</ul>${I.featureCount > I.features.length ? `<span class="hint">and ${I.featureCount - I.features.length} more</span>` : ''}</div>` : '<p class="hint">No feature\'s flow changed.</p>'}
+    ${links.length ? `<div><b>Links between components</b><ul class="logical-links">${links.join('')}</ul></div>` : '<p class="hint">No link between components came, went or changed its routes.</p>'}`;
+}
+
+/** Draws each diagram changeImpactHtml left in `root`, at its width; `dataOf(key)` gives what it was given. */
+export function drawChangeMaps(root, dataOf, esc) {
+  for (const el of root.querySelectorAll('[data-change-map]')) {
+    const d = dataOf(el.dataset.changeMap);
+    drawChangeMap(el, d?.impact, esc, d?.broken ?? []);
+  }
+}
+
+/**
+ * A planned flow (Flow before code, src/planflow.js): its components, callers above what they call,
+ * each step an arrow numbered in order with its call: new to the code (green), there already
+ * (grey) or breaking an architecture rule (red); a reply is told on the call it answers. A
+ * component the code has none of is dashed.
+ */
+export function drawFlowMap(el, flow, components, esc) {
+  const ids = [...new Set(flow.steps.flatMap((s) => [s.from, s.to]))];
+  if (!ids.length) return void (el.innerHTML = '');
+  const here = new Map(components.map((c) => [c.name, c.here]));
+  // Rows in the order the flow reaches them: a component one below the step that first calls it
+  // (a reply, or a call back up, doesn't move it).
+  const rank = {};
+  for (const s of flow.steps) {
+    rank[s.from] ??= 0;
+    rank[s.to] ??= rank[s.from] + 1;
+  }
+  const W = el.clientWidth || 280;
+  const { pos, height } = layout(ids.map((id) => ({ id })), rank, W, 40, 58);
+  const word = { new: 'New link', known: 'In the code already', broken: 'Breaks an architecture rule' };
+  // A reply goes back along the call it answers: told on that arrow, not drawn as one of its own.
+  const replies = new Map();
+  for (const s of flow.steps) if (s.how === 'reply') replies.set(`${s.to}\n${s.from}`, [...(replies.get(`${s.to}\n${s.from}`) ?? []), s.call].filter(Boolean));
+  const arrows = flow.steps
+    .map((s, i) => {
+      if (s.how === 'reply') return '';
+      const { d, at } = arrowPath(pos[s.from], pos[s.to]);
+      const [x, y] = at([0.5, 0.35, 0.65][i % 3]);
+      const cut = W < 500 ? 24 : 40;
+      const label = `${i + 1}${s.call ? ` ${s.call.length > cut ? `${s.call.slice(0, cut - 1)}…` : s.call}` : ''}`;
+      const back = replies.get(`${s.from}\n${s.to}`);
+      const tip = `${i + 1}. ${s.from} → ${s.to}${s.call ? `: ${s.call}` : ''} (${word[s.how]}${s.rule?.why ? `: ${s.rule.why}` : ''})${back?.length ? `; replies ${back.join(', ')}` : ''}`;
+      return `<path class="design-arrow flow-arrow ${s.how}" d="${d}" marker-end="url(#flow-head-${s.how})"><title>${esc(tip)}</title></path><text class="change-label" x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" dominant-baseline="middle">${esc(label)}</text>`;
+    })
+    .join('');
+  const head = (how) => `<marker id="flow-head-${how}" class="flow-head ${how}" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker>`;
+  const tiles = ids
+    .map((id) => {
+      const p = pos[id];
+      const isNew = here.get(id) === false;
+      return `<div class="design-box logical-box change-box ${isNew ? 'flow-new' : ''}" style="left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px" title="${esc(`${id}${isNew ? ': not in the code yet' : ''}`)}"><span class="design-name">${esc(id)}</span>${isNew ? '<span class="design-tags"><span class="design-tag new">new</span></span>' : ''}</div>`;
+    })
+    .join('');
+  el.style.height = `${height}px`;
+  el.innerHTML = `<svg class="design-arrows" width="${W}" height="${height}" role="img" aria-label="${esc(`${flow.name}: ${flow.steps.map((s, i) => `${i + 1}, ${s.from} to ${s.to}${s.call ? `, ${s.call}` : ''}, ${word[s.how] ?? 'reply'}`).join('; ')}`)}"><defs>${['new', 'known', 'broken'].map(head).join('')}</defs>${arrows}</svg>${tiles}`;
+}
+
+/** The planned flows as HTML around their diagrams (drawn after by drawFlowMap into [data-flow-map]). */
+export function planFlowHtml(data, esc) {
+  if (data.error) return `<div class="plan-flow"><p class="hint fail">${esc(data.error)}</p></div>`;
+  const breaks = data.flows.flatMap((f) => f.steps).filter((s) => s.how === 'broken');
+  const fresh = data.components.filter((c) => !c.here);
+  return `<div class="plan-flow"><div><b>The flow it plans</b> <span class="hint">before any code: approve it with the plan, or say what to change</span></div>
+    ${breaks.length ? `<div class="impact-broken"><b>⛔ ${breaks.length === 1 ? 'A step breaks' : `${breaks.length} steps break`} an architecture rule</b><ul>${breaks.map((s) => `<li>${esc(s.from)} → ${esc(s.to)}${s.call ? ` <span class="hint">${esc(s.call)}</span>` : ''}${s.rule?.why ? ` (${esc(s.rule.why)})` : ''}</li>`).join('')}</ul></div>` : ''}
+    ${data.flows.map((f, i) => `<div class="plan-flow-one"><b>${esc(f.name || `Flow ${i + 1}`)}</b><div class="land-diagram" data-flow-map="${i}"></div></div>`).join('')}
+    <p class="hint land-legend"><span><span class="change-key came"></span> new link</span><span><span class="change-key known"></span> in the code already</span>${breaks.length ? '<span><span class="change-key broken"></span> breaks a rule</span>' : ''}${fresh.length ? '<span><span class="change-key fresh"></span> new component</span>' : ''}</p>
+    ${data.newComponents?.length ? `<div><span class="hint">New components</span><ul class="logical-links">${data.newComponents.map((c) => `<li><b>${esc(c.name)}</b>${c.why ? ` <span class="hint">${esc(c.why)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
+  </div>`;
+}

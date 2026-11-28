@@ -139,7 +139,7 @@ import * as git from './git.js';
 import { bugHeat, buildMap, touchedFiles } from './codemap.js';
 import { parseDiff } from '../public/review.js';
 import { assignedIssues, issueFields, jiraProblem, leadingIssue, loadJira, wordsAfterLink } from './jira.js';
-import { issueOf, issueRows } from './issues.js';
+import { issueOf, issueRows, planStepList } from './issues.js';
 import { askMessage, moduleBenchPrompt, resultsPath } from './benchmarks.js';
 import { designRows } from './designs.js';
 import { preReviewPrompt } from './prereview.js';
@@ -150,11 +150,11 @@ import { combine, factLines, facts as scoreFacts, improveMessage, scorecardMarkd
 import { acceptanceAgreedPrompt, acceptancePrompt, agreedMessage, cleanPoints, counts as acceptanceCounts, parseCriteria, results as acceptanceResults, SKIPPED_MESSAGE } from './acceptance.js';
 import { CLAIM_TEXTS, claimsMarkdown, claimsPrompt, combineClaims, parseClaims, totals as claimTotals } from './claims.js';
 import { CONTAINER_ENGINES, claudeToken, containerName, containerRunning, engineMounts, gitCommonDir, removeContainer, runArgs, stopContainer } from './container.js';
-import { conflictMessage, findConflicts, related, repoKey, summarize as summarizeConflicts } from './conflicts.js';
+import { conflictMessage, featureFiles, findConflicts, findFeatureClashes, related, repoKey, summarize as summarizeConflicts } from './conflicts.js';
 import { answerMessage, loadQuestions, questionsPath, questionsPrompt } from './inbox.js';
 import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
-import { LOGICAL_HEAD, addLinks, componentMap, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
+import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
 import { changeImpact, impactMarkdown, logicalRequestPrompt, requestPart, requestSnapshot, snapshotCompared } from './impact.js';
 import { addFlows, featureFlow, featureLines, featureList } from './flows.js';
 import { PRIVATE_MESSAGE, ideaPatch, keptPrivate, mustBeShareable } from './private.js';
@@ -179,6 +179,10 @@ import { runningClaude, scanClaudeSessions } from './sessions.js';
 import { builderAllowedTools, builderPrompt } from './builder.js';
 import { parseUpdate, stageOf, updatePrompt, withLink } from './announce.js';
 import { notePulse, pulseKind, pulseRestart, pulseView } from './pulse.js';
+import { sizeParts } from './prsize.js';
+import { breakMessage, cleanRules, ruleBreaks, rulesPrompt } from './archrules.js';
+import { featureTests } from './untested.js';
+import { flowMarks, flowPath, flowPrompt, loadFlowFile } from './planflow.js';
 import { DRIVE_DOCS, DRIVE_TOOLS, docUrl, driveHtml, drivePrompt, folderUrl, parseDrive } from './drive.js';
 import {
   bugFromRef,
@@ -459,6 +463,12 @@ export class AgentManager extends EventEmitter {
     return agent;
   }
 
+  /** Where an open pull request's lines are, against its repository's high-risk paths (see prsize.js). */
+  prParts(agent, size) {
+    const marked = this.config.standards?.enabled !== false && this.standards?.forAgent(agent).risk.length;
+    return sizeParts(size, marked ? this.standards.riskIn(agent, size.paths.map(([p]) => p)).map((r) => r.path) : null);
+  }
+
   view(agent) {
     const rt = this.runtimes.get(agent.id);
     const usage = { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, requests: 0, total: 0 };
@@ -481,7 +491,7 @@ export class AgentManager extends EventEmitter {
     const v = {
       ...agent,
       // Intent, spec and plan files that exist, with when each changed (task agents).
-      ...(NO_REPO.has(agent.kind) ? {} : { specDocs: specDocsInfo(agent.id) }),
+      ...(NO_REPO.has(agent.kind) ? {} : { specDocs: specDocsInfo(agent.id), planSteps: this.planStepsOf(agent) }),
       results: this.results(agent, rt, prs),
       // Why its work is not sent outside this computer (private.js), or null.
       keptPrivate: keptPrivate(agent),
@@ -501,7 +511,7 @@ export class AgentManager extends EventEmitter {
       usage,
       // Claude Code's own cost figure from the transcripts (absent until it records one).
       costUsd: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
-      prs: Object.values(agent.prs ?? {}).map((p) => ({ ...p, land: landState(p) })),
+      prs: Object.values(agent.prs ?? {}).map((p) => ({ ...p, land: landState(p), ...(p.size && p.state === 'OPEN' ? { parts: this.prParts(agent, p.size) } : {}) })),
       bugs: Object.values(agent.bugs ?? {}),
       conflicts: this.conflictGroups(agent),
       stuck: this.activeStuck(agent),
@@ -1316,7 +1326,59 @@ export class AgentManager extends EventEmitter {
       view,
       impact,
       requests: await this.logicalRequestsOf(g.key),
+      rules: this.archRules(g.key),
+      // Links that break a rule now, and those the agent's changes add.
+      broken: ruleBreaks(this.archRules(g.key), view.edges),
+      brokenByAgent: impact ? ruleBreaks(this.archRules(g.key), impact.links.added) : [],
     };
+  }
+
+  /** A project's architecture rules (archrules.js). */
+  archRules(projectKey) {
+    return this.store.data.archRules?.[projectKey] ?? [];
+  }
+
+  /** Sets a project's architecture rules, as you write them in Architecture → Logical. */
+  setArchRules(projectKey, rules) {
+    const { g } = this.designSource(projectKey, null);
+    if (!g || g.key !== projectKey) throw Object.assign(new Error('No project with its code on this computer'), { status: 404 });
+    const clean = cleanRules(rules);
+    this.store.data.archRules ??= {};
+    if (clean.length) this.store.data.archRules[g.key] = clean;
+    else delete this.store.data.archRules[g.key];
+    this.store.save();
+    console.log(`[agentmgr] architecture rules: ${g.name}: ${clean.length}`);
+    return { rules: clean };
+  }
+
+  /**
+   * When an agent says it is done: links its changes add that break its project's architecture
+   * rules are told to it, once per set of breaks, and kept on it to show.
+   */
+  async checkArchRules(agent) {
+    const project = this.projectInfo(agent);
+    const rules = project ? this.archRules(project.key) : [];
+    const cur = this.store.get(agent.id);
+    if (!cur || !cur.workdir || !fs.existsSync(cur.workdir)) return null;
+    if (!rules.length) {
+      if (cur.archBreaks) this.patch(cur.id, { archBreaks: null });
+      return null;
+    }
+    await this.updateChanges(cur, { force: true });
+    const notes = this.store.data.logicalNotes?.[project.key] ?? null;
+    const impact = await this.logicalImpact(cur, await this.designGraph(cur.workdir), notes);
+    const breaks = impact ? ruleBreaks(rules, impact.links.added) : [];
+    const sig = breaks.map((b) => b.rule).sort().join(',');
+    if (!breaks.length) {
+      if (cur.archBreaks) this.patch(cur.id, { archBreaks: null });
+      return [];
+    }
+    if (cur.archBreaks?.sig === sig) return breaks;
+    const names = Object.fromEntries(rules.map((r) => [r.id, `${r.fromName} → ${r.toName}`]));
+    this.patch(cur.id, { archBreaks: { sig, at: now(), breaks: breaks.map((b) => ({ ...b, name: names[b.rule] })) } });
+    console.log(`[agentmgr] architecture rules: ${cur.name} breaks ${breaks.map((b) => names[b.rule]).join(', ')}`);
+    this.tell(cur.id, breakMessage(rules, breaks), { source: 'architecture' });
+    return breaks;
   }
 
   /**
@@ -1373,8 +1435,9 @@ export class AgentManager extends EventEmitter {
    */
   async prImpact(ref, url) {
     const agent = this.mustGet(ref);
-    const prs = Object.values(agent.prs ?? {}).filter((p) => p.source !== 'mentioned');
-    const pr = url ? prs.find((p) => p.url === url) : prs.find((p) => p.state === 'OPEN');
+    // Its own pull requests, or the one a reviewer agent reviews.
+    const prs = Object.values(agent.prs ?? {}).filter((p) => p.source !== 'mentioned' || p.url === agent.reviewing?.url);
+    const pr = url ? prs.find((p) => p.url === url) : (prs.find((p) => p.url === agent.reviewing?.url) ?? prs.find((p) => p.state === 'OPEN'));
     if (!pr) throw Object.assign(new Error(url ? 'That pull request is not on this agent' : 'This agent has no open pull request'), { status: 404 });
     const dir = agent.workdir;
     if (!dir || !fs.existsSync(dir)) throw Object.assign(new Error('Its folder is gone'), { status: 400 });
@@ -1382,12 +1445,15 @@ export class AgentManager extends EventEmitter {
     const opts = { cwd: dir, timeout: 30_000 };
     const project = this.projectInfo(agent);
     const notes = (project && this.store.data.logicalNotes?.[project.key]) ?? null;
-    const key = `${pr.head}\n${notes?.at ?? ''}`;
+    const rules = project ? this.archRules(project.key) : [];
+    const key = `${pr.head}\n${notes?.at ?? ''}\n${rules.map((r) => r.id).join(',')}`;
     this.prImpacts ??= new Map();
     const hit = this.prImpacts.get(pr.url);
     if (hit?.key === key) return hit.out;
     if (!(await git.run('git', ['cat-file', '-e', `${pr.head}^{commit}`], opts).then(() => true, () => false))) {
-      await git.fetch(dir).catch(() => {});
+      // Someone else's pull request may be on a fork: its head is under pull/N/head.
+      if (pr.url === agent.reviewing?.url) await git.run('git', ['fetch', 'origin', `pull/${agent.reviewing.number}/head`], { ...opts, timeout: 60_000 }).catch(() => {});
+      else await git.fetch(dir).catch(() => {});
       if (!(await git.run('git', ['cat-file', '-e', `${pr.head}^{commit}`], opts).then(() => true, () => false))) throw Object.assign(new Error(`Its head commit ${pr.head.slice(0, 7)} is not in the agent's folder`), { status: 400 });
     }
     const target = pr.baseRefName ?? agent.baseRef?.split(' @ ')[0]?.replace(/^origin\//, '') ?? null;
@@ -1413,6 +1479,14 @@ export class AgentManager extends EventEmitter {
       components: notes ? 'named' : 'folders',
       impact: changeImpact(graphNow, graphThen, { notes }),
     };
+    // The features it changes that no test reaches (untested.js), with its tests as at its head.
+    const keys = out.impact.features.filter((f) => f.how !== 'gone').map((f) => f.key);
+    out.tests = { ...featureTests(graphNow, keys, (p) => at(nowText, pr.head, p) ?? null), changed: [...changed].filter(isTest).length };
+    // Links it adds that break the project's architecture rules.
+    out.broken = ruleBreaks(rules, out.impact.links.added).map((b) => {
+      const r = rules.find((x) => x.id === b.rule);
+      return { ...b, fromName: r.fromName, toName: r.toName, why: r.why };
+    });
     this.prImpacts.set(pr.url, { key, out });
     if (this.prImpacts.size > 30) this.prImpacts.delete(this.prImpacts.keys().next().value);
     return out;
@@ -1421,8 +1495,9 @@ export class AgentManager extends EventEmitter {
   /** The PR's changes at the feature level posted on it as a comment, when you press Post. */
   async postPrImpact(ref, url) {
     const agent = this.mustGet(ref);
+    if (agent.reviewing && (!url || url === agent.reviewing.url)) throw Object.assign(new Error("That's someone else's pull request: what goes on it is the review you post from Reviews"), { status: 400 });
     const r = await this.prImpact(agent.id, url);
-    const body = `${impactMarkdown(r.impact, { from: `where it branched from \`${r.base.ref}\` (${r.base.sha.slice(0, 7)})` })}\n\n<sub>At ${r.pr.head.slice(0, 7)}.</sub>`;
+    const body = `${impactMarkdown(r.impact, { from: `where it branched from \`${r.base.ref}\` (${r.base.sha.slice(0, 7)})`, tests: r.tests, broken: r.broken })}\n\n<sub>At ${r.pr.head.slice(0, 7)}.</sub>`;
     await git.run(ghBin(), ['pr', 'comment', r.pr.url, '--body', body], { cwd: agent.workdir, timeout: 60_000 });
     return { posted: true, url: r.pr.url };
   }
@@ -2004,6 +2079,8 @@ export class AgentManager extends EventEmitter {
       const file = path.join(fs.realpathSync(briefDir(agent.id)), path.basename(planPath(agent.id)));
       writableDir ??= path.dirname(file);
       prompts.push(agent.planReview.status === 'approved' ? planApprovedPrompt(file) : planReviewPrompt(file));
+      // Flow before code (planflow.js): the shape of the change, in the project's components.
+      if (agent.planReview.status !== 'approved' && this.config.planFlow !== false && !NO_REPO.has(agent.kind)) prompts.push(flowPrompt(path.join(path.dirname(file), path.basename(flowPath(agent.id))), this.componentNames(agent)));
     }
     if (agent.designDoc && task && !planning) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
@@ -2055,6 +2132,10 @@ export class AgentManager extends EventEmitter {
     // The repository's standards (standards.js): lessons to follow and the parts marked high risk.
     const standards = task ? this.standards?.prompt(agent) : '';
     if (standards) prompts.push(standards);
+    // Its project's architecture rules (archrules.js).
+    const archProject = task ? this.projectInfo(agent) : null;
+    const arch = archProject ? rulesPrompt(this.archRules(archProject.key)) : '';
+    if (arch) prompts.push(arch);
     // The person's own ground rules, for every session in every repository (groundrules.js).
     const ground = this.groundRules.prompt();
     if (ground) prompts.push(ground);
@@ -3318,6 +3399,8 @@ export class AgentManager extends EventEmitter {
       const rounds = !NO_REPO.has(agent.kind) && this.changesSource && this.preReview?.brief(agent, { finished });
       // A change under a high-risk path is reviewed by another model, also with review rounds off (standards.js).
       if (finished && !rounds && !NO_REPO.has(agent.kind) && this.changesSource) this.standards?.finished(agent).catch((e) => this.log?.(`standards: ${e.message}`));
+      // Links its changes add that break the project's architecture rules are told to it (archrules.js).
+      if (finished && !NO_REPO.has(agent.kind) && !agent.reviewing) this.checkArchRules(agent).catch((e) => console.log(`[agentmgr] architecture rules: ${e.message}`));
       if (finished && this.judge.enabled && !rounds) this.requestReview(id, { trigger: 'brief' }).catch(() => {});
       // ...and score it for the reviewer ("scorecard": { "auto": false } in config.json turns this off).
       // The points were agreed (or changed) after the last score: the brief saying done again is checked against them.
@@ -3343,6 +3426,9 @@ export class AgentManager extends EventEmitter {
       const file = loadPlanFile(id, agent.planReview);
       // A new or revised plan waits for review again, unless it was already approved (then it's a progress update).
       if (file) this.patch(id, { planReview: { ...agent.planReview, ...file, status: agent.planReview.status === 'approved' ? 'approved' : 'review' } });
+      // Its flow (planflow.js), shown with the plan.
+      const flow = loadFlowFile(id, this.store.get(id).planReview);
+      if (flow) this.patch(id, { planReview: { ...this.store.get(id).planReview, ...flow } });
     }
     // A debug report written or updated: the page hears, and draws it.
     if (agent.debug) {
@@ -3372,12 +3458,63 @@ export class AgentManager extends EventEmitter {
 
   // -------------------------------------------------------------- plan review
 
+  /** The steps of an agent's PLAN.md, with which are done (issues.js planStepList); read again when it changes. */
+  planStepsOf(agent) {
+    let st;
+    try {
+      st = fs.statSync(planPath(agent.id));
+    } catch {
+      return null;
+    }
+    this.planStepCache ??= new Map();
+    const hit = this.planStepCache.get(agent.id);
+    if (hit?.mtimeMs === st.mtimeMs) return hit.steps;
+    let steps = null;
+    try {
+      const list = planStepList(fs.readFileSync(planPath(agent.id), 'utf8').slice(0, 200_000));
+      steps = list.length ? list : null;
+    } catch {}
+    this.planStepCache.set(agent.id, { mtimeMs: st.mtimeMs, steps });
+    return steps;
+  }
+
+  /** The names of an agent's project components, for its instructions: as found by AI, else its top folders. */
+  componentNames(agent) {
+    const project = this.projectInfo(agent);
+    const notes = project && this.store.data.logicalNotes?.[project.key];
+    if (notes?.components?.length) return notes.components.map((c) => c.name);
+    try {
+      return fs
+        .readdirSync(agent.workdir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !['node_modules', 'dist', 'build', 'vendor', 'coverage', 'target'].includes(d.name))
+        .map((d) => d.name)
+        .slice(0, 24);
+    } catch {
+      return [];
+    }
+  }
+
+  /** The agent's planned flow, against its code now and the project's architecture rules (planflow.js). */
+  async planFlow(ref) {
+    const agent = this.mustGet(ref);
+    const f = agent.planReview?.flow;
+    if (!f) throw Object.assign(new Error("The agent hasn't written its flow"), { status: 404 });
+    if (f.error) return { error: f.error, at: agent.planReview.flowAt };
+    const project = this.projectInfo(agent);
+    const notes = (project && this.store.data.logicalNotes?.[project.key]) ?? null;
+    let V = null;
+    if (agent.workdir && fs.existsSync(agent.workdir)) V = logicalView(await this.designGraph(agent.workdir), { notes });
+    const nameOf = new Map((V?.components ?? []).map((c) => [c.id, c.name]));
+    const links = (V?.edges ?? []).filter((e) => !e.guessed).map((e) => ({ from: nameOf.get(e.from), to: nameOf.get(e.to) }));
+    return { ...flowMarks(f, { links, names: [...nameOf.values()], rules: project ? this.archRules(project.key) : [] }), at: agent.planReview.flowAt };
+  }
+
   /** Approve the plan (optionally with notes); the agent starts implementing. */
   approvePlan(ref, note, { force = false } = {}) {
     const agent = this.mustGet(ref);
     if (!agent.planReview || agent.planReview.status === 'approved' || (!force && agent.planReview.status !== 'review')) throw Object.assign(new Error('There is no plan waiting for review'), { status: 409 });
     this.patch(agent.id, { planReview: { ...agent.planReview, status: 'approved', decidedAt: now(), note: note?.trim() || null } });
-    return this.tell(agent.id, `Plan approved. Go ahead and implement it.${note?.trim() ? `\n\nNotes from the review:\n${note.trim()}` : ''}`);
+    return this.tell(agent.id, `Plan approved. Go ahead and implement it, ticking each step in the plan file ("- [x]") as you finish it.${note?.trim() ? `\n\nNotes from the review:\n${note.trim()}` : ''}`);
   }
 
   /** Send the plan back with what to change; the agent revises PLAN.md and waits again. */
@@ -4342,6 +4479,36 @@ export class AgentManager extends EventEmitter {
     const prev = this.changeSets.get(agent.id);
     this.changeSets.set(agent.id, { ...res, baseSha, at: now() });
     if (JSON.stringify(prev?.files) !== JSON.stringify(res.files)) this.recomputeConflicts();
+    this.readFeatureMap(agent);
+  }
+
+  /**
+   * Which features each file of an agent's repository is on, for overlaps at the level of features
+   * (see conflicts.js featureFiles). Read from its folder while another agent there has changes too,
+   * at most every 10 minutes per repository.
+   */
+  async readFeatureMap(agent) {
+    const key = repoKey(agent);
+    if (!key || NO_REPO.has(agent.kind) || this.config.featureOverlaps === false) return;
+    const others = [...this.changeSets.keys()].some((id) => {
+      const o = id !== agent.id && this.store.get(id);
+      return o && repoKey(o) === key && !related(o, agent) && Object.keys(this.changeSets.get(id).files ?? {}).length;
+    });
+    if (!others || !Object.keys(this.changeSets.get(agent.id)?.files ?? {}).length) return;
+    this.featureMaps ??= new Map();
+    const cur = this.featureMaps.get(key);
+    if (cur && (cur.pending || Date.now() - cur.at < (this.config.featureMapSec ?? 600) * 1000)) return;
+    this.featureMaps.set(key, { ...cur, at: Date.now(), pending: true });
+    let map = cur?.map ?? null;
+    try {
+      const graph = await this.designGraph(agent.workdir);
+      const project = this.projectInfo(agent);
+      map = featureFiles(graph, (project && this.store.data.logicalNotes?.[project.key]) ?? null);
+    } catch (e) {
+      console.log(`[agentmgr] overlaps: couldn't read the features of ${agent.name}'s code: ${e.message}`);
+    }
+    this.featureMaps.set(key, { at: Date.now(), map, pending: false });
+    if (map !== cur?.map) this.recomputeConflicts();
   }
 
   recomputeConflicts() {
@@ -4349,6 +4516,7 @@ export class AgentManager extends EventEmitter {
       .map(([id, c]) => ({ agent: this.store.get(id), changes: c, baseSha: c.baseSha }))
       .filter((e) => e.agent);
     const next = findConflicts(entries);
+    for (const [id, list] of findFeatureClashes(entries, (key) => this.featureMaps?.get(key)?.map ?? null)) next.set(id, [...(next.get(id) ?? []), ...list]);
     this.judgeClashes(entries, next);
     const ids = new Set([...this.conflicts.keys(), ...next.keys()]);
     const before = this.conflicts;
@@ -4378,6 +4546,7 @@ export class AgentManager extends EventEmitter {
         for (let j = i + 1; j < group.length; j++) {
           const [x, y] = [group[i], group[j]].sort((p, q) => p.agent.id.localeCompare(q.agent.id));
           if (related(x.agent, y.agent)) continue;
+          // A file or a feature in common (overlaps has both).
           const shareFile = (overlaps.get(x.agent.id) ?? []).some((c) => c.with.id === y.agent.id);
           const dy = dirs(y);
           if (!shareFile && ![...dirs(x)].some((d) => dy.has(d))) continue;
@@ -4434,13 +4603,13 @@ export class AgentManager extends EventEmitter {
       const other = this.store.get(otherId);
       if (!other || out.some((g) => g.agent.id === otherId)) continue;
       const { first, info } = ai(v);
-      out.push({ agent: { id: other.id, name: other.name }, files: [], lines: 0, mergeFirst: first ?? agent.id, ai: info });
+      out.push({ agent: { id: other.id, name: other.name }, files: [], features: [], lines: 0, mergeFirst: first ?? agent.id, ai: info });
     }
     return out;
   }
 
   clashFeedback(agent, group, outcome) {
-    const what = group.files.length ? group.files.map((f) => f.file).slice(0, 4).join(', ') : group.ai?.reason ?? 'related code';
+    const what = group.files.length ? group.files.map((f) => f.file).slice(0, 4).join(', ') : group.features?.length ? `the same features: ${group.features.map((f) => f.name).join(', ')}` : group.ai?.reason ?? 'related code';
     this.judge.feedback('clash', { summary: `${agent.name} and ${group.agent.name}: ${what}`, verdict: group.ai?.reason ? `${group.ai.conflict ? 'collide' : 'no collision'} (${group.ai.confidence})` : 'not asked', outcome });
   }
 

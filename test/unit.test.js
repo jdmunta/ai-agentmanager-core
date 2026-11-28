@@ -32,7 +32,9 @@ import { moveTranscript } from '../src/handoff.js';
 import { commentsMessage, parseBaseRef, prBase } from '../src/review.js';
 import { parseDiff } from '../public/review.js';
 import { pulseSegments, pulseStrip, spanText } from '../public/pulse.js';
-import { drawChangeMap } from '../public/logical.js';
+import { changeImpactHtml, drawChangeMap, drawFlowMap, planFlowHtml } from '../public/logical.js';
+import { prSize, sizeParts } from '../src/prsize.js';
+import { sizeBar, sizeWord } from '../public/prsize.js';
 import { notePulse, pulseKind, pulseRestart, pulseView } from '../src/pulse.js';
 import { normalizeReview, parsePrUrl, recheckMessage, reviewDraft, reviewRows, reviewerPrompt, Reviews } from '../src/reviews.js';
 import { reviewerSpeech } from '../public/reviews.js';
@@ -413,6 +415,43 @@ test('conflict radar: same lines vs same file, merge order, and related agents s
   const merged = findConflicts([e('a', { 'x.js': f([[1, 1]]) }), { ...e('b', { 'x.js': f([[1, 1]], 99, 99) }, { prs: { u: { state: 'MERGED' } } }), baseSha: 'b2' }]);
   assert.equal(merged.get('a')[0].mergeFirst, 'b');
   assert.equal(merged.get('a')[0].severity, 'file');
+});
+
+test('conflict radar at the level of features: the same feature changed from different files, helpers on every way left out', async () => {
+  const { featureFiles, findFeatureClashes, summarize, conflictMessage } = await import('../src/conflicts.js');
+  const sources = Object.entries({
+    'web/app.js': "export async function list() {\n  return (await fetch('/api/items')).json();\n}\nexport function show(id) {\n  return fetch(`/api/stock/${id}`);\n}\n",
+    'server/main.js': "import express from 'express';\nimport { listItems } from './items.js';\nimport { count } from './stock.js';\nconst app = express();\napp.get('/api/items', (q, r) => r.json(listItems()));\napp.get('/api/stock/:id', (q, r) => r.json(count(q.params.id)));\n",
+    'server/items.js': "export function listItems() {\n  return [];\n}\n",
+    'server/stock.js': "export function count(id) {\n  return id;\n}\n",
+    'test/items.test.js': "import { listItems } from '../server/items.js';\nlistItems();\n",
+  }).map(([p, text]) => ({ path: p, text }));
+  const graph = addFlows(addLinks(buildGraph(sources), sources), sources);
+  const map = featureFiles(graph, { features: { items: { name: 'Item list' } } });
+  assert.deepEqual(map.get('server/items.js'), [{ key: 'items', name: 'Item list' }]);
+  assert.deepEqual(map.get('web/app.js').map((f) => f.key).sort(), ['items', 'stock'], 'the page calls both');
+  assert.ok(!map.has('test/items.test.js'), 'tests are no feature');
+
+  const e = (id, files, extra = {}) => ({ agent: { id, name: id, sourceDir: '/clone', prs: {}, ...extra }, baseSha: 'b1', changes: { files: Object.fromEntries(files.map((f) => [f, { ranges: [[1, 1]], added: 1, removed: 0 }])) } });
+  const entries = [e('api', ['server/items.js']), e('page', ['web/app.js']), e('stock', ['server/stock.js']), e('race', ['server/items.js'], { raceId: 'r' }), e('race2', ['web/app.js'], { raceId: 'r' })];
+  const out = findFeatureClashes(entries, (k) => (k === '/clone' ? map : null));
+  assert.deepEqual(out.get('api').filter((c) => c.with.id === 'page'), [{ severity: 'feature', feature: { key: 'items', name: 'Item list' }, mine: ['server/items.js'], theirs: ['web/app.js'], with: { id: 'page', name: 'page' }, mergeFirst: 'api' }]);
+  assert.deepEqual(out.get('page').map((c) => [c.with.id, c.feature.key]).sort(), [['api', 'items'], ['race', 'items'], ['stock', 'stock']]);
+  assert.ok(!out.get('api').some((c) => c.with.id === 'stock'), 'different features: no clash');
+  assert.ok(!(out.get('race') ?? []).some((c) => c.with.id === 'race2'), 'attempts of one race are meant to overlap');
+  assert.equal(findFeatureClashes(entries, () => null).size, 0, 'features not read yet: nothing');
+
+  const g = summarize(out.get('page')).find((x) => x.agent.id === 'api');
+  assert.deepEqual([g.files, g.features], [[], [{ key: 'items', name: 'Item list', mine: ['web/app.js'], theirs: ['server/items.js'] }]]);
+  assert.match(conflictMessage({ id: 'page' }, g), /is changing the same features as you in this repository, from other files: Item list \(you: web\/app\.js; them: server\/items\.js\)\. Agree on how they fit together/);
+
+  // A helper on the way of more than half the features says nothing about one of them.
+  const many = Object.entries({
+    'server/main.js': `import express from 'express';\nimport { log } from './log.js';\nconst app = express();\n${['a', 'b', 'c', 'd'].map((x) => `app.get('/api/${x}', (q, r) => r.json(log('${x}')));`).join('\n')}\n`,
+    'server/log.js': "export function log(x) {\n  return x;\n}\n",
+  }).map(([p, text]) => ({ path: p, text }));
+  const hub = featureFiles(addFlows(addLinks(buildGraph(many), many), many));
+  assert.ok(!hub.has('server/log.js') && !hub.has('server/main.js'), JSON.stringify([...hub.keys()]));
 });
 
 test('stuck detection: repeat, thrash and drift, and not when things change', async () => {
@@ -8345,5 +8384,172 @@ test("a pull request's diagram: the components it touches, callers above, the li
   // Nothing it touches: nothing drawn.
   drawChangeMap(el, { links: { added: [], gone: [], changed: [] }, features: [] }, esc);
   assert.equal(el.innerHTML, '');
+
+  // Its text, as Land and Reviews show it: the diagram's place, features (one left open) and links.
+  const f = { key: 'photos', name: 'Photos', how: 'changed', routes: { added: ['DELETE /api/photos/*'], gone: [] }, callers: [], steps: [{ file: 'a.py', line: 3, name: 'drop', how: 'new' }] };
+  const html = changeImpactHtml({ impact: { ...I, features: [f], featureCount: 1 }, base: { ref: 'main', sha: 'abc1234567' }, files: 2, components: 'named' }, esc, { key: 'pr<1>', expanded: new Set(['photos']) });
+  assert.match(html, /^<p class="hint">2 files changed, against where it branched from <code>main<\/code> \(abc1234\)\.<\/p>/);
+  assert.match(html, /data-change-map="pr&#60;1&#62;"/);
+  assert.match(html, /<details data-impact-feature="photos" open><summary><b>Photos<\/b> <span class="hint">\+1 route, 1 new<\/span>/);
+  assert.match(html, /Gallery UI → Photos API <span class="hint">now also DELETE \/api\/photos\/\*<\/span>/);
+  const none = changeImpactHtml({ impact: { names: {}, links: { added: [], gone: [], changed: [] }, features: [], featureCount: 0 }, base: { ref: 'main', sha: 'abc1234567' }, files: 1, components: 'folders' }, esc, { key: 'k' });
+  assert.ok(!none.includes('data-change-map'), 'no diagram for nothing');
+  assert.match(none, /Components are the top folders/);
 });
 
+
+test("a pull request's size and risk: its lines by where they are, high-risk paths as marked or guessed, and the bar", () => {
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const files = [
+    { path: 'src/auth/login.js', additions: 30, deletions: 10 },
+    { path: 'src/app.js', additions: 50, deletions: 5 },
+    { path: 'test/app.test.js', additions: 80, deletions: 0 },
+    { path: 'README.md', additions: 4, deletions: 1 },
+    { path: 'package-lock.json', additions: 300, deletions: 200 },
+    { path: 'db/migrations/002_add.sql', additions: 12, deletions: 0 },
+  ];
+  const size = prSize({ additions: 476 + 20, deletions: 216, files });
+  assert.deepEqual([size.add, size.del, size.files, size.paths[0]], [496, 216, 6, ['package-lock.json', 500]]);
+  assert.equal(prSize({}), null, 'no counts from GitHub: no size');
+  // No high-risk paths marked: the usual ones stand in, as a guess. Lines in files not listed count as code.
+  const guess = sizeParts(size);
+  assert.deepEqual([guess.risk, guess.code, guess.tests, guess.docs, guess.other, guess.guessed], [52, 75, 80, 5, 500, true]);
+  assert.deepEqual(guess.riskPaths, ['src/auth/login.js', 'db/migrations/002_add.sql']);
+  // Marked: only those.
+  const marked = sizeParts(size, ['src/app.js']);
+  assert.deepEqual([marked.risk, marked.code, marked.guessed, marked.riskPaths], [55, 72, false, ['src/app.js']]);
+  assert.deepEqual([sizeWord(40), sizeWord(300), sizeWord(900), sizeWord(2000)], ['small', 'medium', 'large', 'very large']);
+
+  const bar = sizeBar({ size, parts: marked }, esc);
+  assert.match(bar, /aria-label="Size large: \+496 −216 in 6 files; 55 high risk, 72 code, 80 tests, 5 docs, 500 lock files and the like"/);
+  assert.match(bar, /Under a high-risk path: src\/app\.js/);
+  assert.match(bar, /<span class="size-seg size-risk" style="flex-grow:55"><\/span><span class="size-seg size-code" style="flex-grow:72">/);
+  assert.match(bar, /<b class="size-flag">⚠ 1<\/b>/);
+  assert.match(sizeBar({ size, parts: guess }, esc), /size-risk guessed[^]*may be high risk|may be high risk[^]*size-risk guessed/);
+  assert.match(sizeBar({ size, parts: guess }, esc), /<b class="size-flag guessed">⚠\? 2<\/b>/);
+  const small = sizeBar({ size: prSize({ additions: 3, deletions: 0, files: [{ path: 'a.js', additions: 3, deletions: 0 }] }), parts: sizeParts(prSize({ additions: 3, deletions: 0, files: [{ path: 'a.js', additions: 3, deletions: 0 }] }), []) }, esc);
+  assert.match(small, /width:17%/);
+  assert.ok(!small.includes('size-flag'), 'nothing risky: no flag');
+  assert.equal(sizeBar({}, esc), '');
+});
+
+test('architecture rules: cleaned as sent, links from the code that break one, what agents are told, and the diagram and words of a change that breaks one', async () => {
+  const { cleanRules, ruleBreaks, rulesPrompt, breakMessage } = await import('../src/archrules.js');
+  const rules = cleanRules([{ from: 'c:web', to: 'c:store', fromName: 'Gallery UI', toName: 'Photo Store', why: 'pages go through the API' }, { from: 'c:web', to: 'c:store' }, { from: 'c:api', to: 'x:files:' }]);
+  assert.deepEqual(rules.map((r) => [r.id, r.fromName, r.toName, r.why]), [['c:web>c:store', 'Gallery UI', 'Photo Store', 'pages go through the API'], ['c:api>x:files:', 'c:api', 'x:files:', '']], 'one rule per pair');
+  assert.throws(() => cleanRules([{ from: 'c:web', to: 'c:web' }]), /may use itself/);
+  assert.throws(() => cleanRules([{ from: 'c:web' }]), /names the component/);
+  assert.throws(() => cleanRules('c:web'), /a list/);
+  assert.throws(() => cleanRules(Array.from({ length: 31 }, (_, i) => ({ from: `c:${i}`, to: 'c:x' }))), /At most 30/);
+  const edges = [{ from: 'c:web', to: 'c:store', found: 'imports store.js' }, { from: 'c:web', to: 'c:api' }, { from: 'c:api', to: 'x:files:', guessed: true }];
+  assert.deepEqual(ruleBreaks(rules, edges), [{ rule: 'c:web>c:store', from: 'c:web', to: 'c:store', found: 'imports store.js' }], "a link the model only guessed doesn't count");
+  assert.equal(rulesPrompt([]), '');
+  assert.match(rulesPrompt(rules), /Architecture rules of this project[^]*if the task seems to need one, ask first:\n- Gallery UI must not use Photo Store \(pages go through the API\)\n- c:api must not use x:files:/);
+  assert.match(breakMessage(rules, ruleBreaks(rules, edges)), /^Your changes break the project's architecture rules:\n- Gallery UI must not use Photo Store \(pages go through the API\): your changes add this link \(imports store\.js\)\.\nRework them/);
+
+  // On a pull request's What it changes: said first, and the arrow drawn as breaking it.
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const I = { names: { 'c:web': 'Gallery UI', 'c:store': 'Photo Store' }, links: { added: [{ from: 'c:web', to: 'c:store', found: 'imports store.js' }], gone: [], changed: [] }, features: [], featureCount: 0 };
+  const broken = [{ rule: 'c:web>c:store', from: 'c:web', to: 'c:store', found: 'imports store.js', fromName: 'Gallery UI', toName: 'Photo Store', why: 'pages go through the API' }];
+  const html = changeImpactHtml({ impact: I, broken, base: { ref: 'main', sha: 'abc1234567' }, files: 1, components: 'named' }, esc, { key: 'k' });
+  assert.match(html, /^<div class="impact-broken"><b>⛔ Breaks an architecture rule<\/b><ul><li><b>Gallery UI must not use Photo Store<\/b> <span class="hint">\(pages go through the API\)<\/span>: it adds this link/);
+  assert.match(html, /change-key broken/);
+  const el = { clientWidth: 300, style: {}, innerHTML: '' };
+  drawChangeMap(el, I, esc, broken);
+  assert.match(el.innerHTML, /class="design-arrow change-arrow broken"[^>]*marker-end="url\(#change-head-broken\)"><title>Breaks an architecture rule\. New link: Gallery UI → Photo Store/);
+  drawChangeMap(el, I, esc);
+  assert.match(el.innerHTML, /change-arrow came/, 'no rule: a new link as any other');
+});
+
+test("untested features: a test that calls a feature's routes or names its functions with their file reaches it; the rest are said", async () => {
+  const { featureTests, routeProbe } = await import('../src/untested.js');
+  assert.deepEqual(['GET /api/items/*', 'POST /api/items', 'GET /', 'GET /api/', 'DELETE /api/photos/:id'].map(routeProbe), ['/api/items/', '/api/items', null, null, '/api/photos/']);
+  const files = {
+    'server/app.js': "import express from 'express';\nimport { listItems } from './items.js';\nimport { count } from './stock.js';\nimport { drop } from './photos.js';\nconst app = express();\napp.get('/api/items', (q, r) => r.json(listItems()));\napp.get('/api/stock/:id', (q, r) => r.json(count(q.params.id)));\napp.delete('/api/photos/:id', (q, r) => r.json(drop(q.params.id)));\n",
+    'server/items.js': 'export function listItems() {\n  return [];\n}\n',
+    'server/stock.js': 'export function count(id) {\n  return id;\n}\n',
+    'server/photos.js': 'export function drop(id) {\n  return id;\n}\n',
+    // By its route; by a function and its file; and one that names a function without its file.
+    'test/api.test.js': "test('items', async () => { await request(app).get('/api/items'); });\n",
+    'test/stock.test.js': "import { count } from '../server/stock.js';\ntest('n', () => count(1));\n",
+    'test/other.test.js': "test('x', () => drop(1));\n",
+  };
+  const sources = Object.entries(files).map(([p, text]) => ({ path: p, text }));
+  const graph = addFlows(addLinks(buildGraph(sources), sources), sources);
+  const r = featureTests(graph, ['items', 'stock', 'photos', 'nope'], (p) => files[p] ?? null);
+  assert.deepEqual(r, { tested: [{ key: 'items', by: ['test/api.test.js'] }, { key: 'stock', by: ['test/stock.test.js'] }], untested: ['photos'] });
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const f = (key, name) => ({ key, name, how: 'changed', routes: { added: [], gone: [] }, callers: [], steps: [{ file: 'a.js', line: 1, name: 'x', how: 'changed' }] });
+  const I = { names: {}, links: { added: [], gone: [], changed: [] }, features: [f('items', 'Items'), f('photos', 'Photos')], featureCount: 2 };
+  const html = changeImpactHtml({ impact: I, tests: { tested: [{ key: 'items', by: ['test/api.test.js'] }], untested: ['photos'], changed: 0 }, base: { ref: 'main', sha: 'abc1234567' }, files: 2, components: 'named' }, esc, { key: 'k' });
+  assert.match(html, /^<p class="impact-untested">⚠ No test reaches 1 of the 2 features it changes: <b>Photos<\/b>; it changes no test file\./);
+  assert.match(html, /<b>Items<\/b> <span class="design-tag tested" title="Reached by test\/api\.test\.js">tested<\/span>/);
+  assert.match(html, /<b>Photos<\/b> <span class="design-tag untested"/);
+  const all = changeImpactHtml({ impact: I, tests: { tested: [], untested: ['items', 'photos'], changed: 1 }, base: { ref: 'main', sha: 'abc1234567' }, files: 2, components: 'named' }, esc, { key: 'k' });
+  assert.match(all, /No test reaches any of the 2 features it changes: <b>Items, Photos<\/b>\. /);
+  assert.ok(!changeImpactHtml({ impact: I, base: { ref: 'main', sha: 'abc1234567' }, files: 2 }, esc, { key: 'k' }).includes('design-tag tested'), 'not read: not said');
+});
+
+test('flow before code: the flow file read and checked, each step marked against the code and the rules, and drawn', async () => {
+  const { parseFlow, flowMarks, flowPrompt } = await import('../src/planflow.js');
+  assert.match(flowPrompt('/b/FLOW.json', ['web', 'server']), /^With the plan, write \/b\/FLOW\.json[^]*The project's components: web, server\. Use these names/);
+  assert.ok(!flowPrompt('/b/FLOW.json', []).includes("The project's components"));
+  assert.match(parseFlow('{').error, /isn't JSON/);
+  assert.match(parseFlow('{"flows":[{"name":"x","steps":[{"from":"web","to":"web"}]}]}').error, /no flow with steps/);
+  const flow = parseFlow(JSON.stringify({
+    flows: [{ name: 'Delete a photo', steps: [{ from: 'Gallery UI', to: 'Photos API', call: 'DELETE /api/photos/:id' }, { from: 'photos api', to: 'Photo Store', call: 'remove(id)' }, { from: 'Gallery UI', to: 'Photo Store', call: 'cache.drop(id)' }, { from: 'Photos API', to: 'Trash', call: 'move(file)' }, { from: 'Trash', to: 'Photos API', call: 'ok' }, { from: '', to: 'x' }] }, { name: 'Empty', steps: [] }],
+    newComponents: [{ name: 'Trash', why: 'deleted photos kept 30 days' }],
+  }));
+  assert.deepEqual([flow.flows.length, flow.flows[0].steps.length, flow.newComponents], [1, 5, [{ name: 'Trash', why: 'deleted photos kept 30 days' }]]);
+  const m = flowMarks(flow, {
+    links: [{ from: 'Gallery UI', to: 'Photos API' }, { from: 'Photos API', to: 'Photo Store' }],
+    names: ['Gallery UI', 'Photos API', 'Photo Store'],
+    rules: [{ id: 'c:web>c:store', fromName: 'Gallery UI', toName: 'Photo Store', why: 'pages go through the API' }],
+  });
+  assert.deepEqual(m.flows[0].steps.map((s) => s.how), ['known', 'known', 'broken', 'new', 'reply'], 'names matched whatever their case; back along a step is its reply');
+  assert.deepEqual(m.flows[0].steps[2].rule, { id: 'c:web>c:store', why: 'pages go through the API' });
+  assert.deepEqual(m.components.map((c) => [c.name, c.here]), [['Gallery UI', true], ['Photos API', true], ['Photo Store', true], ['Trash', false]], 'one box per component, as the code spells it');
+  assert.equal(m.flows[0].steps[1].from, 'Photos API');
+  assert.equal(m.breaks, 1);
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = planFlowHtml(m, esc);
+  assert.match(html, /⛔ A step breaks an architecture rule<\/b><ul><li>Gallery UI → Photo Store <span class="hint">cache\.drop\(id\)<\/span> \(pages go through the API\)/);
+  assert.match(html, /<b>Delete a photo<\/b><div class="land-diagram" data-flow-map="0">/);
+  assert.match(html, /<b>Trash<\/b> <span class="hint">deleted photos kept 30 days/);
+  const el = { clientWidth: 360, style: {}, innerHTML: '' };
+  drawFlowMap(el, m.flows[0], m.components, esc);
+  assert.deepEqual([...el.innerHTML.matchAll(/flow-arrow (\w+)/g)].map((x) => x[1]), ['known', 'known', 'broken', 'new'], 'the reply on the call it answers');
+  assert.match(el.innerHTML, /4\. Photos API → Trash: move\(file\) \(New link\); replies ok/);
+  assert.match(el.innerHTML, />1 DELETE \/api\/photos\/:id</);
+  assert.match(el.innerHTML, /design-box logical-box change-box flow-new"[^>]*title="Trash: not in the code yet"/);
+  // A call down and its replies back up: one row each, in the order the flow reaches them.
+  const loop = { name: 'x', steps: [['web', 'client'], ['client', 'server'], ['server', 'client'], ['client', 'web']].map(([from, to]) => ({ from, to, call: '', how: 'new' })) };
+  drawFlowMap(el, loop, [], esc);
+  const top = (n) => Number(el.innerHTML.match(new RegExp(`top:(\\d+(?:\\.\\d+)?)px[^>]*title="${n}"`))?.[1]);
+  assert.ok(top('web') < top('client') && top('client') < top('server'), el.innerHTML);
+  assert.match(planFlowHtml({ error: 'FLOW.json isn\'t JSON' }, esc), /hint fail/);
+});
+
+test("a plan as steps: its Steps section or its task list, top-level items only, done ticked; the one it is on now while it works", async () => {
+  const { planStepList } = await import('../src/issues.js');
+  const { planStepsHtml, stepNow } = await import('../public/plansteps.js');
+  assert.deepEqual(planStepList('# Plan: x\n## Goal\ny\n## Steps\n- [x] Read the code\n  - [ ] a detail\n- [ ] **Add** the `route`\n- [ ] Test it\n## Files to change\n- [ ] a.js\n'), [{ text: 'Read the code', done: true }, { text: 'Add the route', done: false }, { text: 'Test it', done: false }]);
+  assert.deepEqual(planStepList('## Implementation steps\n1. One\n2) Two\n'), [{ text: 'One', done: false }, { text: 'Two', done: false }], 'numbered steps');
+  assert.deepEqual(planStepList('Progress:\n- [x] one\n- plain note\n- [ ] two\n'), [{ text: 'one', done: true }, { text: 'two', done: false }], 'no Steps section: the task list');
+  assert.deepEqual(planStepList('nothing here'), []);
+  assert.equal(planStepList(Array.from({ length: 50 }, (_, i) => `- [ ] s${i}`).join('\n')).length, 40);
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const steps = [{ text: 'Read', done: true }, { text: 'Add <route>', done: false }, { text: 'Test', done: false }];
+  assert.equal(stepNow(steps, true), 1);
+  assert.equal(stepNow(steps, false), -1, 'not running: on none');
+  const html = planStepsHtml({ planSteps: steps, runtime: { running: true } }, esc);
+  assert.match(html, /aria-label="Plan: 1 of 3 steps done; now: Add &#60;route&#62;"/);
+  assert.deepEqual([...html.matchAll(/steps-seg (\w+)/g)].map((m) => m[1]), ['done', 'now', 'todo']);
+  assert.match(html, /<b>1\/3<\/b> <span class="hint">Now: Add &#60;route&#62;<\/span>/);
+  assert.match(planStepsHtml({ planSteps: steps.map((s) => ({ ...s, done: true })), runtime: { running: true } }, esc), /All steps done/);
+  assert.match(planStepsHtml({ planSteps: steps, runtime: {} }, esc, { open: true }), /^<details class="plan-steps" data-plan-steps open>/);
+  assert.equal(planStepsHtml({ planSteps: null }, esc), '');
+});

@@ -18,6 +18,8 @@ import { badgeHtml as scoreBadge, chipHtml as scoreChip, improveHtml, scorecardH
 import { bindListen, listenHtml, play, speakable, now as speaking, stop as stopSpeaking } from '/speak.js';
 import { initReview } from '/review.js';
 import { initLand, prChips } from '/land.js';
+import { drawFlowMap, planFlowHtml } from '/logical.js';
+import { planStepsHtml } from '/plansteps.js';
 import { initTriggers } from '/triggers.js';
 import { initSpend } from '/spend.js';
 import { initGoals } from '/goals.js';
@@ -859,11 +861,14 @@ function renderDocDialog() {
   else if (specKind && !d?.markdown) body.innerHTML = `<p class="hint">${docView.kind === 'intent' ? 'No intent file for this agent (agents created before 1.9 have none).' : `The agent hasn't written its ${label.toLowerCase()} yet. It writes ${docView.kind === 'spec' ? 'the spec before changing code' : docView.kind === 'designdoc' ? 'the design doc once its plan is settled and publishes it as an Artifact' : docView.kind === 'benchmark' ? 'the benchmark results once the change works' : 'the plan and keeps it current'}.`}</p>`;
   else if (d?.markdown) {
     // The scorecard's Improve button follows the agent being improved.
-    const version = docView.kind === 'scorecard' ? `${d.at}:${Boolean(a.improving)}` : d.at;
+    // The plan's flow (Flow before code) is drawn above it, and again when the agent revises it.
+    const flowed = plan && a.planReview.flowAt;
+    const version = docView.kind === 'scorecard' ? `${d.at}:${Boolean(a.improving)}` : flowed ? `${d.at}:${a.planReview.flowAt}` : d.at;
     if (body.dataset.rendered !== version) {
-      body.innerHTML = docView.kind === 'scorecard' ? scorecardHtml(d, esc, { actions: improveHtml(a) }) : docView.kind === 'update' ? updateHtml(a, d, { esc, docHtml }) : docView.kind === 'claims' ? claimsHtml(d, esc) : d.data ? humanAiHtml(d) : docHtml(d.markdown);
+      body.innerHTML = docView.kind === 'scorecard' ? scorecardHtml(d, esc, { actions: improveHtml(a) }) : docView.kind === 'update' ? updateHtml(a, d, { esc, docHtml }) : docView.kind === 'claims' ? claimsHtml(d, esc) : d.data ? humanAiHtml(d) : `${flowed ? '<div data-plan-flow-slot><p class="hint">Reading its flow against the code…</p></div>' : ''}${docHtml(d.markdown)}`;
       body.dataset.rendered = version;
       renderDiagrams(body);
+      if (flowed) loadPlanFlow(a.id, body);
     }
     if (docView.kind === 'update') announceUi.refresh(a);
   }
@@ -889,6 +894,19 @@ function renderDocDialog() {
       ? `<textarea id="plan-note" rows="2" placeholder="Notes for the agent (required to request changes, optional when approving)"></textarea>
          <div class="doc-foot-actions"><button type="button" class="small" data-plan="changes">Request changes</button><button type="button" class="small primary" data-plan="approve">Approve and implement</button></div>`
       : `<span class="hint">Your answers are kept with the agent.</span><div class="doc-foot-actions"><button type="button" class="small" data-ha-act="save">Save</button><button type="button" class="small primary" data-ha-act="send">Send my answers to the agent</button></div>`;
+  }
+}
+
+/** The agent's planned flow, against its code and the architecture rules, into the plan's view. */
+async function loadPlanFlow(id, body) {
+  const slot = body.querySelector('[data-plan-flow-slot]');
+  try {
+    const data = await api('GET', `/agents/${id}/plan-flow`);
+    if (!slot?.isConnected) return;
+    slot.innerHTML = planFlowHtml(data, esc);
+    for (const el of slot.querySelectorAll('[data-flow-map]')) drawFlowMap(el, data.flows[Number(el.dataset.flowMap)], data.components, esc);
+  } catch (err) {
+    if (slot?.isConnected) slot.innerHTML = `<p class="hint fail">Couldn't read its flow: ${esc(err.message)}</p>`;
   }
 }
 
@@ -1051,6 +1069,23 @@ function openPlan(agentId) {
   renderDocDialog();
 }
 
+/** An agent's spend against its budget as a small meter: yellow from 80%, red at the budget. */
+function budgetMeter(cost, budget) {
+  const pct = Math.min(100, (100 * cost) / budget);
+  return `<span class="chip-gauge budget-gauge ${pct >= 100 ? 'heavy' : pct >= 80 ? 'busy' : 'light'}" role="img" aria-label="${Math.round(pct)}% of its budget"><i style="width:${pct.toFixed(0)}%"></i></span>`;
+}
+
+// Plan steps opened stay open when the detail is drawn again.
+const stepsOpen = new Set();
+document.addEventListener(
+  'toggle',
+  (e) => {
+    if (!e.target.matches?.('[data-plan-steps]') || !selectedId) return;
+    if (e.target.open) stepsOpen.add(selectedId);
+    else stepsOpen.delete(selectedId);
+  },
+  true,
+);
 const PLAN_LABEL = { writing: 'being written', review: 'waiting for your review', changes: 'changes requested', approved: 'approved' };
 /** The plan-review row in the brief card: status, open, approve; or the switch to turn review on. */
 function planRow(a) {
@@ -1169,6 +1204,7 @@ function briefPanel(a) {
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
       ${noRepo(a) ? '' : autonomyRow(a, esc)}
       ${planRow(a)}
+      ${planStepsHtml(a, esc, { open: stepsOpen.has(a.id) })}
       <div class="share-row"><span class="hint">Share for review:</span> ${docButtons(a)}</div>
       ${resultsCard(a)}
       ${ins.box}
@@ -1189,6 +1225,7 @@ function briefPanel(a) {
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${noRepo(a) ? '' : autonomyRow(a, esc)}
     ${planRow(a)}
+    ${planStepsHtml(a, esc, { open: stepsOpen.has(a.id) })}
     <div class="share-row"><span class="hint">Share for review:</span> ${docButtons(a)}</div>
     ${resultsCard(a)}
     ${ins.box}
@@ -1632,7 +1669,8 @@ function flags(a) {
   const q = (a.questions ?? []).filter((x) => !x.answer).length;
   return [
     a.stuck?.length ? `<span class="flag warn" title="May be stuck: ${esc(a.stuck[0].title)}">↻</span>` : '',
-    a.conflicts?.length ? `<span class="flag warn" title="Changes the same files as ${esc(a.conflicts.map((c) => c.agent.name).join(', '))}">⚔</span>` : '',
+    a.conflicts?.length ? `<span class="flag warn" title="Changes the same files or features as ${esc(a.conflicts.map((c) => c.agent.name).join(', '))}">⚔</span>` : '',
+    a.archBreaks?.breaks?.length ? `<span class="flag warn" title="${esc(`Its changes break architecture rules: ${a.archBreaks.breaks.map((b) => b.name).join(', ')}. It was told.`)}">⛔</span>` : '',
     q ? `<span class="flag ask" title="${q} open question${q > 1 ? 's' : ''}">?${q > 1 ? q : ''}</span>` : '',
     a.raceId ? `<span class="flag" title="Race attempt${a.variant?.label ? `: ${esc(a.variant.label)}` : ''}">🏁</span>` : '',
     a.team ? `<span class="flag role" title="Team ${esc(teams.get(a.team.id)?.name ?? '')}: ${esc(a.team.role)}">👥 ${esc(a.team.role)}${a.team.n && teams.get(a.team.id)?.settings.critics > 1 ? ` ${a.team.n}` : ''}</span>` : '',
@@ -1916,9 +1954,12 @@ function needCard(it, { inDetail = false } = {}) {
     const first = g.mergeFirst === a.id ? `${esc(a.name)} lands first; ${esc(g.agent.name)} rebases onto it` : `${esc(g.agent.name)} lands first; ${esc(a.name)} rebases onto it`;
     const other = `<a href="#${g.agent.id}" data-goto="${g.agent.id}">${esc(g.agent.name)}</a>`;
     const tag = g.ai?.checking ? '<span class="tag ai">🤖 checking…</span>' : g.ai?.reason ? aiTag(g.ai.confidence, g.ai.conflict ? 'collision' : 'no collision') : '';
-    body = `<p class="need-title">${g.files.length ? `Changes the same ${g.files.length === 1 ? 'file' : 'files'} as ${other}` : `May collide with ${other}`}${lines ? ` <span class="tag fail">${lines} on the same lines</span>` : ''} ${tag}</p>
+    const feats = g.features ?? [];
+    const files = (xs) => xs.map((f) => `<code>${esc(f)}</code>`).join(', ');
+    body = `<p class="need-title">${g.files.length ? `Changes the same ${g.files.length === 1 ? 'file' : 'files'} as ${other}` : feats.length ? `Changes the same ${feats.length === 1 ? 'feature' : 'features'} as ${other}, from other files` : `May collide with ${other}`}${lines ? ` <span class="tag fail">${lines} on the same lines</span>` : ''} ${tag}</p>
       ${g.ai?.reason ? `<p class="hint">${esc(g.ai.reason)}</p>` : ''}
       ${g.files.length ? `<ul class="need-files">${g.files.slice(0, 8).map((f) => `<li><code>${esc(f.file)}</code>${f.severity === 'lines' ? ' <span class="hint">same lines</span>' : ''}</li>`).join('')}${g.files.length > 8 ? `<li class="hint">…and ${g.files.length - 8} more</li>` : ''}</ul>` : ''}
+      ${feats.length ? `<ul class="need-files need-features">${feats.slice(0, 5).map((f) => `<li><b>${esc(f.name)}</b>: ${esc(a.name)} in ${files(f.mine)}; ${esc(g.agent.name)} in ${files(f.theirs)}</li>`).join('')}${feats.length > 5 ? `<li class="hint">…and ${feats.length - 5} more</li>` : ''}</ul>` : ''}
       <p class="hint">Suggested order: ${first}.${g.ai?.orderReason ? ` ${esc(g.ai.orderReason)}` : ''}</p>
       <div class="need-actions">
         <button class="small" data-ib="warn" data-with="${g.agent.id}" title="Tell ${esc(a.name)} about the overlap">Tell ${esc(a.name)}</button>
@@ -2780,7 +2821,7 @@ function renderDetail() {
         ${noRepo(a) ? '' : `<button data-act="changes" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Read its changes, comment on lines for the agent, commit and open a pull request">Review changes${a.git?.dirtyFiles ? ` <span class="count">${a.git.dirtyFiles}</span>` : ''}</button>`}
         ${a.aiReview?.verdict ? `<button data-act="overview" title="The AI review: what's done, what's missing, the risks">Overview${a.aiReview.seen ? '' : ' <span class="count">new</span>'}</button>` : ''}
         ${a.questions?.length ? `<button data-act="questions" title="What the agent asked you, and your answers">Questions${openQuestions(a) ? ` <span class="count">${openQuestions(a)}</span>` : ''}</button>` : ''}
-        ${a.conflicts?.length ? `<button data-act="overlaps" title="Other agents changing the same files: which, who should merge first, and what to do">⚔ Overlaps <span class="count">${a.conflicts.length}</span></button>` : ''}
+        ${a.conflicts?.length ? `<button data-act="overlaps" title="Other agents changing the same files or features: which, who should merge first, and what to do">⚔ Overlaps <span class="count">${a.conflicts.length}</span></button>` : ''}
         ${noRepo(a) ? '' : '<button data-act="timeline" title="Its work from the start to now: each ask closed and each pull request, dated, with what it changed">Timeline</button>'}
         <button data-act="edit" title="Change its name, request, project, priority, permission mode or model">Edit</button>
         <div class="menu-wrap d-more">
@@ -2861,7 +2902,7 @@ function renderDetail() {
                     <br>${fmtTokens(u.total)} total incl. cache · ${u.requests} requests</div>`
                  : ''}`
             : '—'}</dd>
-          <dt>Cost</dt><dd>${totalCost ? `$${totalCost.toFixed(2)}${a.budgetUsd ? ` of its $${a.budgetUsd.toFixed(2)} budget` : ''} <span class="hint">(reported by Claude Code)</span>` : a.budgetUsd ? `— <span class="hint">budget $${a.budgetUsd.toFixed(2)}</span>` : '—'}${a.budgetHit ? ' <span class="tag fail" title="Its session was closed at its budget; raise it in Edit to continue">budget reached</span>' : ''}</dd>
+          <dt>Cost</dt><dd>${totalCost ? `$${totalCost.toFixed(2)}${a.budgetUsd ? ` of its $${a.budgetUsd.toFixed(2)} budget ${budgetMeter(totalCost, a.budgetUsd)}` : ''} <span class="hint">(reported by Claude Code)</span>` : a.budgetUsd ? `— <span class="hint">budget $${a.budgetUsd.toFixed(2)}</span>` : '—'}${a.budgetHit ? ' <span class="tag fail" title="Its session was closed at its budget; raise it in Edit to continue">budget reached</span>' : ''}</dd>
           <dt>Mode</dt><dd>${esc(a.permissionMode)}${a.model ? ` · ${esc(a.model)}` : ''}</dd>
         </dl>
       </div>

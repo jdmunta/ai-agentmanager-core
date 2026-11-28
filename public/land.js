@@ -1,5 +1,6 @@
 // Land tab: every agent's open pull request, grouped by what it needs to get merged, with
 // Review, Update, Ask to fix and Merge. Ones whose Eval is 100% on their latest commit come first.
+// Each shows its size and where its lines are (high risk, code, tests, docs) as a bar.
 // Settings for sending failures back to agents, and for merging on the Eval, at the bottom.
 // What it changes shows a pull request at the level of features and the links between components
 // (its head against where it branched), and posts that on it when you press Post.
@@ -7,7 +8,8 @@
 import { listenHtml } from './speak.js';
 import { evalChip } from './eval.js';
 import { sureToMerge } from './sure.js';
-import { drawChangeMap, featureChangeWords } from './logical.js';
+import { sizeBar } from './prsize.js';
+import { changeImpactHtml, drawChangeMaps } from './logical.js';
 const SHORT = { ready: 'ready', fix: 'to fix', behind: 'behind', waiting: 'waiting', draft: 'draft' };
 const GROUPS = [
   ['ready', 'Ready to merge'],
@@ -80,33 +82,8 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
     if (!x?.open) return '';
     if (x.loading) return '<div class="land-impact"><p class="hint">Reading its code at its head and where it branched…</p></div>';
     if (x.error) return `<div class="land-impact"><p class="hint fail">${esc(x.error)}</p></div>`;
-    const { impact: I, base, files } = x.data;
-    const tag = (how) => `<span class="design-tag ${how}">${how}</span> `;
-    const name = (id) => I.names?.[id] ?? id;
-    const at = (s) => `<code>${esc(s.file)}${s.line ? `:${s.line}` : ''}</code>`;
-    const feature = (f) => {
-      const inner = [
-        ...f.routes.added.map((r) => `<li>${tag('new')}route <code>${esc(r)}</code></li>`),
-        ...f.routes.gone.map((r) => `<li>${tag('gone')}route <code>${esc(r)}</code></li>`),
-        ...f.callers.map((c) => `<li>${tag(c.how)}called from <b>${esc(c.name)}</b> ${at(c)}</li>`),
-        ...f.steps.map((st) => `<li>${tag(st.how)}<b>${esc(st.name)}</b> ${at(st)}</li>`),
-        f.more ? `<li class="hint">and ${f.more} more</li>` : '',
-      ].join('');
-      return `<li>${f.how === 'changed' ? '' : tag(f.how)}<details data-land-feature="${esc(f.key)}" ${x.expanded?.has(f.key) ? 'open' : ''}><summary><b>${esc(f.name)}</b> <span class="hint">${esc(featureChangeWords(f) || 'its flow changed')}</span></summary><ul class="logical-routes">${inner}</ul></details></li>`;
-    };
-    const L = I.links;
-    const routes = (r) => [r.added.length && `now also ${r.added.join(', ')}`, r.gone.length && `no longer ${r.gone.join(', ')}`].filter(Boolean).join('; ');
-    const links = [
-      ...L.added.map((e) => `<li>${tag('new')}${esc(name(e.from))} → ${esc(name(e.to))} <span class="hint">${esc(e.found)}</span></li>`),
-      ...L.gone.map((e) => `<li>${tag('gone')}${esc(name(e.from))} → ${esc(name(e.to))}</li>`),
-      ...L.changed.map((e) => `<li>${tag('changed')}${esc(name(e.from))} → ${esc(name(e.to))} <span class="hint">${esc(routes(e.routes))}</span></li>`),
-    ];
-    const drawn = L.added.length + L.gone.length + L.changed.length || I.features.length;
     return `<div class="land-impact">
-      <p class="hint">${files} file${files === 1 ? '' : 's'} changed, against where it branched from <code>${esc(base.ref)}</code> (${esc(base.sha.slice(0, 7))})${x.data.components === 'folders' ? '. Components are the top folders until Architecture → Logical → Find components with AI names them' : ''}.</p>
-      ${drawn ? `<div class="land-diagram" data-land-diagram="${esc(pr.url)}"></div><p class="hint land-legend"><span><span class="change-key came"></span> new link</span><span><span class="change-key went"></span> link gone</span><span><span class="change-key routes"></span> calls other routes</span><span><span class="change-key box"></span> functions changed</span></p>` : ''}
-      ${I.features.length ? `<div><b>Features</b> <span class="hint">${I.featureCount}</span><ul class="logical-links">${I.features.map(feature).join('')}</ul>${I.featureCount > I.features.length ? `<span class="hint">and ${I.featureCount - I.features.length} more</span>` : ''}</div>` : '<p class="hint">No feature\'s flow changed.</p>'}
-      ${links.length ? `<div><b>Links between components</b><ul class="logical-links">${links.join('')}</ul></div>` : '<p class="hint">No link between components came, went or changed its routes.</p>'}
+      ${changeImpactHtml(x.data, esc, { key: pr.url, expanded: x.expanded })}
       <div class="bl-actions">${x.posted ? '<span class="hint">Posted on the pull request</span>' : `<button class="small" data-land="impact-post" ${x.posting ? 'disabled' : ''} title="Add this as a comment on the pull request on GitHub, as you">${x.posting ? 'Posting…' : 'Post on the pull request'}</button>`}</div>
     </div>`;
   }
@@ -129,7 +106,7 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
       <div class="line1"><span class="prio p${a.priority ?? 2}">P${a.priority ?? 2}</span>
         <a class="name" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title ?? pr.url)}">#${esc(pr.number ?? '')} ${esc(pr.title ?? pr.url)}</a></div>
       <div class="line2"><button class="link" data-land="goto">${esc(a.name)}</button>${a.runtime?.busy ? ' <span class="hint">working</span>' : ''}${commentsHint(a.landing?.comments?.[pr.url])}${sureHint(a, pr, land, sure)}${rerunHint(a, pr)}</div>
-      <div class="land-chips">${scoreBadge(a.docs?.scorecard, esc)} ${evalChip(a.eval, esc)} ${sure.sure ? `<span class="tag open" title="${esc(sure.why)}">Sure to merge</span>` : ''} ${prChips(pr, esc)}</div>
+      <div class="land-chips">${sizeBar(pr, esc)} ${scoreBadge(a.docs?.scorecard, esc)} ${evalChip(a.eval, esc)} ${sure.sure ? `<span class="tag open" title="${esc(sure.why)}">Sure to merge</span>` : ''} ${prChips(pr, esc)}</div>
       <div class="bl-actions">
         <button class="small" data-land="review" title="Its diff, line comments for the agent, commit and push">Review</button>
         <button class="small ${impacts.get(pr.url)?.open ? 'active' : ''}" data-land="impact" title="The features and links between components it changes: its head against where it branched">What it changes</button>
@@ -177,7 +154,7 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
         <p class="hint">Each commit is tried once, and your policies and branch protection still apply. When this is off, these pull requests are only listed first, marked <b>Sure to merge</b>.</p>
       </details>` : ''}`;
     // The diagrams, at the width they were given.
-    for (const el of view.querySelectorAll('[data-land-diagram]')) drawChangeMap(el, impacts.get(el.dataset.landDiagram)?.data?.impact, esc);
+    drawChangeMaps(view, (url) => impacts.get(url)?.data, esc);
   }
 
   async function load() {
@@ -257,12 +234,12 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
   view.addEventListener(
     'toggle',
     (e) => {
-      const d = e.target.closest?.('[data-land-feature]');
+      const d = e.target.closest?.('[data-impact-feature]');
       const x = d && impacts.get(d.closest('[data-url]')?.dataset.url);
       if (!x) return;
       x.expanded ??= new Set();
-      if (d.open) x.expanded.add(d.dataset.landFeature);
-      else x.expanded.delete(d.dataset.landFeature);
+      if (d.open) x.expanded.add(d.dataset.impactFeature);
+      else x.expanded.delete(d.dataset.impactFeature);
     },
     true,
   );

@@ -31,7 +31,7 @@ export function needsOf(v) {
   if (v.acceptance?.status === 'review' && v.acceptance.wait) out.push({ kind: 'acceptance', text: 'what done means is waiting for you to agree' });
   for (const q of v.questions ?? []) if (!q.answer) out.push({ kind: 'question', text: clip(q.question) });
   for (const f of v.stuck ?? []) out.push({ kind: 'stuck', text: clip(f.title) });
-  for (const g of v.conflicts ?? []) if (g.mergeFirst !== v.id) out.push({ kind: 'conflict', text: `changes the same files as ${g.agent?.name ?? 'another agent'}` });
+  for (const g of v.conflicts ?? []) if (g.mergeFirst !== v.id) out.push({ kind: 'conflict', text: `changes the same ${g.files?.length || !g.features?.length ? 'files' : 'features'} as ${g.agent?.name ?? 'another agent'}` });
   if (v.aiReview?.verdict && !v.aiReview.seen) out.push({ kind: 'review', text: clip(`AI review: ${v.aiReview.verdict}`) });
   return out;
 }

@@ -1244,6 +1244,7 @@ test('Usage: the chip by the connection light, every engine with what is used an
   fs.writeFileSync(path.join(home, 'usage', 'claude.json'), JSON.stringify({ at: new Date().toISOString(), version: '9.9.9', rate_limits: { five_hour: { used_percentage: 86, resets_at: soon }, seven_day: { used_percentage: 41.2, resets_at: soon + 4 * 86400 } } }));
   await until(`!document.querySelector('#usage-chip').hidden && document.querySelector('#usage-chip').textContent === 'Claude Code 5h 86% · wk 41%'`, 'the chip', 40_000);
   assert.equal(await js(`document.querySelector('#usage-chip').classList.contains('warn')`), true, 'past the alert level');
+  assert.deepEqual(await js(`[...document.querySelectorAll('#usage-chip .chip-gauge')].map((g) => [g.className, g.firstElementChild.style.width])`), [['chip-gauge busy', '86%'], ['chip-gauge light', '41%']], 'each window a meter');
   await js(`document.querySelector('#usage-chip').click()`);
   await until(`document.querySelector('#usage-dialog').open && document.querySelector('[data-usage-engine="claude"] [data-usage-window="five_hour"]')`, 'the Usage window');
   const r = await js(`({

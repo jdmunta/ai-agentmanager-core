@@ -33,7 +33,9 @@ export function initUsage({ api, $, esc, ago, toast }) {
     chip.hidden = !e || (!read.length && !e.limited);
     if (chip.hidden) return;
     chip.className = `usage-chip ${e.level}`;
-    chip.textContent = e.limited ? `${e.label}: at its limit` : `${e.label} ${read.map((w) => `${SHORT[w.id] ?? w.label} ${Math.round(w.used)}%`).join(' · ')}`;
+    // Each window as a small meter beside its number (the text reads the same without them).
+    const gauge = (w) => `<span class="chip-gauge ${tone(w.used)}" aria-hidden="true"><i style="width:${Math.min(100, Math.max(0, w.used)).toFixed(0)}%"></i></span>`;
+    chip.innerHTML = e.limited ? `${esc(e.label)}: at its limit` : `${esc(e.label)} ${read.map((w) => `${esc(SHORT[w.id] ?? w.label)} ${gauge(w)}${Math.round(w.used)}%`).join(' · ')}`;
     chip.title = `${e.label}: ${e.limited ? `stopped at a limit${e.limited.resetsIn ? `, resets ${e.limited.resetsIn}` : ''}` : read.map((w) => `${w.label}: ${Math.round(w.used)}% used, ${Math.round(w.left)}% left${w.resetsIn ? `, resets ${w.resetsIn}` : ''}`).join('; ')}. Click for every engine.`;
   }
 

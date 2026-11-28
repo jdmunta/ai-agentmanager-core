@@ -110,6 +110,8 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
   let logicalAll = false;
   let logicalFeature = null; // the feature followed through the code
   let logicalCompose = null; // a change being asked: { target, title, words, text, to, writing, sending }
+  let rulesOpen = false; // the architecture rules shown
+  let ruleDraft = null; // { from, to }: a rule being written, from a link's Not allowed…
   let findingParts = false;
   try {
     project = localStorage.getItem(SAVED) || null;
@@ -405,7 +407,7 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
     if (layer === 'logical') {
       $('#map-agents').innerHTML = '';
       if (data && !('view' in data)) return;
-      drawLogical({ data, box: $('#map-box'), warn: $('#map-warn'), esc, describing: findingParts, pick: logicalPick, all: logicalAll, compose: logicalCompose });
+      drawLogical({ data, box: $('#map-box'), warn: $('#map-warn'), esc, describing: findingParts, pick: logicalPick, all: logicalAll, compose: logicalCompose, rulesOpen, ruleDraft });
       if (logicalCompose && !logicalCompose.sending && !logicalCompose.writing) $('#map-warn').querySelector(logicalCompose.text == null ? '[data-logical-words]' : '[data-logical-text]')?.focus();
       return;
     }
@@ -785,6 +787,17 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
       if (e.target.closest('[data-logical-cancel]')) return (logicalCompose = null), draw();
       const follow = e.target.closest('[data-logical-follow]');
       if (follow) return (logicalFeature = follow.dataset.logicalFollow), (logicalPick = null), load();
+      const notAllowed = e.target.closest('[data-logical-rule]');
+      if (notAllowed) {
+        const [from, to] = JSON.parse(notAllowed.dataset.logicalRule);
+        ruleDraft = { from, to };
+        rulesOpen = true;
+        logicalPick = null;
+        draw();
+        return $('#map-warn [data-logical-rule-form] input')?.focus();
+      }
+      const unrule = e.target.closest('[data-logical-rule-remove]');
+      if (unrule) return saveRules(data.rules.filter((r) => r.id !== unrule.dataset.logicalRuleRemove));
       const dismiss = e.target.closest('[data-logical-dismiss]');
       if (dismiss) {
         api('DELETE', `/logical/request/${encodeURIComponent(dismiss.dataset.logicalDismiss)}`)
@@ -822,7 +835,36 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
     if (b?.dataset.map === 'close') return show(false);
     if (b?.dataset.map === 'refresh') return load();
   });
+  // Architecture rules: the whole list is sent each time.
+  async function saveRules(rules) {
+    try {
+      await api('PUT', '/logical/rules', { project: data.project.key, rules });
+      ruleDraft = null;
+      rulesOpen = true;
+    } catch (err) {
+      toast?.(err.message, 5000);
+    }
+    return load();
+  }
+  view.addEventListener(
+    'toggle',
+    (e) => {
+      if (!e.target.matches?.('[data-logical-rules]')) return;
+      rulesOpen = e.target.open;
+      if (!rulesOpen) ruleDraft = null;
+    },
+    true,
+  );
+
   view.addEventListener('submit', (e) => {
+    const rf = e.target.closest('[data-logical-rule-form]');
+    if (rf) {
+      e.preventDefault();
+      const { from, to, why } = rf.elements;
+      const nm = (id) => data.view.components.find((c) => c.id === id)?.name ?? id;
+      if (from.value === to.value) return toast?.('Pick two different components', 3000);
+      return saveRules([...(data.rules ?? []), { from: from.value, to: to.value, fromName: nm(from.value), toName: nm(to.value), why: why.value }]);
+    }
     const n = e.target.closest('[data-design-new]');
     if (n) {
       e.preventDefault();
