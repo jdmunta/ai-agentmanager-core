@@ -36,6 +36,7 @@ import { todayAside, todayItems, todaySpeech } from './today.js';
 import { Studio } from './studio.js';
 import { Memory } from './memory.js';
 import { doctor } from './doctor.js';
+import { health, healthView, trimLog } from './health.js';
 import { Triggers, tokenMatches } from './triggers.js';
 import { installed, listEngines, localEngineId, registerAcpEngines, registerEngine } from './engines/index.js';
 import { LOCAL_ENGINES } from './engines/local.js';
@@ -688,6 +689,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
 
   // `closing` while shutting down: it still answers until every agent is closed, then exits.
   api.get('/health', wrap(() => ({ ok: true, pid: process.pid, home: paths.home, claudeBin: config.claudeBin, closing })));
+  // GitHub's state and background jobs that failed, for the chip by the connection light (health.js).
+  api.get('/background', wrap(() => healthView()));
   api.get('/agents', wrap(() => manager.list()));
   api.get('/engines', wrap(async () => {
     await localModels.view(); // the "Local model" engine is offered while a server runs here
@@ -2102,7 +2105,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const eventSinks = new Set();
   api.get('/events/stream', (req, res) => {
     const send = sse(req, res);
-    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list() });
+    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), background: healthView() });
     eventSinks.add(send);
     req.on('close', () => eventSinks.delete(send));
   });
@@ -2258,6 +2261,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   pushPlan = () => broadcast({ t: 'plan' });
   pushAdvisor = () => broadcast({ t: 'advisor' });
   pushUsage = () => broadcast({ t: 'usage' });
+  // Coalesced: a burst of failures is one event.
+  let healthTimer = null;
+  const onHealth = () => (healthTimer ??= setTimeout(() => ((healthTimer = null), broadcast({ t: 'background', background: healthView() })), 500));
+  health.on('change', onHealth);
   reports.on('change', () => broadcast({ t: 'built', reports: reports.list() }));
   manager.rules.on('change', (rules) => broadcast({ t: 'rules', rules }));
   repeats.on('change', (view) => broadcast({ t: 'repeats', repeats: view }));
@@ -2311,7 +2318,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/ws/events') {
       eventClients.add(ws);
-      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift }));
+      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift, background: healthView() }));
       ws.on('close', () => eventClients.delete(ws));
       return;
     }
@@ -2426,6 +2433,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     decisions.close();
     advisor.close();
     usage.close();
+    health.off('change', onHealth);
     debt.close();
     reviews.close();
     hunts.close();
@@ -2464,6 +2472,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     server.listen(port, host, resolve);
   });
   fs.writeFileSync(paths.pid, String(process.pid));
+  // The log kept to about 10 MB (and the one before it).
+  trimLog(paths.log);
+  setInterval(() => trimLog(paths.log), 3_600_000).unref();
   if (remote.loadSettings().enabled) {
     await startRemote().catch((err) => console.error(`[agentmgr] remote access not started: ${err.message}`));
   }

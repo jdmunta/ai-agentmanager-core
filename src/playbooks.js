@@ -3,6 +3,7 @@
 // optionally a model, permission mode and schedule: "upgrade dependency X in every repo",
 // "every weekday at 9:00, triage the flaky tests".
 import crypto from 'node:crypto';
+import { jobFailed } from './health.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 export const EVERY = ['hour', 'day', 'weekday', 'week'];
@@ -59,7 +60,7 @@ export class Playbooks {
     this.store = store;
     this.log = log;
     store.data.playbooks ??= {};
-    this.timer = setInterval(() => this.tick().catch((e) => this.log(`playbooks: ${e.message}`)), 60_000);
+    this.timer = setInterval(() => this.tick().catch((e) => (this.log(`playbooks: ${e.message}`), jobFailed('playbooks', e))), 60_000);
     this.timer.unref?.();
   }
 

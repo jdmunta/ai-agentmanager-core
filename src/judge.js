@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { contextBlock, parseJsonReply } from './brief.js';
 import { paths } from './config.js';
+import { jobFailed } from './health.js';
 
 export const JUDGE_DEFAULTS = { enabled: true, engine: null, model: null, dailyCalls: 300, concurrency: 2, timeoutSec: 120, idleSec: 20, warmupSec: 15, digestMin: 60 };
 const FEEDBACK_KEEP = 60;
@@ -266,6 +267,7 @@ export class Judge {
       } catch (err) {
         this.state.failures = (this.state.failures ?? 0) + 1;
         this.state.lastError = { at: new Date().toISOString(), key: key.split(':')[0], message: String(err.message).slice(0, 300) };
+        jobFailed('AI judge', err);
         return null;
       } finally {
         this.save();

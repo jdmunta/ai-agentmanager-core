@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.89.0 (2026-11-29)
+
+- **Background problems shown, not dropped:** a chip by the connection light when GitHub is rate limiting, unreachable or signed out (so pull request states shown are old, and from when), or when background jobs failed (refreshing an agent, a checkpoint, a handoff, saving terminal history, the backlog, autopilot, playbooks, the AI judge): pressed, what failed, how often, since when and the last error. Kept for an hour after the last failure. `GET /api/background`.
+- **GitHub rate limits:** when gh is rate limited, its calls wait (a minute at first, doubling up to 30) instead of making it worse; git refreshes go on.
+- **Refreshing a few agents at a time:** running agents are refreshed four at a time (`refreshConcurrency`) instead of all at once, and a pass still going when the next is due finishes first.
+- **Terminals connect again by themselves** after the daemon restarts, the network drops or the phone sleeps (1 s, doubling up to 15 s, at once when the page is back in view), and redraw.
+- **Saving:** the changes of one moment (a pass over every agent, a request that changes several things) are written to the state file once instead of once each; a failed write (a full disk) is shown and tried again every 10 seconds. The state file of the last three starts is kept (`state.json.bak`, `.bak.1`, `.bak.2`), and `daemon.log` is kept to about 10 MB.
+- **The title goes home from anywhere:** clicking **AI Agent Manager** at the top now also closes Map, Architecture, Watch or a view docked beside the page, back to the Agents list with no agent open (it used to switch the tab only). Which columns you show stays as you set it.
+
 ## 1.88.0 (2026-11-28)
 
 - **What it changes in Reviews:** a reviewed pull request (someone else's) gets the same view as in Land: the diagram of the components it touches and the links that came, went or call other routes, its features and links, read from the head in the reviewer's folder (fetched from `pull/N/head` when it isn't there). Nothing is posted from here.

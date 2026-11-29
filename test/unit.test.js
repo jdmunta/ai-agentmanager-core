@@ -161,24 +161,46 @@ test('transcripts: the copy of a request newer Claude Code keeps (api-request-bl
   assert.equal(cursor.usage.size, 1);
 });
 
-test('Store persists and resolves by id, prefix and name', () => {
+const turn = () => new Promise((r) => setImmediate(r));
+
+test('Store persists and resolves by id, prefix and name', async () => {
   const file = path.join(tmp(), 'state.json');
   const s = new Store(file);
+  let writes = 0;
+  const saveNow = s.saveNow.bind(s);
+  s.saveNow = () => (writes++, saveNow());
   s.put({ id: 'abc123', name: 'alpha', createdAt: '2026-01-01' });
   s.put({ id: 'abd456', name: 'beta', createdAt: '2026-01-02' });
+  s.patch('abc123', { note: 'x' });
+  assert.equal(writes, 0, 'written at the end of the turn');
+  await turn();
+  assert.equal(writes, 1, 'the changes of one turn written once');
   const s2 = new Store(file);
+  assert.equal(s2.get('abc123').note, 'x');
   assert.equal(s2.resolve('abc123').name, 'alpha');
   assert.equal(s2.resolve('abd').name, 'beta');
   assert.equal(s2.resolve('ab'), undefined); // ambiguous prefix
   assert.equal(s2.resolve('beta').id, 'abd456');
 });
 
-test('Store refuses state from a newer version and keeps a startup backup', () => {
+test('Store refuses state from a newer version and keeps a startup backup (and the two before it)', async () => {
   const file = path.join(tmp(), 'state.json');
   const s = new Store(file);
   s.put({ id: 'abc123', name: 'alpha', createdAt: '2026-01-01' });
+  s.saveNow();
   new Store(file);
   assert.equal(JSON.parse(fs.readFileSync(`${file}.bak`, 'utf8')).agents.abc123.name, 'alpha', 'copy as it was at startup');
+  new Store(file);
+  assert.ok(!fs.existsSync(`${file}.bak.1`), 'the same file again: no older copy made');
+  const names = ['beta', 'gamma', 'delta'];
+  for (const name of names) {
+    const st = new Store(file);
+    st.patch('abc123', { name });
+    await turn();
+  }
+  new Store(file);
+  const nameIn = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).agents.abc123.name;
+  assert.deepEqual([nameIn(`${file}.bak`), nameIn(`${file}.bak.1`), nameIn(`${file}.bak.2`)], ['delta', 'gamma', 'beta']);
   fs.writeFileSync(file, JSON.stringify({ version: STATE_VERSION + 1, agents: {} }));
   assert.throws(() => new Store(file), /newer AI Agent Manager/);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, STATE_VERSION + 1, 'left untouched');
@@ -8552,4 +8574,123 @@ test("a plan as steps: its Steps section or its task list, top-level items only,
   assert.match(planStepsHtml({ planSteps: steps.map((s) => ({ ...s, done: true })), runtime: { running: true } }, esc), /All steps done/);
   assert.match(planStepsHtml({ planSteps: steps, runtime: {} }, esc, { open: true }), /^<details class="plan-steps" data-plan-steps open>/);
   assert.equal(planStepsHtml({ planSteps: null }, esc), '');
+});
+
+test('background health: what a failed gh call says about GitHub, waiting while it rate limits, failed jobs kept an hour, the chip', async () => {
+  const { failedAs, ghDone, ghKind, ghWaitUntil, healthView, jobFailed, resetHealth, trimLog, JOB_FORGET_MS } = await import('../src/health.js');
+  const { backgroundChip } = await import('../public/background.js');
+  resetHealth();
+  assert.equal(ghKind({ message: 'HTTP 403: API rate limit exceeded for user' }), 'limited');
+  assert.equal(ghKind({ message: 'You have exceeded a secondary rate limit' }), 'limited');
+  assert.equal(ghKind({ message: 'To get started with GitHub CLI, please run:  gh auth login' }), 'auth');
+  assert.equal(ghKind({ message: 'error connecting to api.github.com\ncould not resolve host' }), 'down');
+  assert.equal(ghKind({ killed: true, message: '' }), 'down', 'timed out');
+  assert.equal(ghKind({ code: 'ENOENT', message: '' }), 'missing');
+  assert.equal(ghKind({ message: 'no pull requests found for branch "x"' }), null, 'GitHub answered');
+
+  const t = 1_000_000;
+  ghDone(null, t);
+  assert.equal(healthView(t).github.state, 'ok');
+  assert.equal(backgroundChip(healthView(t)), null, 'nothing to say');
+  ghDone({ message: 'API rate limit exceeded' }, t + 1000);
+  assert.equal(ghWaitUntil(t + 1000), t + 1000 + 60_000, 'a minute first');
+  ghDone({ message: 'API rate limit exceeded' }, t + 70_000);
+  assert.equal(ghWaitUntil(t + 70_000), t + 70_000 + 120_000, 'then doubling');
+  for (let i = 0; i < 10; i++) ghDone({ message: 'API rate limit exceeded' }, t + 80_000);
+  assert.equal(ghWaitUntil(t + 80_000), t + 80_000 + 30 * 60_000, 'up to 30 minutes');
+  const v = healthView(t + 80_000);
+  assert.equal(v.github.since, t + 1000, 'since the first');
+  assert.equal(v.github.lastOk, t);
+  assert.equal(v.github.waiting, true);
+  assert.deepEqual(backgroundChip(v), { text: 'GitHub is rate limiting', level: 'warn' });
+  ghDone({ message: 'no such pull request' }, t + 90_000);
+  assert.equal(healthView(t + 90_000).github.state, 'ok', 'an answer means GitHub is back');
+  assert.equal(ghWaitUntil(t + 90_000), null);
+  ghDone({ code: 'ENOENT', message: '' }, t);
+  assert.equal(healthView(t).github.error, 'gh is not installed');
+  assert.equal(backgroundChip(healthView(t)), null, 'no gh: not a chip forever');
+
+  ghDone({ message: 'gh auth login' }, t);
+  failedAs('refreshing an agent')(new Error('git status failed: index.lock'));
+  jobFailed('refreshing an agent', new Error('git status failed: index.lock'), t + 5);
+  jobFailed('handoff', 'disk full', t + 10);
+  const jobs = healthView(t + 10).jobs;
+  assert.deepEqual(jobs.map((j) => [j.area, j.count, j.message]), [['handoff', 1, 'disk full'], ['refreshing an agent', 2, 'git status failed: index.lock']]);
+  assert.deepEqual(backgroundChip(healthView(t + 10)), { text: 'GitHub: sign in needed · 2 more', level: 'bad' });
+  assert.deepEqual(healthView(t + 10 + JOB_FORGET_MS + 1).jobs, [], 'let go an hour after the last');
+  ghDone(null, t);
+  jobFailed('checkpoint', new Error('x'), t);
+  assert.deepEqual(backgroundChip(healthView(t)), { text: '⚠ 1 background problem', level: 'warn' });
+  resetHealth();
+
+  const dir = tmp();
+  const log = path.join(dir, 'daemon.log');
+  fs.writeFileSync(log, 'a'.repeat(50));
+  assert.equal(trimLog(log, 100), false);
+  const fd = fs.openSync(log, 'a');
+  fs.writeSync(fd, 'b'.repeat(100));
+  assert.equal(trimLog(log, 100), true);
+  assert.equal(fs.statSync(log).size, 0);
+  assert.equal(fs.readFileSync(`${log}.1`, 'utf8').length, 150);
+  fs.writeSync(fd, 'after');
+  fs.closeSync(fd);
+  assert.equal(fs.readFileSync(log, 'utf8'), 'after', 'one writing on appends at the new end');
+  assert.equal(trimLog(path.join(dir, 'none.log')), false);
+});
+
+test('gh calls wait while GitHub is rate limiting; what a title says is not read as a limit', async () => {
+  const { run } = await import('../src/git.js');
+  const { healthView, resetHealth } = await import('../src/health.js');
+  const dir = tmp();
+  const bin = path.join(dir, 'gh');
+  fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = limit ]; then echo "API rate limit exceeded" >&2; exit 1; fi\nif [ "$1" = fail ]; then echo "no such thing" >&2; exit 1; fi\necho ok\n');
+  fs.chmodSync(bin, 0o755);
+  const was = process.env.AGENTMGR_GH_BIN;
+  process.env.AGENTMGR_GH_BIN = bin;
+  try {
+    resetHealth();
+    await assert.rejects(run(bin, ['fail', '--title', 'Fix the rate limit page']));
+    assert.equal(healthView().github.state, 'ok', 'from what gh said, not the command line');
+    await assert.rejects(run(bin, ['limit']), /rate limit/);
+    assert.equal(healthView().github.state, 'limited');
+    await assert.rejects(run(bin, ['ok']), (e) => e.ghWaiting && /trying again at/.test(e.message));
+    assert.equal(await run('echo', ['git is not held up']), 'git is not held up', 'other commands go on');
+  } finally {
+    resetHealth();
+    if (was === undefined) delete process.env.AGENTMGR_GH_BIN;
+    else process.env.AGENTMGR_GH_BIN = was;
+  }
+});
+
+test('refreshing running agents: a few at a time, not all at once; pull requests wait while GitHub rate limits', async () => {
+  const { ghDone, resetHealth } = await import('../src/health.js');
+  const m = Object.create(AgentManager.prototype);
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  let now = 0;
+  let most = 0;
+  const calls = [];
+  Object.assign(m, {
+    config: { refreshConcurrency: 2, prRefreshSec: 120 },
+    store: { get: (id) => (id === 'e' ? null : { id }) },
+    lastPrCheck: new Map(),
+    refresh: async (id, opts) => {
+      calls.push([id, opts.withPrs]);
+      most = Math.max(most, ++now);
+      await new Promise((r) => setTimeout(r, 5));
+      now--;
+      if (id === 'c') throw new Error('git broke');
+    },
+  });
+  resetHealth();
+  await m.refreshEach(ids, Date.now());
+  assert.equal(most, 2, 'two at a time');
+  assert.deepEqual(calls.map((c) => c[0]).sort(), ['a', 'b', 'c', 'd', 'f'], 'each once; a removed one skipped');
+  assert.ok(calls.every((c) => c[1] === true));
+  const { healthView } = await import('../src/health.js');
+  assert.equal(healthView().jobs[0].area, 'refreshing an agent', 'a failure kept, the rest went on');
+  calls.length = 0;
+  ghDone({ message: 'API rate limit exceeded' });
+  await m.refreshEach(['a'], Date.now());
+  assert.deepEqual(calls, [['a', false]], 'git still, pull requests later');
+  resetHealth();
 });

@@ -154,6 +154,7 @@ import { conflictMessage, featureFiles, findConflicts, findFeatureClashes, relat
 import { answerMessage, loadQuestions, questionsPath, questionsPrompt } from './inbox.js';
 import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
+import { failedAs, ghWaitUntil } from './health.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
 import { changeImpact, impactMarkdown, logicalRequestPrompt, requestPart, requestSnapshot, snapshotCompared } from './impact.js';
 import { addFlows, featureFlow, featureLines, featureList } from './flows.js';
@@ -2422,6 +2423,8 @@ export class AgentManager extends EventEmitter {
     await Promise.all(
       [...this.runtimes.entries()].filter(([, rt]) => rt.pty).map(([id]) => this.stop(id, { keepDesired: true })),
     );
+    // Saved before anything reads the file again (a restart).
+    this.store.saveNow();
   }
 
   /**
@@ -2445,7 +2448,7 @@ export class AgentManager extends EventEmitter {
         rt.savedVersion = rt.version;
         scrollback++;
       }
-      this.store.save();
+      this.store.saveNow();
       this.lastFlushAt = now();
       this.emit('flushed', this.lastFlushAt);
       return { at: this.lastFlushAt, agents: this.store.list().length, running: live.length, scrollback };
@@ -5185,7 +5188,7 @@ export class AgentManager extends EventEmitter {
         // A turn just ended: remember the code and conversation at this point.
         if (a && !rt.planning && !rt.attention) {
           rt.turnEndedAt = t;
-          this.checkpoint(id).catch(() => {});
+          this.checkpoint(id).catch(failedAs('checkpoint'));
         }
       }
     }
@@ -5203,7 +5206,7 @@ export class AgentManager extends EventEmitter {
         // Output only right after launch (a resume repainting its screen) is not a turn worth reading.
         if (rt.lastOutputAt - rt.startedAt < this.judge.settings.warmupSec * 1000) continue;
         rt.screenChecked = true;
-        this.judgeScreen(id, rt).catch(() => {});
+        this.judgeScreen(id, rt).catch(failedAs('reading a screen'));
       }
     }
     for (const [id, rt] of this.runtimes) {
@@ -5212,21 +5215,36 @@ export class AgentManager extends EventEmitter {
     for (const [id, rt] of this.runtimes) {
       if (!rt.pty || !rt.planning) continue;
       const a = this.store.get(id);
-      if (a?.workdir && a.status !== 'preparing') this.maybeHandoff(id).catch(() => {});
+      if (a?.workdir && a.status !== 'preparing') this.maybeHandoff(id).catch(failedAs('handoff'));
     }
-    if (this.config.flushSec && this.tickCount % this.config.flushSec === 0) this.flush().catch(() => {});
+    if (this.config.flushSec && this.tickCount % this.config.flushSec === 0) this.flush().catch(failedAs('saving terminal history'));
     if (this.tickCount % this.config.gitRefreshSec !== 0) return;
-    for (const [id, rt] of this.runtimes) {
-      if (!rt.pty || !this.store.get(id)) continue;
-      const withPrs = t - (this.lastPrCheck.get(id) ?? 0) > this.config.prRefreshSec * 1000;
-      this.refresh(id, { withPrs }).catch(() => {});
-    }
+    // A pass still going when the next is due finishes first.
+    if (this.refreshPass) return;
+    const ids = [...this.runtimes].filter(([id, rt]) => rt.pty && this.store.get(id)).map(([id]) => id);
+    this.refreshPass = this.refreshEach(ids, t).finally(() => (this.refreshPass = null));
+  }
+
+  /**
+   * Refresh these agents a few at a time (each is git calls, and with its pull requests gh calls),
+   * not all at once. Pull requests wait while GitHub is rate limiting.
+   */
+  async refreshEach(ids, t = Date.now()) {
+    const queue = [...ids];
+    const one = async () => {
+      for (let id; (id = queue.shift()); ) {
+        if (!this.store.get(id)) continue;
+        const withPrs = !ghWaitUntil() && t - (this.lastPrCheck.get(id) ?? 0) > this.config.prRefreshSec * 1000;
+        await this.refresh(id, { withPrs }).catch(failedAs('refreshing an agent'));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(queue.length, this.config.refreshConcurrency ?? 4)) }, one));
   }
 
   /** One-off refresh of every agent (on daemon start), staggered to avoid a burst of gh calls. */
   async refreshAll({ withPrs = true } = {}) {
     for (const agent of this.store.list()) {
-      if (agent.workdir) await this.refresh(agent.id, { withPrs }).catch(() => {});
+      if (agent.workdir) await this.refresh(agent.id, { withPrs: withPrs && !ghWaitUntil() }).catch(failedAs('refreshing an agent'));
     }
   }
 }

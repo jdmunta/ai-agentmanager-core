@@ -11,6 +11,7 @@ import { AGENT_MARK, ghBin, landState, newFeedback, prFeedback } from './tracker
 import { triggerSettings } from './triggers.js';
 import { parseBaseRef } from './review.js';
 import { sureToMerge as sureOf } from '../public/sure.js';
+import { failedAs } from './health.js';
 
 export const MERGE_METHODS = ['squash', 'merge', 'rebase'];
 export const LANDING_DEFAULTS = { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true };
@@ -113,7 +114,7 @@ export class Landing {
     this.onEvaluated = (agent) => agent && this.mergeIfSure(agent).catch((e) => this.log(`landing: ${e.message}`));
     manager.on('evaluated', this.onEvaluated);
     // Running agents' PRs are refreshed by the manager; closed agents with an open PR every few minutes.
-    this.timer = setInterval(() => this.refreshClosed().catch(() => {}), (config.landingRefreshMin ?? 6) * 60_000);
+    this.timer = setInterval(() => this.refreshClosed().catch(failedAs('checking closed pull requests')), (config.landingRefreshMin ?? 6) * 60_000);
     this.timer.unref?.();
   }
 
