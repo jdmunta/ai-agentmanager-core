@@ -1702,6 +1702,24 @@ test('Value: the pull requests merged next to the value, by day, week, month, qu
   await js(`document.querySelector('#value-dialog').close()`);
 });
 
+test('Your time in Results: a click of yours is counted, a script\'s is not; the agents\' time beside it', { skip }, async () => {
+  // A click of an earlier test counts for a few seconds more (the browser's user activation).
+  await until(`!navigator.userActivation.isActive`, 'no click of yours in the last seconds', 10_000);
+  const before = (await api('GET', '/your-time?days=7')).total.you;
+  // Opened by the page itself (no click of yours): not your time.
+  await js(`document.querySelector('#spend-btn').click()`);
+  await until(`document.querySelector('#spend-dialog').open && document.querySelector('#yourtime-body').textContent`, 'Results, open');
+  assert.equal((await api('GET', '/your-time?days=7')).total.you, before);
+  await js(`document.querySelector('#spend-dialog').close()`);
+  // Opened by your click.
+  await send('Runtime.evaluate', { expression: `document.querySelector('#spend-btn').click()`, userGesture: true });
+  await until(`document.querySelector('#spend-dialog').open && /your time/.test(document.querySelector('#yourtime-body').textContent)`, 'Your time, filled');
+  const y = await api('GET', '/your-time?days=7');
+  assert.ok(y.total.you > before, 'your click counted');
+  assert.match(await js(`document.querySelector('#yourtime-body .kpis').textContent.replace(/\\s+/g, ' ')`), /agent hours for each of yours.*your time.*of yours per merged PR.*agents needed you.*agents idle/);
+  await js(`document.querySelector('#spend-dialog').close()`);
+});
+
 test('Weekly summary: opened from the Work record, last week and this week so far, copied and saved', { skip }, async () => {
   await js(`document.querySelector('#worklog-btn').click()`);
   await until(`document.querySelector('#worklog-dialog').open`, 'the Work record');
@@ -2088,6 +2106,32 @@ test('Without you and ground rules: the level on a new agent and on one that run
   await until(`${rfd}.querySelectorAll('.rf-item').length === ${waitingBefore} - 1 && !document.querySelector('.results .read-first-row')`, 'reviewed: out of the queue');
   await api('POST', '/read-first/reviewed', { agent: a.id, reviewed: false });
   await until(`document.querySelector('.results .read-first-row')`, 'back in the queue');
+  // One at a time: each piece on its own screen; a note is needed to send it back; A approves it and moves on.
+  await until(`${rfd}.querySelector('[data-rf-walk]')`, 'Go through them, drawn again as the queue changes');
+  await js(`${rfd}.querySelector('[data-rf-walk]').click()`);
+  await until(`${rfd}.querySelector('.walk-card')`, 'the first piece');
+  const walkAt = await js(`[...${rfd}.querySelectorAll('.walk-dot')].length`);
+  for (let i = 0; i < walkAt && !(await js(`${rfd}.querySelector('.walk-card').textContent.includes(${JSON.stringify(a.name)})`)); i++) await js(`${rfd}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+  const card = await js(`${rfd}.querySelector('.walk-card').textContent.replace(/\\s+/g, ' ')`);
+  assert.match(card, /(Read closely|Look) .* finished /);
+  assert.match(card, /Not done, as the agent says ?eviction when <full>/);
+  assert.match(card, /Why look ?Its own confidence is 60%.*It lists 1 thing as not done/);
+  assert.match(await js(`${rfd}.querySelector('.walk-pos').textContent`), /^\d+ of \d+$/);
+  await js(`${rfd}.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }))`);
+  await until(`document.activeElement === ${rfd}.querySelector('[data-walk-note]')`, 'the note, focused');
+  await js(`${rfd}.querySelector('[data-walk="send"]').click()`);
+  await until(`[...document.querySelectorAll('.toast')].some((t) => /Write what to change first/.test(t.textContent))`, 'no note: not sent');
+  assert.equal((await api('GET', `/agents/${a.id}`)).reviewed ?? null, null, 'nothing marked');
+  await js(`${rfd}.querySelector('[data-walk="cancel"]').click()`);
+  await width(390);
+  assert.ok(await js(`${rfd}.getBoundingClientRect().right <= 390 && ${rfd}.scrollWidth <= ${rfd}.clientWidth + 1 && ${rfd}.querySelector('.walk-card').getBoundingClientRect().right <= 390`), 'one at a time fits a phone');
+  await width(1600);
+  await js(`${rfd}.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))`);
+  await until(`/That's all \\d+\\. [1-9]\\d* approved/.test(${rfd}.querySelector('.walk-end')?.textContent) || ${rfd}.querySelector('.walk-dot.d-approved, .walk-dot.d-landing') && !${rfd}.querySelector('.walk-card').textContent.includes(${JSON.stringify(a.name)})`, 'approved, and on to the next');
+  assert.ok((await api('GET', `/agents/${a.id}`)).reviewed?.at, 'marked as reviewed');
+  await api('POST', '/read-first/reviewed', { agent: a.id, reviewed: false });
+  await js(`${rfd}.querySelector('[data-walk="stop"]').click()`);
+  await until(`${rfd}.querySelector('.rf-item') && document.querySelector('.results .read-first-row')`, 'the list again');
   await js(`${rfd}.querySelector('[data-rf="close"]').click()`);
   // The ways it weighed, preferred first; and Insights with what it is worth now and later, the kind of idea and the paths.
   assert.match(await js(`document.querySelector('.results .vl-options').textContent.replace(/\\s+/g, ' ')`), /Paths it weighed 2, preferred first: Cache in memory ?Preferred Cache in memory one process ?now high ?later low ?cost small ?risk low ?Pick when: one server is enough ?Shared cache a service ?now medium ?later high ?cost large ?risk medium ?Pick when: a second server is planned ?Try this path ?Why the first it ships <now>/);

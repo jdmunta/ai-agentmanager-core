@@ -906,6 +906,17 @@ Change these at the bottom of the Land tab, with `agentmgr land set` (`--fix-com
 "landing": { "fixChecks": true, "fixReviews": true, "fixComments": true, "maxFixes": 3, "mergeMethod": "squash", "deleteBranch": true }
 ```
 
+### The landing train
+
+With many agents finishing at once, merging one by hand puts the others behind their base: each is brought up to date, waits for its checks, is merged, and the next falls behind again. **On the train** on a pull request (or **Land all in order** for every one not needing a fix or a draft, ready ones and higher priority first) does that for you, one at a time per repository, so CI runs once for each on the code it will merge onto:
+
+- **Ready:** merged, with Land's merge method. Your policies and branch protection still apply.
+- **Behind its base:** brought up to date, as **Update** does, and its new checks waited for.
+- **Needs a fix** (failing checks, changes requested, a conflict): its agent is told, and the train goes on with the next one. It goes again once the agent has pushed.
+- **Waiting for a review:** passed over until it is ready.
+
+It waits for you, marked **needs you**, after 3 goes back to its agent, when GitHub refuses the merge (a required review, a rule), or when it isn't brought up to date within 30 minutes; **Again** gives it its turn back. The train is shown at the top of the Land tab, and on each pull request. Putting a pull request on it is your approval to merge it, so an agent can't (`POST /api/train` refuses agents' calls). `GET /api/train`, `POST /api/train` with `{ "agent", "url" }` or `{ "all": true }`, `DELETE /api/train?url=`.
+
 From a terminal: `agentmgr land` lists them, `agentmgr land update|fix|merge <agent>` (`--auto` for auto-merge). With `agentmgr changes`, `comment`, `commit` and `pr` you can review and open the pull request too. Plugins can refuse a merge (`agent.merge`).
 
 ## Results
@@ -1645,6 +1656,23 @@ What speaks for a piece is listed too: the scorecard says ready, its tests caugh
 - **Leaving the queue.** A piece leaves when its pull request merges, or when you press **Mark as reviewed** (`--reviewed <agent>`). It comes back if the agent changes its work again. **Mark those as reviewed** clears everything finished more than 14 days ago (`--reviewed-older 14`). An agent cannot mark its own work.
 - **Exit code.** `agentmgr read-first` exits with 1 when something is to be read closely.
 
+### One at a time
+
+**Go through them one at a time**, at the top of Read first, shows the queue as it is when you begin, one piece per screen, heaviest first. Each screen has what you need to decide:
+
+- what it did, from its brief;
+- the scorecard, the size and risk bar, its checks, its proof, and how sure it says it is;
+- what it left out, and why it is ranked as it is.
+
+For each one:
+
+- **Approve** marks it as reviewed. With **Put approved pull requests on the landing train** ticked (the default), its open pull request also goes on [the landing train](#the-landing-train), and the button reads **Approve and land**.
+- **Send back…** takes a note, sends it to its agent, and marks it as reviewed. It comes back to the queue when the agent changes its work.
+- **Review changes** opens its changes. Read first opens where you were.
+- **Skip** leaves it for later.
+
+The dots at the top show what you decided for each piece. At the end you get a count. Keys: ← → or J K to move, A to approve, B to send back, R for its changes, and Ctrl+Enter sends the note. On a phone, swipe across a piece.
+
 ### Understanding check
 
 Ranking tells you where to look. **Check my understanding** (on a piece in Read first, or `agentmgr understand <agent>`) asks whether you did, before you approve.
@@ -1815,6 +1843,19 @@ The sources are what the app measured (status, pull requests and their checks, f
 ## Results and spend
 
 **Results** in the top bar shows how agents did over the last 7, 30 or 90 days (or all time): how many started and how many opened a pull request, PRs merged and closed, the merge rate, the median time from starting an agent to its first PR and to merge, and the cost per merged PR. The same by engine and model (which one gets merged more, for less), by where agents came from (you, the assistant, triggers, the backlog, teams, races) and by project. `agentmgr stats --days 30`.
+
+### Your time
+
+**Your time**, in Results under the agents' numbers, sets how much of your time the agents' work took against what they did and what merged, so "how much more do I get done" has a number:
+
+- **Agent hours for each of yours** (×15, say): hours agents worked for each hour of your time.
+- **Your time,** and how many times you stepped in: came to an agent, in a new stretch or from another agent.
+- **Of yours per merged PR.**
+- **Agents needed you:** hours agents sat on a permission prompt, a question, a usage limit or a crash. This is the time to cut. Under it, what they needed you for, hours of each, and what cuts the biggest: rules offered for permission prompts you keep allowing, [Without you](#without-you-how-far-an-agent-goes-on-its-own) answering questions from what is already decided, and Usage for limits.
+- **Agents idle:** finished, or waiting for your next message.
+- A bar for each of the last 14 days (working, and needing you), and the same **by project**.
+
+Your time is what you pressed or typed in the page, on this computer or the phone, and typing in a terminal: actions less than 2 minutes apart are one stretch, and a stretch's first action counts as a minute. Reading in another window, or thinking, isn't seen, so it is an estimate. A page's own refreshes and an agent's calls never count. Agents' time comes from their pulse, the strip under each in the list. It is kept with the state for 120 days, from when you update; nothing is sent anywhere. `GET /api/your-time?days=30`.
 
 ### Work record
 
@@ -1989,6 +2030,7 @@ A chip by the connection light shows the engine new agents start on with what is
 - **Any engine**: a limit an agent actually hits is shown until it resets (and the agent carries on by itself when it does, as before).
 - **Alert me at** a percent used (80% by default): one alert per limit and reset, in Slack if alerts are on (the *usage* alert).
 - **Hold new work at** a percent (off by default): no new agent starts on an engine at or past it; the backlog waits and New agents says why. Agents already running carry on.
+- **Then start backlog work on another engine** (off by default, shown with a second engine installed): a backlog item whose engine is held starts on another installed engine that isn't, instead of waiting for the reset. Its model is left to that engine, and the item says where it went. `"usage": { "spill": true }`.
 - **Start new agents here** makes another installed engine the default for new agents; agents already running stay where they are (**Continue on** moves one).
 
 These are numbers the engines hand out on this computer, so a reading is as old as the last reply of a session started here; Claude Code you use elsewhere moves the real numbers on meanwhile. **↻ Read now** (or `agentmgr usage --now`) brings them up to date: Claude Code only reports its limits to a session that has had a reply, so it starts a short one that says one word on its smallest model (a very small amount of usage) and removes it after. Nothing else calls a model. Turn it off with `"usage": { "enabled": false }` in config.json.

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.90.0 (2026-11-29)
+
+- **One at a time,** in Read first: **Go through them one at a time** shows each finished piece on its own screen, heaviest first. You see what it did, the scorecard, its size, checks and proof, what it left out, and why it is ranked as it is.
+  - **Approve** marks it as reviewed and puts its pull request on the landing train.
+  - **Send back…** sends its agent a note.
+  - **Skip** leaves it for later.
+  - Keys and swipes move between pieces.
+- Read first redraws by itself while it is open.
+- **What agents needed you for,** in Your time: hours on permission prompts, questions, usage limits and errors, and what cuts the biggest. Each agent's pulse records why it needed you.
+- **Backlog work on another engine when one is held:** with **Then start backlog work on another engine** in Usage, an item whose engine is held for new work starts on another installed engine that isn't, instead of waiting for the reset; the item says where it went. Off by default (`"usage": { "spill": true }`).
+- **The landing train:** **On the train** on a pull request in Land (or **Land all in order**) merges them one after another per repository: each brought up to date and its checks waited for, then merged, then the next, so CI runs once for each. Failing checks, requested changes and conflicts go to its agent and it goes again once the agent pushed; after 3 goes, a merge GitHub refuses, or 30 minutes not brought up to date, it waits for you (**Again**). Putting one on is yours to do, not an agent's.
+- **Your time,** in Results: agent hours for each hour of yours, your time and how often you stepped in, your time per merged pull request, and the hours agents needed you (a prompt, a question, a limit, a crash) or sat idle; a bar for each of the last 14 days, and the same by project. Your time is what you pressed or typed in the page (here or on the phone) and in terminals, with actions under 2 minutes apart as one stretch; agents' time is from their pulse. `GET /api/your-time`.
+
 ## 1.89.0 (2026-11-29)
 
 - **Background problems shown, not dropped:** a chip by the connection light when GitHub is rate limiting, unreachable or signed out (so pull request states shown are old, and from when), or when background jobs failed (refreshing an agent, a checkpoint, a handoff, saving terminal history, the backlog, autopilot, playbooks, the AI judge): pressed, what failed, how often, since when and the last error. Kept for an hour after the last failure. `GET /api/background`.

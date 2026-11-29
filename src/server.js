@@ -17,6 +17,7 @@ import { Teams } from './teams.js';
 import { Assistant, FEATURES, featuresOf } from './assistant.js';
 import { Cleanup } from './cleanup.js';
 import { Landing } from './landing.js';
+import { Train } from './train.js';
 import { PreReview } from './prereview.js';
 import { Screen } from './screen.js';
 import { Awake } from './awake.js';
@@ -32,6 +33,7 @@ import { Repeats } from './repeats.js';
 import { Updates } from './update.js';
 import { identity } from './identity.js';
 import { WorkLog, summaryMarkdown } from './worklog.js';
+import { YourTime, termReply } from './yourtime.js';
 import { todayAside, todayItems, todaySpeech } from './today.js';
 import { Studio } from './studio.js';
 import { Memory } from './memory.js';
@@ -230,6 +232,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const teams = new Teams({ manager, store, config });
   const cleanup = new Cleanup({ manager, store, config, teams });
   const landing = new Landing({ manager, store, config });
+  // Pull requests you put on the train merged one after another per repository (train.js).
+  const train = new Train({ manager, store, landing });
   /** Commit what's left, push and open the agent's pull request, titled after the issue or request. */
   const shipAgent = async (ref, { title = '', body = '' } = {}) => {
     const a = manager.mustGet(ref);
@@ -280,6 +284,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // What agents got done, appended to a CSV for reviews (worklog.js).
   const me = identity().then((i) => i.display, () => '');
   const worklog = new WorkLog({ manager, store, config, who: me });
+  // Your time against the agents' and what merged (yourtime.js): your clicks and typing, their pulses.
+  const yourTime = new YourTime({ store, projectOf: (a) => manager.projectInfo(a)?.name ?? null });
+  const countTime = setInterval(() => yourTime.count(), 10 * 60_000);
+  countTime.unref?.();
   const assistant = new Assistant({ manager, store, config });
   // Alerts link to the phone address when remote access is on, else the local UI.
   const notifier = new Notifier({
@@ -466,6 +474,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   manager.on('usage', ({ engine, limits, at }) => engine === 'codex' && usage.record('codex', codexWindows(limits, Date.parse(at) || Date.now()), { at: at ?? undefined, source: 'Codex session log' }));
   manager.on('limit', ({ engine, text, resetAt }) => usage.limited(engine, { text, resetAt }));
   manager.plugins.api('usage', config).policy((action, details) => usage.policy(action, details));
+  // Backlog work whose engine is held starts on another one, when that is turned on (usage.js).
+  backlog.spillTo = (from) => usage.spillTo(from);
   usage.tick();
   // Skills: Claude Code's Agent Skills here, and adding more from a repository (skills.js).
   const skills = new Skills({
@@ -686,6 +696,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     }
   };
   const fail = (status, message) => Object.assign(new Error(message), { status });
+  // A request the page made from your own click or key (it says so; an agent's never counts).
+  api.use((req, _res, next) => {
+    if (req.headers['x-agentmgr-you'] && !req.headers['x-agentmgr-agent']) yourTime.touch(/^\/agents\/([^/]+)/.exec(req.path)?.[1] ?? null);
+    next();
+  });
 
   // `closing` while shutting down: it still answers until every agent is closed, then exits.
   api.get('/health', wrap(() => ({ ok: true, pid: process.pid, home: paths.home, claudeBin: config.claudeBin, closing })));
@@ -1454,6 +1469,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       res.download(file, name);
     });
   }
+  api.get('/your-time', wrap((req) => yourTime.view({ days: req.query.days === undefined ? 30 : Math.max(0, Math.min(365, Math.floor(Number(req.query.days)) || 0)) })));
   api.get('/stats', wrap((req) => {
     const days = req.query.days === undefined ? 30 : Math.max(0, Math.min(3650, Math.floor(Number(req.query.days)) || 0));
     return stats(store.list(), { days, projectOf: (a) => manager.projectInfo(a)?.name ?? null });
@@ -1949,6 +1965,22 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/agents/:id/pr-impact', wrap((req) => manager.prImpact(req.params.id, req.query.url)));
   api.post('/agents/:id/pr-impact/post', wrap((req) => manager.postPrImpact(req.params.id, req.body?.url)));
   api.post('/agents/:id/land/merge', wrap((req) => landing.merge(req.params.id, req.body ?? {})));
+  // On the train is your approval to merge: never an agent's own call.
+  const yourTrain = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'What goes on the landing train is decided by the person, not by an agent');
+  };
+  api.get('/train', wrap(() => train.view()));
+  api.post('/train', wrap((req) => {
+    yourTrain(req);
+    if (req.body?.all) return { added: train.addAll({ repo: req.body.repo ?? null }).length, ...train.view() };
+    if (!req.body?.agent) throw fail(400, 'agent (and url) are required, or all: true');
+    train.add(String(req.body.agent), req.body.url ? String(req.body.url) : null);
+    return train.view();
+  }));
+  api.delete('/train', wrap((req) => {
+    yourTrain(req);
+    return train.remove(String(req.query.url ?? ''));
+  }));
   api.get('/cleanup', wrap(() => cleanup.status()));
   api.put('/cleanup', wrap(async (req) => {
     const next = cleanup.update(req.body ?? {});
@@ -2165,6 +2197,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       const agent = termAgent(req.params.id);
       if (typeof req.body?.d !== 'string') throw fail(400, 'd (string) is required');
       manager.write(agent.id, req.body.d, termKind(req.body.kind));
+      if (!termReply(req.body.d)) yourTime.touch(agent.id);
       return { ok: true };
     }),
   );
@@ -2265,6 +2298,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   let healthTimer = null;
   const onHealth = () => (healthTimer ??= setTimeout(() => ((healthTimer = null), broadcast({ t: 'background', background: healthView() })), 500));
   health.on('change', onHealth);
+  const offTrain = train.onChange((v) => broadcast({ t: 'train', train: v }));
   reports.on('change', () => broadcast({ t: 'built', reports: reports.list() }));
   manager.rules.on('change', (rules) => broadcast({ t: 'rules', rules }));
   repeats.on('change', (view) => broadcast({ t: 'repeats', repeats: view }));
@@ -2365,8 +2399,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
         } catch {
           return;
         }
-        if (msg.t === 'i' && typeof msg.d === 'string') manager.write(agent.id, msg.d, kind);
-        else if (msg.t === 'r') manager.resize(agent.id, msg.cols | 0, msg.rows | 0, kind);
+        if (msg.t === 'i' && typeof msg.d === 'string') {
+          manager.write(agent.id, msg.d, kind);
+          if (!termReply(msg.d)) yourTime.touch(agent.id);
+        } else if (msg.t === 'r') manager.resize(agent.id, msg.cols | 0, msg.rows | 0, kind);
       });
       ws.on('close', () => session.detach());
     } catch (err) {
@@ -2434,6 +2470,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     advisor.close();
     usage.close();
     health.off('change', onHealth);
+    offTrain();
+    train.close();
     debt.close();
     reviews.close();
     hunts.close();
@@ -2443,6 +2481,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     autonomy.close();
     goals.close();
     worklog.close();
+    clearInterval(countTime);
+    yourTime.close();
     triggers.close();
     budgets.close();
     playbooks.close();
