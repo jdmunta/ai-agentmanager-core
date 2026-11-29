@@ -2461,3 +2461,15 @@ table.eval-items tr.eval-na td { color: var(--muted); }
 .walk-land input { width: auto; margin: 0; }
 .walk-keys { margin: 4px 0 0; }
 .walk-end { padding: 12px 0; }
+/* Hold (hold.js): the switch by the connection light, and while on, a bar at the bottom of every view. */
+.hold-btn { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; cursor: pointer; }
+.hold-btn.on { color: #fff; background: var(--red); border-color: var(--red); font-weight: 600; }
+.hold-banner { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 900; width: max-content; max-width: min(900px, calc(100vw - 32px)); box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--red); border-left-width: 4px; border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.hold-banner[hidden] { display: none; }
+/* Toasts above the bar, not under it. */
+body.held .toast { bottom: 76px; }
+.hold-banner b { color: var(--red); }
+.hold-banner span { flex: 1 1 260px; min-width: 0; }
+@media (max-width: 700px) { .hold-banner span { display: none; } }
+.train-set { display: flex; gap: 6px; align-items: center; margin: 0 14px 10px; font-size: 13px; }
+.train-set input { width: auto; margin: 0; }

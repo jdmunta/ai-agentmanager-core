@@ -155,6 +155,7 @@ import { answerMessage, loadQuestions, questionsPath, questionsPrompt } from './
 import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
+import { held } from './hold.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
 import { changeImpact, impactMarkdown, logicalRequestPrompt, requestPart, requestSnapshot, snapshotCompared } from './impact.js';
 import { addFlows, featureFlow, featureLines, featureList } from './flows.js';
@@ -5126,7 +5127,7 @@ export class AgentManager extends EventEmitter {
    * at most three times an hour each. config.json "limits": { "autoResume": false } turns it off.
    */
   resumeLimited(t = Date.now()) {
-    if (this.config.limits?.autoResume === false) return;
+    if (this.config.limits?.autoResume === false || held()) return;
     for (const [id, rt] of this.runtimes) {
       const l = rt.limited;
       if (!rt.pty || rt.busy || !l?.resetAt || l.resumedAt || t < Date.parse(l.resetAt) + (l.kind === 'limit' ? 60_000 : 0)) continue;

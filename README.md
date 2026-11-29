@@ -310,6 +310,23 @@ A session still open in a terminal or the desktop app is marked **open in a term
 
 With Remote Control on (`"remoteControlAtStartup": true` in `~/.claude/settings.json`), running agents also show in the Claude apps while they run, as live sessions.
 
+## Hold: stop what goes on by itself
+
+**⏸ Hold** by the connection light, or `agentmgr hold on`, stops everything the app does by itself. Use it when something looks wrong and you want it to stop now. It works from the phone too. While it's on:
+
+- **Nothing starts by itself:**
+  - backlog and hub backlog items, including spill-over to another engine;
+  - scheduled playbooks;
+  - GitHub triggers;
+  - nightly bug hunts;
+  - the assistant's checks;
+  - team handoffs;
+  - agents resumed after a limit resets, or after a restart.
+- **Nothing lands by itself.** The landing train and autopilot don't push, open or merge anything.
+- **Nothing is said for you.** Failing checks and reviews aren't sent to agents. Questions wait for you instead of being answered for you ([Without you](#without-you-how-far-an-agent-goes-on-its-own)).
+
+Agents already running keep working, and whatever you do by hand still works. A bar at the bottom of every view says it's on hold, and since when. **Release** (or `agentmgr hold off`) lets each one go on where it was. A playbook that came due meanwhile runs once. The hold is kept across restarts. Only you can set it; an agent can't (`PUT /api/hold`, `{"on": true}`).
+
 ## Restarts and reboots
 
 Every agent records whether you want it running:
@@ -915,7 +932,12 @@ With many agents finishing at once, merging one by hand puts the others behind t
 - **Needs a fix** (failing checks, changes requested, a conflict): its agent is told, and the train goes on with the next one. It goes again once the agent has pushed.
 - **Waiting for a review:** passed over until it is ready.
 
-It waits for you, marked **needs you**, after 3 goes back to its agent, when GitHub refuses the merge (a required review, a rule), or when it isn't brought up to date within 30 minutes; **Again** gives it its turn back. The train is shown at the top of the Land tab, and on each pull request. Putting a pull request on it is your approval to merge it, so an agent can't (`POST /api/train` refuses agents' calls). `GET /api/train`, `POST /api/train` with `{ "agent", "url" }` or `{ "all": true }`, `DELETE /api/train?url=`.
+It waits for you, marked **needs you**, after 3 goes back to its agent, when GitHub refuses the merge (a required review, a rule), or when it isn't brought up to date within 30 minutes; **Again** gives it its turn back. The train is shown at the top of the Land tab, and on each pull request. Putting a pull request on it is your approval to merge it as it is then, so an agent can't (`POST /api/train` refuses agents' calls). `GET /api/train`, `POST /api/train` with `{ "agent", "url" }` or `{ "all": true }`, `DELETE /api/train?url=`.
+
+What you approved is what merges:
+
+- **Changed after you put it on.** If its agent changed it after you put it on the train, to fix it or to bring it up to date, the train stops and asks you again. **What changed** opens just those commits on GitHub, and **Again** approves it as it is now. Untick **Ask me again when its agent changes it after I put it on the train** to let fixes through without you (`"landing": { "reapprove": false }`).
+- **Not every check passed.** Sometimes GitHub would merge a pull request even though not every check passed: a check that isn't required failed or is still running. Nothing merges it by itself, whether that's the train, autopilot or Merge on the Eval. The train waits up to 30 minutes, then hands it to you; you can still merge it yourself.
 
 From a terminal: `agentmgr land` lists them, `agentmgr land update|fix|merge <agent>` (`--auto` for auto-merge). With `agentmgr changes`, `comment`, `commit` and `pr` you can review and open the pull request too. Plugins can refuse a merge (`agent.merge`).
 

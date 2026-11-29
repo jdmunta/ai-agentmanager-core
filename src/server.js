@@ -18,6 +18,7 @@ import { Assistant, FEATURES, featuresOf } from './assistant.js';
 import { Cleanup } from './cleanup.js';
 import { Landing } from './landing.js';
 import { Train } from './train.js';
+import { held, holdEvents, holdView, initHold, setHold } from './hold.js';
 import { PreReview } from './prereview.js';
 import { Screen } from './screen.js';
 import { Awake } from './awake.js';
@@ -137,6 +138,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   ensureHome();
   const config = loadConfig();
   const store = new Store(paths.state);
+  initHold(store);
   const plugins = await new Plugins({ log: (m) => console.log(`[agentmgr] ${m}`) }).load(pluginSpecs(config), { config, base: paths.home });
   for (const { def } of plugins.engines) registerEngine(def);
   // ACP agents (Gemini CLI, OpenCode, Goose, … and config's "acp") become engines.
@@ -1981,6 +1983,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     yourTrain(req);
     return train.remove(String(req.query.url ?? ''));
   }));
+  // Hold: nothing starts, lands or is said for you by itself (hold.js). The person's switch.
+  api.get('/hold', wrap(() => holdView()));
+  api.put('/hold', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Holding is the person\'s switch, not an agent\'s');
+    if (typeof req.body?.on !== 'boolean') throw fail(400, 'on: true or false');
+    const v = setHold(req.body.on);
+    console.log(`[agentmgr] ${v.on ? 'on hold: nothing starts, lands or is sent by itself' : 'hold released'}`);
+    // Released: each goes on now, not at its next turn.
+    if (!v.on) {
+      train.kick();
+      backlog.dispatch().catch(() => {});
+    }
+    return v;
+  }));
   api.get('/cleanup', wrap(() => cleanup.status()));
   api.put('/cleanup', wrap(async (req) => {
     const next = cleanup.update(req.body ?? {});
@@ -2137,7 +2153,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const eventSinks = new Set();
   api.get('/events/stream', (req, res) => {
     const send = sse(req, res);
-    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), background: healthView() });
+    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), background: healthView(), hold: holdView() });
     eventSinks.add(send);
     req.on('close', () => eventSinks.delete(send));
   });
@@ -2299,6 +2315,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const onHealth = () => (healthTimer ??= setTimeout(() => ((healthTimer = null), broadcast({ t: 'background', background: healthView() })), 500));
   health.on('change', onHealth);
   const offTrain = train.onChange((v) => broadcast({ t: 'train', train: v }));
+  const onHoldChange = (v) => broadcast({ t: 'hold', hold: v });
+  holdEvents.on('change', onHoldChange);
   reports.on('change', () => broadcast({ t: 'built', reports: reports.list() }));
   manager.rules.on('change', (rules) => broadcast({ t: 'rules', rules }));
   repeats.on('change', (view) => broadcast({ t: 'repeats', repeats: view }));
@@ -2352,7 +2370,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/ws/events') {
       eventClients.add(ws);
-      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift, background: healthView() }));
+      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift, background: healthView(), hold: holdView() }));
       ws.on('close', () => eventClients.delete(ws));
       return;
     }
@@ -2471,6 +2489,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     usage.close();
     health.off('change', onHealth);
     offTrain();
+    holdEvents.off('change', onHoldChange);
     train.close();
     debt.close();
     reviews.close();
@@ -2518,7 +2537,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   if (remote.loadSettings().enabled) {
     await startRemote().catch((err) => console.error(`[agentmgr] remote access not started: ${err.message}`));
   }
-  if (config.autoResume) {
+  // On hold: agents from before the restart wait for you too.
+  if (config.autoResume && !held()) {
     manager.resumeAll().then((ids) => {
       if (ids.length) console.log(`[agentmgr] resumed ${ids.length} agent(s) from before the restart: ${ids.join(', ')}`);
     });

@@ -4,6 +4,7 @@
 // "every weekday at 9:00, triage the flaky tests".
 import crypto from 'node:crypto';
 import { jobFailed } from './health.js';
+import { held } from './hold.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 export const EVERY = ['hour', 'day', 'weekday', 'week'];
@@ -162,6 +163,8 @@ export class Playbooks {
 
   /** Run what is due. A run missed while the daemon was down runs once when it is back. */
   async tick(now = new Date()) {
+    // Held: a schedule due meanwhile runs once when released.
+    if (held()) return;
     for (const p of Object.values(this.all)) {
       if (!p.enabled || !p.schedule) continue;
       const since = new Date(Date.parse(p.lastRunAt ?? p.createdAt) || now.getTime());

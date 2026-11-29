@@ -7,6 +7,7 @@ import { AUTOPILOT_LEVELS } from './autopilot.js';
 import { dispatchPrompt, hash } from './judge.js';
 import { failedAs } from './health.js';
 import { engineOf } from './engines/index.js';
+import { held } from './hold.js';
 
 const now = () => new Date().toISOString();
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -462,7 +463,7 @@ export class Backlog extends EventEmitter {
 
   /** Start queued items wherever a project has a free slot (and the global cap allows). */
   async dispatch() {
-    if (!this.data.autoRun || this.dispatching || this.manager.closing) return [];
+    if (!this.data.autoRun || this.dispatching || this.manager.closing || held()) return [];
     this.dispatching = true;
     try {
       const started = [];

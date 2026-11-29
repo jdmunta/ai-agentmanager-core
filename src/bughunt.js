@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { briefDir } from './brief.js';
+import { held } from './hold.js';
 
 export const FINDINGS_FILE = 'FINDINGS.json';
 export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_FILE);
@@ -620,7 +621,7 @@ export class BugHunts {
   async tick(at = new Date()) {
     await this.sweep();
     const hour = at.getHours();
-    if (hour < 1 || hour >= 5 || this.runningAgent()) return null;
+    if (hour < 1 || hour >= 5 || this.runningAgent() || held()) return null;
     const due = this.hunts.find((h) => h.schedule === 'nightly' && !(h.runs[0] && at.getTime() - Date.parse(h.runs[0].at) < 20 * 3_600_000));
     if (!due) return null;
     try {

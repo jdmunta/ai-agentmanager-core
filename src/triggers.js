@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import { run } from './git.js';
 import { ghBin } from './tracker.js';
+import { held } from './hold.js';
 
 export const TRIGGER_DEFAULTS = {
   github: { enabled: false, label: 'agentmgr', repos: [], owners: [], everyMin: 5, comment: false },
@@ -165,7 +166,7 @@ export class Triggers {
 
   /** One pass: labeled issues, then commands on agents' pull requests. */
   async poll() {
-    if (process.env.AGENTMGR_NO_GH) return { issues: 0, commands: 0 };
+    if (process.env.AGENTMGR_NO_GH || held()) return { issues: 0, commands: 0 };
     const s = this.settings;
     let issues = 0;
     let commands = 0;

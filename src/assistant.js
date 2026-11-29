@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths } from './config.js';
 import { leadingJiraKey } from './tracker.js';
+import { held } from './hold.js';
 
 export const SOURCES = {
   jira: 'Jira issues newly assigned to the person',
@@ -283,7 +284,7 @@ export class Assistant {
   tick(t = Date.now()) {
     const a = this.agent();
     // Paused, or closed by hand: no checks until it is started again.
-    if (!a || this.state.paused || a.desired === 'stopped') return;
+    if (!a || this.state.paused || a.desired === 'stopped' || held()) return;
     if (Date.parse(this.state.nextAt ?? 0) > t) return;
     const rt = this.manager.runtimes.get(a.id);
     // Busy with the last check, or a message still waiting to be typed in: try again shortly.

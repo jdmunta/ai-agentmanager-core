@@ -25,6 +25,7 @@ import { FREE_CHOICE } from './inbox.js';
 import { keptPrivate } from './private.js';
 import { memoryKey, memoryText } from './memory.js';
 import { landState } from './tracker.js';
+import { held } from './hold.js';
 
 export const LEVELS = ['ask', 'run', 'pr', 'merge'];
 export const LEVEL_LABEL = { ask: 'Ask me', run: 'Agree, then run', pr: 'Run to pull request', merge: 'Run to merge' };
@@ -313,6 +314,7 @@ export class Autonomy {
   /** One look at every agent that runs without the person. Steps of different agents run side by side. */
   tick() {
     const runs = [];
+    if (held()) return Promise.resolve([]);
     for (const agent of this.store.list()) {
       const level = levelOf(agent);
       if (level === 'ask' || !eligible(agent) || this.working.has(agent.id)) continue;

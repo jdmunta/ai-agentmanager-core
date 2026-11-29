@@ -8,6 +8,7 @@
 // start (the repo is already cloned there), then spread (fewest running agents).
 import crypto from 'node:crypto';
 import { label } from './fleet.js';
+import { held } from './hold.js';
 
 const now = () => new Date().toISOString();
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -342,7 +343,7 @@ export class HubBacklog {
 
   /** Start queued items on machines with room. */
   async dispatch() {
-    if (!this.data.autoRun || this.dispatching) return [];
+    if (!this.data.autoRun || this.dispatching || held()) return [];
     this.dispatching = true;
     const started = [];
     try {

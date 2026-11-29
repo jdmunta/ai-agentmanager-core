@@ -7,14 +7,15 @@
 import os from 'node:os';
 import * as git from './git.js';
 import { NO_REPO } from './manager.js';
-import { AGENT_MARK, ghBin, landState, newFeedback, prFeedback } from './tracker.js';
+import { AGENT_MARK, ghBin, landState, newFeedback, prFeedback, unstable } from './tracker.js';
 import { triggerSettings } from './triggers.js';
 import { parseBaseRef } from './review.js';
 import { sureToMerge as sureOf } from '../public/sure.js';
 import { failedAs } from './health.js';
+import { held } from './hold.js';
 
 export const MERGE_METHODS = ['squash', 'merge', 'rebase'];
-export const LANDING_DEFAULTS = { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true };
+export const LANDING_DEFAULTS = { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true };
 // Rounds of review comments sent per PR: a stop in case an agent's own replies keep coming back.
 const COMMENT_ROUNDS = 30;
 const QUOTE_MAX = 1500;
@@ -39,6 +40,7 @@ export function landingSettings(config = {}) {
     mergeWhenSure: c.mergeWhenSure === true,
     sureNeedsApproval: c.sureNeedsApproval !== false,
     rerunFailed: c.rerunFailed !== false,
+    reapprove: c.reapprove !== false,
   };
 }
 
@@ -150,7 +152,7 @@ export class Landing {
    */
   async react(agent) {
     const s = this.settings;
-    if (!this.store.get(agent.id) || NO_REPO.has(agent.kind)) return;
+    if (!this.store.get(agent.id) || NO_REPO.has(agent.kind) || held()) return;
     agent.landing ??= { sent: {} };
     let sent = false;
     for (const pr of this.openPrs(agent)) {
@@ -238,7 +240,7 @@ export class Landing {
     const s = this.settings;
     if (!s.mergeWhenSure || NO_REPO.has(agent.kind)) return;
     for (const pr of this.openPrs(agent)) {
-      if (!sureToMerge(agent, pr, { needApproval: s.sureNeedsApproval }).sure) continue;
+      if (!sureToMerge(agent, pr, { needApproval: s.sureNeedsApproval }).sure || unstable(pr)) continue;
       const cur = this.store.get(agent.id);
       if (!cur) return;
       const tried = ((cur.landing ??= { sent: {} }).sure ??= {});
