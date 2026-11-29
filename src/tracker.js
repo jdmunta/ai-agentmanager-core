@@ -252,6 +252,12 @@ export function checkSummary(rollup) {
 }
 
 /** Where a pull request stands on its way in: merged, closed, draft, fix, behind, ready or waiting. */
+/**
+ * GitHub says it may merge, but not every check passed (a failing or pending check that isn't
+ * required). Yours to merge: nothing merges it by itself (the train, autopilot, Merge on the Eval).
+ */
+export const unstable = (pr) => pr?.mergeState === 'UNSTABLE';
+
 export function landState(pr) {
   if (!pr?.state) return null;
   if (pr.state === 'MERGED') return 'merged';

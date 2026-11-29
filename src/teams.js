@@ -14,6 +14,7 @@ import path from 'node:path';
 import { expandHome, paths } from './config.js';
 import { engineOf } from './engines/index.js';
 import * as git from './git.js';
+import { held } from './hold.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const now = () => new Date().toISOString();
@@ -437,6 +438,7 @@ export class Teams extends EventEmitter {
 
   /** Read finished handoff files and move the team on. */
   poll() {
+    if (held()) return;
     for (const team of Object.values(this.store.data.teams)) {
       // A lead stays between quests: its team is followed until it is stopped.
       if (team.mode === 'lead' ? team.stage === 'stopped' : !ACTIVE.has(team.stage) || !team.waiting.length) continue;

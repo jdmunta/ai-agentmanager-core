@@ -11,8 +11,9 @@
 // without a target, a failed step, a closed pull request) waits for you in the inbox, with Ship it to
 // go ahead anyway. An item whose pull request merges is done.
 import { autonomySettings, leftOut } from './autonomy.js';
-import { landState } from './tracker.js';
+import { landState, unstable } from './tracker.js';
 import { jobFailed } from './health.js';
+import { held } from './hold.js';
 
 export const AUTOPILOT_LEVELS = ['off', 'pr', 'merge'];
 export const AUTOPILOT_LABEL = { off: 'Off', pr: 'Open pull requests', merge: 'Merge' };
@@ -53,6 +54,7 @@ export class Autopilot {
   }
 
   async tick() {
+    if (held()) return;
     for (const it of this.backlog.items()) {
       if (it.status !== 'review' || this.working.has(it.id)) continue;
       this.working.add(it.id);
@@ -170,6 +172,8 @@ export class Autopilot {
   async land(it, agent, pr) {
     const state = landState(pr);
     if (state === 'ready') {
+      // Not every check passed though GitHub would merge it: waited for, never merged as it is.
+      if (unstable(pr)) return this.note(it, { state: 'landing', note: 'GitHub would merge it, but not every check passed yet' });
       // The agent's own confidence in what it built (its brief): a low one is yours to merge.
       const own = this.manager.view(agent).results?.confidence;
       const min = autonomySettings(this.config).minBuildConfidence;

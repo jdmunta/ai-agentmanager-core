@@ -1309,6 +1309,16 @@ export async function main(argv) {
     });
 
   program
+    .command('hold [state]')
+    .description('Hold: nothing starts, lands or is sent for you by itself (on), or release it (off). No state: whether it is held')
+    .action(async (state) => {
+      await daemon();
+      if (state && !/^(on|off)$/i.test(state)) throw new Error('hold on, hold off, or hold');
+      const v = state ? await api('PUT', '/hold', { on: /^on$/i.test(state) }) : await api('GET', '/hold');
+      console.log(v.on ? `${red('On hold')}${v.at ? dim(` since ${v.at}`) : ''}: the backlog, the landing train, autopilot, schedules, triggers and answers for agents wait. Running agents keep working. ${dim('agentmgr hold off releases it.')}` : `${green('Not held')}: things go on by themselves as set.`);
+    });
+
+  program
     .command('usage')
     .description("Each engine's plan limits: how much is used and left, and when it resets")
     .option('--warn <percent>', 'alert when a limit is this much used (or off)')

@@ -12,10 +12,14 @@
 //                       goes back to the agent, or one GitHub refuses (a review required, a rule),
 //                       it waits for you
 //   waiting on review - passed over until it is ready
-// Putting a pull request on the train is your approval to merge it; an agent cannot put one on.
-import { landState } from './tracker.js';
+// Putting a pull request on the train is your approval to merge it as it is then; an agent cannot
+// put one on. Changed by its agent after that (a fix, or brought up to date by the agent), it waits
+// for you to look at what changed and say Again ("reapprove", on by default). Nothing merges with a
+// check not passing that GitHub would let through (UNSTABLE): that one is yours to merge.
+import { landState, unstable } from './tracker.js';
 import { repoOf } from './landing.js';
 import { ghWaitUntil, failedAs } from './health.js';
+import { held } from './hold.js';
 
 const TICK_MS = 30_000;
 // How often the front pull request of each repository is asked of GitHub while it is waited for.
@@ -90,13 +94,13 @@ export class Train {
     const have = this.cars.find((c) => c.url === pr.url);
     // One that waited for you goes again, with its tries back.
     if (have?.state === 'held') {
-      Object.assign(have, { tries: 0, updatedFrom: null, head: pr.head ?? null });
+      Object.assign(have, { tries: 0, updatedFrom: null, head: pr.head ?? null, approvedHead: pr.head ?? null, agentTouched: false, changedFrom: null, changedTo: null });
       this.set(have, 'queued');
       this.changed();
       this.kick();
     }
     if (have) return have;
-    const car = { url: pr.url, number: pr.number ?? null, title: pr.title ?? null, agentId: agent.id, agent: agent.name, repo, addedAt: new Date().toISOString(), at: new Date().toISOString(), state: 'queued', note: null, tries: 0, head: pr.head ?? null };
+    const car = { url: pr.url, number: pr.number ?? null, title: pr.title ?? null, agentId: agent.id, agent: agent.name, repo, addedAt: new Date().toISOString(), at: new Date().toISOString(), state: 'queued', note: null, tries: 0, head: pr.head ?? null, approvedHead: pr.head ?? null };
     this.cars.push(car);
     this.log(`train: ${pr.url} on the train for ${repo}`);
     this.changed();
@@ -140,6 +144,7 @@ export class Train {
 
   /** One pass: in each repository, the first pull request that can go moves on a step. */
   async step() {
+    if (held()) return;
     // Asked again while a pass runs: another one after it, so what changed meanwhile is seen.
     if (this.stepping) {
       this.again = true;
@@ -189,6 +194,12 @@ export class Train {
         car.head = pr.head;
         changed = this.set(car, 'queued') || changed;
       }
+      // Changed by its agent since you put it on: yours to look at again.
+      if (this.reapprove && car.agentTouched && pr.head && car.approvedHead && pr.head !== car.approvedHead) {
+        Object.assign(car, { changedFrom: car.approvedHead, changedTo: pr.head });
+        changed = this.set(car, 'held', 'Its agent changed it after you put it on the train: look at what changed, then Again') || changed;
+        continue;
+      }
       if (land === 'draft') {
         changed = this.set(car, 'held', 'It was turned back into a draft') || changed;
         continue;
@@ -213,7 +224,19 @@ export class Train {
     await this.manager.refresh(car.agentId, { withPrs: true }).catch(() => {});
   }
 
+  get reapprove() {
+    return this.landing.settings?.reapprove !== false;
+  }
+
   async front(car, pr, land, now) {
+    // Not every check passed though GitHub would merge it: waited for (one may still run), then yours.
+    if (land === 'ready' && unstable(pr)) {
+      car.unstableSince ??= now;
+      if (now - car.unstableSince > UPDATE_WAIT_MS) return this.set(car, 'held', 'GitHub would merge it, but not every check passed for 30 minutes: yours to merge');
+      await this.ask(car, now);
+      return this.set(car, 'checks', 'GitHub would merge it, but not every check passed yet');
+    }
+    car.unstableSince = null;
     if (land === 'ready') {
       this.set(car, 'merging');
       try {
@@ -240,6 +263,7 @@ export class Train {
       try {
         const r = await this.landing.updateBranch(car.agentId);
         if (r.conflict) return this.toAgent(car, pr, `Conflicts with ${r.target}`);
+        if (r.asked) car.agentTouched = true;
         this.set(car, 'updating', r.asked ? `Its agent was asked to bring it up to date (${r.why})` : `${r.merged ?? 0} commit${r.merged === 1 ? '' : 's'} from ${r.target} merged in`);
       } catch (e) {
         this.set(car, 'held', `Couldn't bring it up to date: ${e.message}`);
@@ -255,6 +279,7 @@ export class Train {
   toAgent(car, pr, why = null) {
     car.tries += 1;
     car.head = pr.head;
+    car.agentTouched = true;
     if (car.tries > MAX_TRIES) return this.set(car, 'held', `Sent back to its agent ${MAX_TRIES} times`);
     const reason = why ?? (pr.checks?.state === 'failed' ? `Failing checks: ${(pr.checks.failed ?? []).join(', ') || 'some'}` : pr.review === 'CHANGES_REQUESTED' ? 'Changes requested' : 'Conflicts with its base');
     // Conflicts aren't sent by Landing by itself: ask here.

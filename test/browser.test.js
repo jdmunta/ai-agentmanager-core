@@ -1702,6 +1702,30 @@ test('Value: the pull requests merged next to the value, by day, week, month, qu
   await js(`document.querySelector('#value-dialog').close()`);
 });
 
+test('Hold: one press holds what goes on by itself, a bar says so on every view and on a phone, an agent cannot; Release lets it go on', { skip }, async () => {
+  assert.equal(await js(`document.querySelector('#hold-btn').textContent`), '⏸ Hold');
+  assert.ok(await js(`document.querySelector('#hold-banner').hidden`));
+  await js(`document.querySelector('#hold-btn').click()`);
+  await until(`!document.querySelector('#hold-banner').hidden && document.querySelector('#hold-btn').classList.contains('on')`, 'held');
+  assert.equal((await api('GET', '/hold')).on, true);
+  assert.match(await js(`document.querySelector('#hold-banner').textContent.replace(/\\s+/g, ' ')`), /^On hold, set .* ago\. Nothing starts, lands or is sent for you by itself: .* Running agents keep working; .* Release$/);
+  assert.equal(await js(`document.querySelector('#hold-btn').textContent`), '▶ Release');
+  // An agent can't release it.
+  const r = await fetch(`${base}/api/hold`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' }, body: JSON.stringify({ on: false }) });
+  assert.equal(r.status, 403);
+  // Set elsewhere (the phone, the CLI): this page follows.
+  await api('PUT', '/hold', { on: false });
+  await until(`document.querySelector('#hold-banner').hidden && !document.querySelector('#hold-btn').classList.contains('on')`, 'released from elsewhere');
+  await api('PUT', '/hold', { on: true });
+  await until(`!document.querySelector('#hold-banner').hidden`, 'held from elsewhere');
+  await width(390);
+  assert.ok(await js(`(() => { const b = document.querySelector('#hold-banner').getBoundingClientRect(), h = document.querySelector('#hold-btn').getBoundingClientRect(); return b.left >= 0 && b.right <= 390 && h.width > 0 && h.right <= 390 && document.documentElement.scrollWidth <= 390; })()`), 'the bar and the switch fit a phone');
+  await width(1600);
+  await js(`document.querySelector('#hold-banner [data-hold-release]').click()`);
+  await until(`document.querySelector('#hold-banner').hidden`, 'released');
+  assert.equal((await api('GET', '/hold')).on, false);
+});
+
 test('Your time in Results: a click of yours is counted, a script\'s is not; the agents\' time beside it', { skip }, async () => {
   // A click of an earlier test counts for a few seconds more (the browser's user activation).
   await until(`!navigator.userActivation.isActive`, 'no click of yours in the last seconds', 10_000);

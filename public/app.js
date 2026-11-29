@@ -6,6 +6,7 @@ import { touchScroll } from '/touchscroll.js';
 import { pulseStrip } from '/pulse.js';
 import { cancelDialog } from '/back.js';
 import { initBackground } from '/background.js';
+import { initHold } from '/hold.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initDropZone } from '/dropzone.js';
@@ -438,6 +439,7 @@ $('#decide-btn').onclick = () => decideUi.open();
 // Usage: each engine's plan limits, used and left (the chip by the connection light opens it).
 const usageUi = initUsage({ api, $, esc, ago, toast: (m, ms) => toast(m, ms) });
 const backgroundUi = initBackground({ api, $, esc, ago });
+const holdUi = initHold({ api, $, ago: (t) => ago(t), toast: (m, ms) => toast(m, ms) });
 $('#usage-btn').onclick = () => usageUi.open();
 const skillsUi = initSkills({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), openAgent: (id) => select(id) });
 $('#skills-btn').onclick = () => skillsUi.open();
@@ -5089,6 +5091,7 @@ function handleEvent(msg) {
     if (msg.goals) goalsUi.set(msg.goals);
     if (msg.projects) projectsState = msg.projects;
     if ('background' in msg) backgroundUi.set(msg.background);
+    holdUi.set(msg.hold);
     races.clear();
     for (const r of msg.races ?? []) races.set(r.id, r);
     teams.clear();
@@ -5202,6 +5205,8 @@ function handleEvent(msg) {
     qualityUi.changed();
   } else if (msg.t === 'news') {
     newsUi.changed();
+  } else if (msg.t === 'hold') {
+    holdUi.set(msg.hold);
   } else if (msg.t === 'train') {
     landUi.setTrain(msg.train);
   } else if (msg.t === 'background') {

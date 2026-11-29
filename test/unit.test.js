@@ -1022,8 +1022,8 @@ test('landing: check summary, where a PR stands, settings and messages', () => {
   assert.equal(landState({ ...pr, mergeState: 'BLOCKED', checks: { state: 'running' } }), 'waiting');
   assert.equal(landState({ ...pr, mergeState: 'BLOCKED', review: 'REVIEW_REQUIRED' }), 'waiting');
   assert.equal(landState({ url: 'u' }), null);
-  assert.deepEqual(landingSettings({}), { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true });
-  assert.deepEqual(landingSettings({ landing: { fixChecks: false, maxFixes: 99, mergeMethod: 'octopus' } }), { fixChecks: false, fixReviews: true, fixComments: true, maxFixes: 20, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true });
+  assert.deepEqual(landingSettings({}), { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true });
+  assert.deepEqual(landingSettings({ landing: { fixChecks: false, maxFixes: 99, mergeMethod: 'octopus' } }), { fixChecks: false, fixReviews: true, fixComments: true, maxFixes: 20, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true });
   assert.equal(landingSettings({ landing: { rerunFailed: false } }).rerunFailed, false);
   // Failed GitHub Actions checks carry their run, to run again; other CI doesn't.
   assert.deepEqual(checkSummary([{ name: 'test', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/42/job/7' }, { name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/42/job/8' }, { context: 'ci/ext', state: 'FAILURE', targetUrl: 'https://ci.example/1' }]), { state: 'failed', failed: ['test', 'e2e', 'ci/ext'], running: 0, total: 3, runs: ['42'] });
@@ -3285,6 +3285,10 @@ test('autopilot: ready work becomes a merged pull request, not-ready work goes b
     assert.deepEqual(calls, []);
     Object.assign(agent.prs['https://github.com/o/r/pull/7'], { checks: { state: 'passed' }, mergeState: 'BEHIND' });
     await ap.tick();
+    await ap.tick();
+    assert.deepEqual(calls, ['update']);
+    // Not every check passed, though GitHub would merge it: waited for, not merged.
+    agent.prs['https://github.com/o/r/pull/7'].mergeState = 'UNSTABLE';
     await ap.tick();
     assert.deepEqual(calls, ['update']);
     agent.prs['https://github.com/o/r/pull/7'].mergeState = 'CLEAN';
@@ -8783,6 +8787,8 @@ test('landing train: one at a time per repository, brought up to date, failures 
   const manager = Object.assign(new EventEmitter(), { mustGet: (id) => agents[id], view: () => ({ priority: 2 }), refreshed: [], async refresh(id) { this.refreshed.push(id); } });
   const calls = [];
   const landing = {
+    // As before re-approval: what its agent changed is merged too (the next test has it on).
+    settings: { reapprove: false },
     async merge(id, { url }) { calls.push(['merge', id]); if (id === 'f') throw new Error('Pull request is not mergeable'); Object.assign(agents[id].prs[url], { state: 'MERGED' });
       // As GitHub does with "up to date before merging": the others in the repository fall behind.
       for (const o of Object.values(agents)) for (const p of Object.values(o.prs)) if (p.state === 'OPEN' && p.url.split('/pull/')[0] === url.split('/pull/')[0] && p.mergeState === 'CLEAN') p.mergeState = 'BEHIND'; },
@@ -8853,6 +8859,46 @@ test('landing train: one at a time per repository, brought up to date, failures 
   }
 });
 
+test('landing train: changed by its agent after you put it on, it waits for you with what changed; Again approves it as it is; never merged unstable', async () => {
+  const { EventEmitter } = await import('node:events');
+  const p = { url: 'https://github.com/o/r/pull/1', number: 1, title: 'PR 1', state: 'OPEN', source: 'opened', head: 'h1', checks: { state: 'failed', failed: ['test'] }, mergeState: 'UNSTABLE' };
+  const u = { url: 'https://github.com/o/s/pull/2', number: 2, title: 'PR 2', state: 'OPEN', source: 'opened', head: 'u1', checks: { state: 'passed' }, mergeState: 'UNSTABLE' };
+  const agents = { a: { id: 'a', name: 'agent a', prs: { [p.url]: p } }, b: { id: 'b', name: 'agent b', prs: { [u.url]: u } } };
+  const store = { data: {}, get: (id) => agents[id], list: () => Object.values(agents), save() {} };
+  const manager = Object.assign(new EventEmitter(), { mustGet: (id) => agents[id], view: () => ({ priority: 2 }), async refresh() {} });
+  const merged = [];
+  const train = new Train({ manager, store, landing: { settings: { reapprove: true }, async merge(id) { merged.push(id); agents[id] === agents.a ? (p.state = 'MERGED') : (u.state = 'MERGED'); }, fix() {} }, log: () => {} });
+  const car = (n) => train.view().cars.find((c) => c.number === n);
+  try {
+    train.add('a');
+    train.add('b');
+    await train.step();
+    // GitHub would let #2 through with a check not passing: yours.
+    assert.equal(car(2).state, 'checks');
+    assert.match(car(2).note, /not every check passed yet/);
+    // Still so after 30 minutes: yours.
+    await train.pass(Date.now() + 31 * 60_000);
+    assert.equal(car(2).state, 'held');
+    assert.match(car(2).note, /not every check passed for 30 minutes: yours to merge/);
+    assert.equal(car(1).state, 'agent');
+    // Its agent pushed a fix: not merged on the approval given for h1.
+    Object.assign(p, { head: 'h2', checks: { state: 'passed' }, mergeState: 'CLEAN' });
+    await train.step();
+    assert.equal(car(1).state, 'held');
+    assert.match(car(1).note, /changed it after you put it on the train/);
+    assert.deepEqual([car(1).changedFrom, car(1).changedTo], ['h1', 'h2']);
+    assert.deepEqual(merged, []);
+    // Again: approved as it is now, and merged.
+    train.add('a');
+    assert.equal(car(1).approvedHead, 'h2');
+    await train.step();
+    assert.deepEqual(merged, ['a']);
+    assert.equal(car(1).state, 'merged');
+  } finally {
+    train.close();
+  }
+});
+
 test('backlog: an item whose engine is held for new work starts on another one when Usage says so, without a model or mode that engine lacks', async () => {
   const { EventEmitter } = await import('node:events');
   const { Backlog } = await import('../src/backlog.js');
@@ -8883,6 +8929,55 @@ test('backlog: an item whose engine is held for new work starts on another one w
     };
     assert.throws(() => b.launch({ ...it, spilled: undefined }), /Refused by policy/);
   } finally {
+    clearInterval(b.timer);
+  }
+});
+
+test('hold: the landing train, the backlog and landing feedback wait while held, kept with the state, and go on when released', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { Backlog } = await import('../src/backlog.js');
+  const { held, holdEvents, holdView, initHold, setHold } = await import('../src/hold.js');
+  const { Landing } = await import('../src/landing.js');
+  let saved = 0;
+  const p = { url: 'https://github.com/o/r/pull/1', number: 1, title: 'PR 1', state: 'OPEN', source: 'opened', head: 'h1', checks: { state: 'passed' }, mergeState: 'CLEAN' };
+  const agents = { a: { id: 'a', name: 'agent a', prs: { [p.url]: p } } };
+  const store = { data: {}, get: (id) => agents[id], list: () => Object.values(agents), save: () => saved++, patch() {} };
+  initHold(store);
+  assert.deepEqual(holdView(), { on: false, at: null });
+  const seen = [];
+  const off = (v) => seen.push(v.on);
+  holdEvents.on('change', off);
+  const manager = Object.assign(new EventEmitter(), { mustGet: (id) => agents[id], view: () => ({ priority: 2 }), async refresh() {}, create() { throw new Error('not while held'); } });
+  const merged = [];
+  const train = new Train({ manager, store, landing: { async merge(id) { merged.push(id); p.state = 'MERGED'; } }, log: () => {} });
+  const b = new Backlog({ manager, store: { data: {}, save() {}, patch() {} }, config: {} });
+  try {
+    setHold(true);
+    assert.equal(held(), true);
+    assert.equal(store.data.hold.on, true, 'kept with the state');
+    assert.ok(saved >= 1);
+    train.add('a', p.url);
+    await train.step();
+    assert.deepEqual(merged, [], 'not merged while held');
+    assert.equal(train.view().cars[0].state, 'queued');
+    b.data.autoRun = true;
+    assert.deepEqual(await b.dispatch(), []);
+    // Landing says nothing to an agent while held.
+    const told = [];
+    const landing = Object.create(Landing.prototype);
+    Object.assign(landing, { store, manager: { tell: (...x) => told.push(x) }, openPrs: () => { throw new Error('looked while held'); } });
+    await landing.react(agents.a);
+    assert.deepEqual(told, []);
+    setHold(false);
+    await train.step();
+    assert.deepEqual(merged, ['a'], 'released: it goes on');
+    assert.deepEqual(seen, [true, false]);
+    assert.equal(setHold(false).on, false, 'the same again changes nothing');
+    assert.deepEqual(seen, [true, false]);
+  } finally {
+    setHold(false);
+    holdEvents.off('change', off);
+    train.close();
     clearInterval(b.timer);
   }
 });

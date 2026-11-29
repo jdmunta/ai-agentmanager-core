@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.91.0 (2026-11-29)
+
+- **What you approved is what merges.**
+  - **Changed after you put it on:** if its agent changes a pull request on the landing train after you put it on, to fix it or to bring it up to date, the train stops and asks you again. **What changed** shows just those commits, and **Again** approves it as it is now. You can turn this off.
+  - **Not every check passed:** sometimes GitHub would merge a pull request even though not every check passed. The train, autopilot and Merge on the Eval no longer merge it by themselves. The train waits up to 30 minutes, then hands it to you.
+- **Hold:** **⏸ Hold** by the connection light, or `agentmgr hold on`, stops what the app does by itself. It works from the phone too.
+  - Nothing starts by itself: the backlog, schedules, triggers, nightly bug hunts, the assistant, team handoffs, and resuming after a limit or a restart.
+  - Nothing lands by itself: the landing train and autopilot.
+  - Nothing is sent to agents for you: failing checks, reviews, and answers to their questions.
+  - Running agents keep working, and what you do by hand still works.
+  - A bar on every view says it's on hold. **Release** lets each one go on where it was. It's kept across restarts, and only you can set it.
+
 ## 1.90.0 (2026-11-29)
 
 - **One at a time,** in Read first: **Go through them one at a time** shows each finished piece on its own screen, heaviest first. You see what it did, the scorecard, its size, checks and proof, what it left out, and why it is ranked as it is.
