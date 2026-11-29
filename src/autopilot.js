@@ -12,6 +12,7 @@
 // go ahead anyway. An item whose pull request merges is done.
 import { autonomySettings, leftOut } from './autonomy.js';
 import { landState } from './tracker.js';
+import { jobFailed } from './health.js';
 
 export const AUTOPILOT_LEVELS = ['off', 'pr', 'merge'];
 export const AUTOPILOT_LABEL = { off: 'Off', pr: 'Open pull requests', merge: 'Merge' };
@@ -46,7 +47,7 @@ export class Autopilot {
     if (this.queued) return;
     this.queued = setTimeout(() => {
       this.queued = null;
-      this.tick().catch((e) => this.log(`autopilot: ${e.message}`));
+      this.tick().catch((e) => (this.log(`autopilot: ${e.message}`), jobFailed('autopilot', e)));
     }, 250);
     this.queued.unref?.();
   }

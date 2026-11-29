@@ -2128,7 +2128,7 @@ In config.json: `"news": { "enabled": true, "sources": ["claude-platform", "clau
 
 ## Configuration
 
-State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shared clones, `workspaces/` for worktrees). Set `AGENTMGR_HOME` or `AGENTMGR_PORT` to change the location or port. Optional `~/.agentmanager/config.json`:
+State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shared clones, `workspaces/` for worktrees). The state file as it was at each of the last three starts is kept as `state.json.bak`, `.bak.1` and `.bak.2`, and `daemon.log` is kept to about 10 MB (the part before is `daemon.log.1`). Set `AGENTMGR_HOME` or `AGENTMGR_PORT` to change the location or port. Optional `~/.agentmanager/config.json`:
 
 ```json
 {
@@ -2137,6 +2137,7 @@ State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shar
   "bugPatterns": ["\\bABC-\\d+\\b"],
   "gitRefreshSec": 15,
   "prRefreshSec": 120,
+  "refreshConcurrency": 4,
   "autoResume": true,
   "trustAgentFolders": true,
   "brief": true,
@@ -2176,6 +2177,8 @@ Anyone with a shell on the machine as your user can still use it.
 
 ## Notes
 
+- Something wrong in the background shows as a chip by the connection light: GitHub rate limiting, unreachable or signed out (pull request states shown are then from the last call that worked; while it rate limits, gh calls wait, a minute at first and doubling up to 30), or background jobs that failed (refreshing an agent, a checkpoint, a handoff, the AI judge…), each with how often and its last error, for an hour after the last failure. `GET /api/background`.
+- A terminal whose connection drops (the daemon restarted, the network went, the phone slept) connects again by itself and redraws.
 - Agents live in the daemon process. A daemon restart closes them, saving their sessions, and resumes them when it starts again. The terminal scrollback starts fresh; Claude redraws the conversation when it resumes.
 - Child `claude` processes get a clean environment. The markers a parent Claude Code session sets (such as `CLAUDE_CODE_CHILD_SESSION`) are removed, because inherited markers switch transcript saving off and then the session can't be resumed.
 - `rm --delete-workspace` only deletes worktrees and folders agentmgr created, never a folder you passed with `-d`.

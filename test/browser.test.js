@@ -84,6 +84,20 @@ const key = async (code, keyName, vk, modifiers) => {
 };
 const api = async (method, route, body) => (await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', 'x-agentmgr': '1' }, body: body && JSON.stringify(body) })).json();
 
+// The daemon on `port`, waited for until it answers (started again by a test that restarts it).
+async function startDaemon(port) {
+  daemon = spawn(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'serve'], {
+    env: { ...process.env, AGENTMGR_HOME: home, AGENTMGR_PORT: String(port), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', AGENTMGR_NO_GH: '1', AGENTMGR_CLIPBOARD_FILE: path.join(home, 'clipboard.txt'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), AGENTMGR_CLAUDE_DESKTOP_DIR: path.join(home, 'claude-desktop'), FAKE_CLAUDE_LOG: path.join(home, 'fake.log') },
+    stdio: 'ignore',
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${base}/api/agents`)).ok) break;
+    } catch {}
+    await sleep(100);
+  }
+}
+
 before(async () => {
   if (skip) return;
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-browser-'));
@@ -108,16 +122,7 @@ before(async () => {
     seen: { 'https://github.com/acme/shop/pull/72': shop },
   };
   fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify({ version: 1, agents: {}, quality: { items: qualityItems }, standards }));
-  daemon = spawn(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'serve'], {
-    env: { ...process.env, AGENTMGR_HOME: home, AGENTMGR_PORT: String(port), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', AGENTMGR_NO_GH: '1', AGENTMGR_CLIPBOARD_FILE: path.join(home, 'clipboard.txt'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), AGENTMGR_CLAUDE_DESKTOP_DIR: path.join(home, 'claude-desktop'), FAKE_CLAUDE_LOG: path.join(home, 'fake.log') },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 100; i++) {
-    try {
-      if ((await fetch(`${base}/api/agents`)).ok) break;
-    } catch {}
-    await sleep(100);
-  }
+  await startDaemon(port);
   for (const n of [1, 2, 3]) {
     fs.mkdirSync(path.join(home, `w${n}`));
     await api('POST', '/agents', { intent: `Task ${n}`, workdir: path.join(home, `w${n}`) });
@@ -317,6 +322,17 @@ test('three columns: the views at the left in groups, back in the top bar by the
   await sleep(200);
   assert.deepEqual(await today(), { open: true, modal: false, beside: true, toRight: true, active: true });
   await js(`document.querySelector('#today-dialog').close()`);
+  // The title goes home from anywhere: Map or a docked view closed, Agents, no agent open.
+  await js(`document.querySelector('#agent-list li[data-id="${id}"]').click()`);
+  await js(`document.querySelector('#map-btn').click()`);
+  await until(`document.body.classList.contains('mapping')`, 'Map open');
+  await js(`document.querySelector('#home-link').click()`);
+  await until(`!document.body.classList.contains('mapping') && document.querySelector('#detail-body').hidden`, 'home from Map');
+  assert.equal(await js(`!document.querySelector('#agents-view').hidden && !document.querySelector('#placeholder').hidden`), true, 'the agent list, no agent open');
+  await js(`document.querySelector('#today-btn').click()`);
+  await until(`document.querySelector('#today-dialog.docked[open]')`, 'Today docked');
+  await js(`document.querySelector('#home-link').click()`);
+  await until(`!document.querySelector('#today-dialog').open`, 'home closes a docked view');
   // With the views in the top bar, or on a narrower window, a view opens over the page as before.
   await js(`document.querySelector('#nav-toggle').click()`);
   await js(`document.querySelector('#today-btn').click()`);
@@ -2421,5 +2437,26 @@ test('1.72 on a phone: Why on a review line, Try this path, the guess, and Glanc
 
   await api('DELETE', `/races/${race}`).catch(() => {});
   for (const id of [other.id, a.id]) await api('DELETE', `/agents/${id}?deleteWorkspace=1`).catch(() => {});
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+// Last: it restarts the daemon.
+test('a terminal connects again by itself after the daemon restarts', { skip }, async () => {
+  const [a] = await api('GET', '/agents');
+  const rows = `(document.querySelector('#terminal .xterm-rows')?.textContent ?? '')`;
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`[...document.querySelectorAll('#detail-body button')].some((x) => x.textContent.trim() === 'Open terminal')`, 'Open terminal');
+  await js(`[...document.querySelectorAll('#detail-body button')].find((x) => x.textContent.trim() === 'Open terminal').click()`);
+  await until(`${rows}.includes('fake-claude ready')`, 'the session in the terminal', 15_000);
+
+  const exited = new Promise((r) => daemon.once('exit', r));
+  daemon.kill('SIGTERM');
+  await exited;
+  await until(`${rows}.includes('connection lost; connecting again')`, 'said in the terminal');
+  await startDaemon(Number(new URL(base).port));
+  // The hello redraws the screen: the note goes, the session is back.
+  await until(`!${rows}.includes('connection lost') && ${rows}.includes('fake-claude ready')`, 'the terminal back', 30_000, rows);
+  await until(`document.querySelector('#conn').classList.contains('ok')`, 'the events stream back too');
+  assert.equal(await js(`document.querySelector('#bg-chip').hidden`), true, 'nothing wrong in the background: no chip');
   assert.deepEqual(errors, [], 'no errors on the page');
 });

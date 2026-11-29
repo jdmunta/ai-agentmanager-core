@@ -42,6 +42,8 @@ const DEFAULTS = {
   // How often (seconds) running agents get git / PR info refreshed.
   gitRefreshSec: 15,
   prRefreshSec: 120,
+  // How many agents are refreshed at once (git, and gh for their pull requests).
+  refreshConcurrency: 4,
   // On daemon start, resume agents that were running when it stopped (restart, crash, reboot).
   autoResume: true,
   // Partial clone for repo URLs: history now, file contents only when checked out.

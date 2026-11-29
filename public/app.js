@@ -5,6 +5,7 @@ import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import { touchScroll } from '/touchscroll.js';
 import { pulseStrip } from '/pulse.js';
 import { cancelDialog } from '/back.js';
+import { initBackground } from '/background.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initDropZone } from '/dropzone.js';
@@ -435,6 +436,7 @@ decideUi = initDecide({
 $('#decide-btn').onclick = () => decideUi.open();
 // Usage: each engine's plan limits, used and left (the chip by the connection light opens it).
 const usageUi = initUsage({ api, $, esc, ago, toast: (m, ms) => toast(m, ms) });
+const backgroundUi = initBackground({ api, $, esc, ago });
 $('#usage-btn').onclick = () => usageUi.open();
 const skillsUi = initSkills({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), openAgent: (id) => select(id) });
 $('#skills-btn').onclick = () => skillsUi.open();
@@ -3146,11 +3148,23 @@ const term = {
     this.xterm.reset();
     this.syncOverlay();
     requestAnimationFrame(() => this.refit());
+    this.connect(id, kind);
+  },
 
+  /**
+   * The terminal's stream. Dropped (the daemon restarted, the network went, the phone slept), it
+   * connects again by itself, waiting 1 s and doubling up to 15 s, at once when the page is back
+   * in view or online; the daemon's hello then redraws the screen.
+   */
+  connect(id, kind, attempt = 0) {
+    clearTimeout(this.retry);
+    this.retry = null;
+    let opened = false;
     const conn = openStream(
       { agentId: id, kind },
       {
         onOpen: () => {
+          opened = true;
           this.refit();
           this.send({ t: 'r', cols: this.xterm.cols, rows: this.xterm.rows });
         },
@@ -3158,7 +3172,12 @@ const term = {
         onClose: (ev) => {
           if (this.conn !== conn) return;
           this.conn = null;
-          if (ev.code === 1008) toast(`Terminal unavailable: ${ev.reason}`, 5000);
+          if (ev.code === 1008) return toast(`Terminal unavailable: ${ev.reason}`, 5000);
+          if (ev.reason === 'agent removed') return;
+          const next = opened ? 0 : attempt + 1;
+          if (opened) this.xterm.write('\r\n\x1b[2m[connection lost; connecting again…]\x1b[0m\r\n');
+          this.retryNow = () => this.agentId === id && this.kind === kind && !this.conn && this.connect(id, kind, next);
+          this.retry = setTimeout(this.retryNow, Math.min(15_000, 1000 * 2 ** next));
         },
         onInputLost: () => this.conn === conn && toast('Some typing did not reach the computer (connection lost); check the terminal before going on', 8000),
       },
@@ -3392,6 +3411,9 @@ const term = {
   },
 
   disconnect() {
+    clearTimeout(this.retry);
+    this.retry = null;
+    this.retryNow = null;
     this.conn?.close();
     this.conn = null;
   },
@@ -4363,11 +4385,16 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMore();
 });
 
-// The title goes home: the Agents tab with no agent open.
+// The title goes home: the Agents tab with no agent open, and Map, Architecture, Watch or a
+// docked view closed. Which columns are shown stays as you set it.
 $('#home-link').onclick = (e) => {
   e.preventDefault();
+  closeMap();
+  if (watchUi.isOpen()) watchUi.show(false);
+  dock?.closeAll();
   showTab('agents');
   select(null);
+  scrollTo(0, 0);
 };
 
 $('#detail-body').addEventListener('click', async (e) => {
@@ -5059,6 +5086,7 @@ function handleEvent(msg) {
     if (msg.backlog) backlogState = msg.backlog;
     if (msg.goals) goalsUi.set(msg.goals);
     if (msg.projects) projectsState = msg.projects;
+    if ('background' in msg) backgroundUi.set(msg.background);
     races.clear();
     for (const r of msg.races ?? []) races.set(r.id, r);
     teams.clear();
@@ -5172,6 +5200,8 @@ function handleEvent(msg) {
     qualityUi.changed();
   } else if (msg.t === 'news') {
     newsUi.changed();
+  } else if (msg.t === 'background') {
+    backgroundUi.set(msg.background);
   } else if (msg.t === 'usage') {
     usageUi.changed();
   } else if (msg.t === 'advisor') {
@@ -5203,6 +5233,11 @@ function handleEvent(msg) {
   }
   invalidate();
 }
+
+// A terminal waiting to connect again goes at once when the page is back in view or online.
+const termBack = () => term.retry && document.visibilityState === 'visible' && term.retryNow?.();
+document.addEventListener('visibilitychange', termBack);
+addEventListener('online', termBack);
 
 function connectEvents() {
   openStream(

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { parsePriority, projectOf } from './manager.js';
 import { AUTOPILOT_LEVELS } from './autopilot.js';
 import { dispatchPrompt, hash } from './judge.js';
+import { failedAs } from './health.js';
 
 const now = () => new Date().toISOString();
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -27,7 +28,7 @@ export class Backlog extends EventEmitter {
 
     manager.on('change', (agent) => this.onAgent(agent));
     manager.on('removed', (id) => this.onAgentRemoved(id));
-    this.timer = setInterval(() => this.dispatch().catch(() => {}), 2000);
+    this.timer = setInterval(() => this.dispatch().catch(failedAs('starting backlog items')), 2000);
     this.timer.unref();
   }
 

@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ghDone, ghWaitUntil } from './health.js';
 
 // Never wait on a username/password prompt nobody can see; fail instead. And no optional locks:
 // a `git status` here in the background would otherwise hold the index lock for a moment, and an
@@ -10,14 +11,24 @@ const baseEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_
 
 const cancelled = () => Object.assign(new Error('Cancelled'), { cancelled: true });
 
+// gh calls tell health.js whether GitHub answered, and wait while it is rate limiting.
+const isGh = (cmd) => cmd === (process.env.AGENTMGR_GH_BIN || 'gh');
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 export function run(cmd, args, { cwd, timeout = 60_000, signal, env, trim = true } = {}) {
+  const gh = isGh(cmd);
+  const until = gh && ghWaitUntil();
+  if (until) return Promise.reject(Object.assign(new Error(`GitHub is rate limiting gh on this computer; trying again at ${clock(until)}`), { ghWaiting: true }));
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { cwd, timeout, signal, env: { ...baseEnv(), ...env }, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         if (signal?.aborted) return reject(cancelled());
+        // From what gh said, not the command line (a title may say "rate limit").
+        if (gh) ghDone({ code: err.code, killed: err.killed, message: String(stderr ?? '') });
         err.message = `${cmd} ${args.join(' ')} failed: ${(stderr || err.message).trim()}`;
         reject(err);
       } else {
+        if (gh) ghDone(null);
         resolve(trim ? stdout.trim() : stdout);
       }
     });
