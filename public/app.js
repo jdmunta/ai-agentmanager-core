@@ -175,7 +175,8 @@ const esc = (s) =>
 async function api(method, route, body) {
   const res = await fetch(`/api${route}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-agentmgr': '1' },
+    // From your own click or key (in the last seconds): counted as your time (Results → Your time).
+    headers: { 'content-type': 'application/json', 'x-agentmgr': '1', ...(navigator.userActivation?.isActive ? { 'x-agentmgr-you': '1' } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -243,7 +244,7 @@ const goalsUi = initGoals({ api, esc, toast, $, ago: (t) => ago(t), getProjects:
 initWorklog({ api, esc, toast, $ });
 initWeekly({ api, esc, toast, $, md: (t) => md(t) });
 const understandUi = initUnderstand({ $, esc, api, toast: (m, ms) => toast(m, ms), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), agentOf: (id) => agents.get(id) });
-const readFirstUi = initReadFirst({ $, esc, ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), projectOf: (a) => a.projectInfo?.name ?? null, api, toast: (m, ms) => toast(m, ms), understand: (id) => understandUi.open(id) });
+const readFirstUi = initReadFirst({ $, esc, md: (t) => md(t), ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), projectOf: (a) => a.projectInfo?.name ?? null, api, toast: (m, ms) => toast(m, ms), understand: (id) => understandUi.open(id) });
 const glanceUi = initGlance({ $, esc, ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), readFirst: () => readFirstUi.open(), api });
 initSetup({ api, esc, $ });
 const updateUi = initUpdate({ api, esc, toast, $ });
@@ -1571,6 +1572,7 @@ function itemRow(it) {
       ${it.doneAt ? `<span>done ${ago(it.doneAt)}</span>` : it.reviewAt ? `<span>ready ${ago(it.reviewAt)}</span>` : it.startedAt ? `<span>started ${ago(it.startedAt)}</span>` : `<span>added ${ago(it.createdAt)}</span>`}
     </div>
     ${autopilotLine(it)}
+    ${it.spilled && it.status !== 'done' ? `<p class="hint">Started on ${esc(it.spilled.to)}: ${esc(it.spilled.from)} was held for new work at its usage limit</p>` : ''}
     ${it.status === 'queued' && it.aiHold ? `<p class="hint bl-ai">🤖 Waits for <b>${esc(it.aiHold.afterTitle)}</b>${it.aiHold.reason ? `: ${esc(it.aiHold.reason)}` : ''}</p>` : ''}
     ${it.status === 'queued' && it.aiSplit ? `<div class="hint bl-ai">🤖 Could be split${it.aiSplit.reason ? ` (${esc(it.aiSplit.reason)})` : ''}:<ul>${it.aiSplit.parts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
       <button class="small" data-bl="split">Split into ${it.aiSplit.parts.length}</button> <button class="small ghost" data-bl="keep-whole">Keep whole</button></div>` : ''}
@@ -2998,13 +3000,13 @@ const VIEWS = {
   groups: () => groupsUi?.render(),
   standup: () => standupUi?.render(),
   glance: () => glanceUi?.render(),
+  readfirst: () => readFirstUi.render(),
 };
 const ALL_VIEWS = Object.keys(VIEWS);
 
 function render() {
   dirty.clear();
   perf.draw(ALL_VIEWS);
-  readFirstUi.render();
 }
 
 // Live updates come many times a second when many agents work. They mark the views they touch,
@@ -5174,7 +5176,7 @@ function handleEvent(msg) {
     if (msg.agent.hunting) bugsUi.changed();
     // The detail, terminal and document views show one agent; another agent's update leaves them be.
     return invalidate([
-      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance',
+      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst',
       ...(watchUi.isOpen() ? ['watch'] : []),
       ...(groupsUi?.count() ? ['groups'] : []),
       ...(standupUi.isOpen() ? ['standup'] : []),
@@ -5200,6 +5202,8 @@ function handleEvent(msg) {
     qualityUi.changed();
   } else if (msg.t === 'news') {
     newsUi.changed();
+  } else if (msg.t === 'train') {
+    landUi.setTrain(msg.train);
   } else if (msg.t === 'background') {
     backgroundUi.set(msg.background);
   } else if (msg.t === 'usage') {

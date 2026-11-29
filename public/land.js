@@ -4,6 +4,8 @@
 // Settings for sending failures back to agents, and for merging on the Eval, at the bottom.
 // What it changes shows a pull request at the level of features and the links between components
 // (its head against where it branched), and posts that on it when you press Post.
+// The landing train (src/train.js): pull requests put on it merged one after another per
+// repository, each brought up to date and its checks waited for; shown at the top.
 
 import { listenHtml } from './speak.js';
 import { evalChip } from './eval.js';
@@ -37,6 +39,8 @@ export function prChips(pr, esc) {
 export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', select, openReview, isOpen }) {
   const view = $('#land-view');
   let settings = null;
+  let train = { cars: [] };
+  const onTrain = (url) => train.cars.find((c) => c.url === url && c.state !== 'merged');
   // What a pull request changes, by its URL: { open, loading, data, error, posting, posted }.
   const impacts = new Map();
 
@@ -106,7 +110,7 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
       <div class="line1"><span class="prio p${a.priority ?? 2}">P${a.priority ?? 2}</span>
         <a class="name" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title ?? pr.url)}">#${esc(pr.number ?? '')} ${esc(pr.title ?? pr.url)}</a></div>
       <div class="line2"><button class="link" data-land="goto">${esc(a.name)}</button>${a.runtime?.busy ? ' <span class="hint">working</span>' : ''}${commentsHint(a.landing?.comments?.[pr.url])}${sureHint(a, pr, land, sure)}${rerunHint(a, pr)}</div>
-      <div class="land-chips">${sizeBar(pr, esc)} ${scoreBadge(a.docs?.scorecard, esc)} ${evalChip(a.eval, esc)} ${sure.sure ? `<span class="tag open" title="${esc(sure.why)}">Sure to merge</span>` : ''} ${prChips(pr, esc)}</div>
+      <div class="land-chips">${trainTag(pr)}${sizeBar(pr, esc)} ${scoreBadge(a.docs?.scorecard, esc)} ${evalChip(a.eval, esc)} ${sure.sure ? `<span class="tag open" title="${esc(sure.why)}">Sure to merge</span>` : ''} ${prChips(pr, esc)}</div>
       <div class="bl-actions">
         <button class="small" data-land="review" title="Its diff, line comments for the agent, commit and push">Review</button>
         <button class="small ${impacts.get(pr.url)?.open ? 'active' : ''}" data-land="impact" title="The features and links between components it changes: its head against where it branched">What it changes</button>
@@ -115,9 +119,27 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
         ${canFix ? '<button class="small" data-land="fix" title="Send the failures, requested changes or conflicts to the agent">Ask to fix</button>' : ''}
         ${land === 'ready' ? '<button class="small primary" data-land="merge">Merge</button>' : ''}
         ${land === 'waiting' || land === 'behind' ? '<button class="small" data-land="auto" title="GitHub merges it once checks and reviews allow">Auto-merge</button>' : ''}
+        ${land === 'draft' ? '' : onTrain(pr.url) ? '<button class="small" data-land="train-off">Off the train</button>' : '<button class="small" data-land="train-on" title="Merged in its turn: brought up to date, its checks waited for, then merged; failures go to its agent">On the train</button>'}
       </div>
       ${impactHtml(pr)}
     </li>`;
+  }
+
+  function trainTag(pr) {
+    const c = onTrain(pr.url);
+    return c ? `<span class="tag ${c.state === 'held' ? 'fail' : 'open'}" title="${esc(c.note ?? '')}">On the train: ${esc(c.label)}</span> ` : '';
+  }
+
+  // The train, by repository: each pull request on it in order, where it is, and why.
+  function trainHtml() {
+    if (!train.cars.length) return '';
+    const repos = [...new Set(train.cars.map((c) => c.repo))];
+    return `<div class="land-train"><div class="project-head bl-head"><span class="pname">Landing train</span><span class="pcount">${train.cars.filter((c) => c.state !== 'merged').length}</span></div>
+      ${repos.map((r) => `<div class="train-repo"><b>${esc(r)}</b><ol>${train.cars.filter((c) => c.repo === r).map((c) => `<li class="train-car car-${esc(c.state)}" data-url="${esc(c.url)}">
+        <a href="${esc(c.url)}" target="_blank" rel="noopener">#${esc(c.number ?? '')} ${esc(c.title ?? c.url)}</a> <span class="hint">${esc(c.agent ?? '')}</span>
+        <span class="train-state">${esc(c.label)}${c.note ? `: ${esc(c.note)}` : ''}</span>
+        ${c.state === 'held' ? `<button class="link" data-land="train-again" data-agent-id="${esc(c.agentId)}" title="Its turn again, with its tries back">Again</button> ` : ''}${c.state === 'merged' ? '' : '<button class="link" data-land="train-off" title="Take it off the train">Off</button>'}</li>`).join('')}</ol></div>`).join('')}
+      <p class="hint">One at a time per repository: brought up to date, its checks waited for, then merged; the next one after. Failing checks, requested changes and conflicts go to its agent, and it goes again once the agent pushed (3 times at most, then it waits for you).</p></div>`;
   }
 
   function render() {
@@ -133,6 +155,8 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
         const n = list.filter((r) => r.land === k).length;
         return n ? `<span class="${k === 'fix' ? 'fail' : ''}">${n} ${SHORT[k]}</span>` : '';
       }).join('')}<span class="spacer"></span><button class="link" data-land="refresh" title="Ask GitHub again for every open pull request">↻ Refresh</button></div>
+      ${list.some((r) => ['ready', 'behind', 'waiting'].includes(r.land) && !onTrain(r.pr.url)) ? '<div class="train-bar"><button class="small" data-land="train-all" title="Every pull request not needing a fix put on the landing train: ready ones and higher priority first">Land all in order</button><span class="hint">one after another per repository, each brought up to date and its checks waited for</span></div>' : ''}
+      ${trainHtml()}
       ${list.length
         ? `<ul class="agent-list">${GROUPS.map(([k, label]) => {
             const g = list.filter((r) => r.land === k);
@@ -159,7 +183,7 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
 
   async function load() {
     try {
-      settings = (await api('GET', '/landing')).settings;
+      [settings, train] = await Promise.all([api('GET', '/landing').then((r) => r.settings), api('GET', '/train')]);
     } catch {}
     render();
   }
@@ -227,6 +251,24 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
         return run(() => api('POST', `/agents/${id}/land/merge`, { url }), 'Merged');
       case 'auto':
         return run(() => api('POST', `/agents/${id}/land/merge`, { url, auto: true }), 'Auto-merge is on: GitHub merges it once it may');
+      case 'train-on':
+        if (!confirm('Put it on the landing train? It is merged in its turn, without asking again.')) return;
+        return run(async () => setTrain(await api('POST', '/train', { agent: id, url })), 'On the train');
+      case 'train-all': {
+        const n = rows().filter((r) => ['ready', 'behind', 'waiting'].includes(r.land) && !onTrain(r.pr.url)).length;
+        if (!confirm(`Put ${n} pull request${n === 1 ? '' : 's'} on the landing train? Each is merged in its turn, without asking again.`)) return;
+        return run(async () => {
+          const r = await api('POST', '/train', { all: true });
+          setTrain(r);
+          return r;
+        }, (r) => `${r.added} on the train`);
+      }
+      case 'train-again': {
+        const u = b.closest('[data-url]').dataset.url;
+        return run(async () => setTrain(await api('POST', '/train', { agent: b.dataset.agentId, url: u })), 'Its turn again');
+      }
+      case 'train-off':
+        return run(async () => setTrain(await api('DELETE', `/train?url=${encodeURIComponent(url ?? b.closest('[data-url]')?.dataset.url)}`)), 'Off the train');
     }
   });
 
@@ -256,5 +298,10 @@ export function initLand({ api, esc, toast, agents, $, scoreBadge = () => '', se
     }
   });
 
-  return { render, load };
+  function setTrain(v) {
+    train = v ?? { cars: [] };
+    render();
+  }
+
+  return { render, load, setTrain };
 }

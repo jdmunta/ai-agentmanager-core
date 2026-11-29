@@ -6,6 +6,7 @@ import { parsePriority, projectOf } from './manager.js';
 import { AUTOPILOT_LEVELS } from './autopilot.js';
 import { dispatchPrompt, hash } from './judge.js';
 import { failedAs } from './health.js';
+import { engineOf } from './engines/index.js';
 
 const now = () => new Date().toISOString();
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -264,7 +265,7 @@ export class Backlog extends EventEmitter {
   }
 
   launch(it) {
-    const agent = this.manager.create({
+    const opts = {
       intent: it.title,
       repo: it.repo,
       dir: it.dir,
@@ -285,7 +286,19 @@ export class Backlog extends EventEmitter {
       benchmarks: it.benchmarks ?? undefined,
       priority: it.priority,
       name: undefined,
-    });
+    };
+    let agent;
+    try {
+      agent = this.manager.create(opts);
+    } catch (e) {
+      // Its engine is held for new work at a usage limit: on another one that isn't, when Usage says so.
+      const from = opts.engine ?? this.config.engine ?? 'claude';
+      const to = e.status === 403 && /held for new work/.test(e.message) ? this.spillTo?.(from) : null;
+      if (!to) throw e;
+      const modes = engineOf(to).permissionModes;
+      agent = this.manager.create({ ...opts, engine: to, model: undefined, permissionMode: modes.includes(opts.permissionMode) ? opts.permissionMode : undefined });
+      it.spilled = { from, to, at: now() };
+    }
     Object.assign(it, { status: 'active', agentId: agent.id, startedAt: now(), activeSince: now() });
     this.store.patch(agent.id, { backlogItem: it.id });
     this.changed();

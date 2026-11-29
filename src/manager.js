@@ -179,7 +179,7 @@ import { continuePrompt, findLimit } from './limits.js';
 import { runningClaude, scanClaudeSessions } from './sessions.js';
 import { builderAllowedTools, builderPrompt } from './builder.js';
 import { parseUpdate, stageOf, updatePrompt, withLink } from './announce.js';
-import { notePulse, pulseKind, pulseRestart, pulseView } from './pulse.js';
+import { notePulse, pulseKind, pulseRestart, pulseView, pulseWhy } from './pulse.js';
 import { sizeParts } from './prsize.js';
 import { breakMessage, cleanRules, ruleBreaks, rulesPrompt } from './archrules.js';
 import { featureTests } from './untested.js';
@@ -591,7 +591,7 @@ export class AgentManager extends EventEmitter {
     const v = this.view(agent);
     // Its pulse (pulse.js): the state it is in from now, when that changed.
     const t = Date.now();
-    agent.pulse = notePulse(agent.pulse, pulseKind(v), t);
+    agent.pulse = notePulse(agent.pulse, pulseKind(v), t, pulseWhy(v));
     v.pulse = pulseView(agent.pulse, t);
     this.emit('change', v);
   }

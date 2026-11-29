@@ -75,6 +75,7 @@ export function initUsage({ api, $, esc, ago, toast }) {
         <div class="usage-settings">
           <label>Alert me at ${level('warnAt', s.warnAt, 'never')}</label>
           <label title="No new agent starts on an engine at or past this much of a limit (the backlog waits, and New agents says why). Agents already running carry on.">Hold new work at ${level('holdAt', s.holdAt, 'never')}</label>
+          ${data.engines.length > 1 ? `<label class="check" title="When the engine an item would start on is held for new work, it starts on another installed engine that isn't, instead of waiting for the reset. The item says where it went."><input type="checkbox" data-usage-spill ${s.spill ? 'checked' : ''} /> Then start backlog work on another engine</label>` : ''}
         </div>
         <div class="usage-lean">
           <label class="check" title="Long command output (test runs, installs, builds) is trimmed before the agent reads it: colours and progress redraws go, runs of near-identical lines are folded, and of a long middle only the lines that look like errors or warnings stay. The start and end are kept, and the whole output is saved to a file the agent can read. Claude Code only; applies to sessions started from now on"><input type="checkbox" data-usage-lean ${data.lean?.enabled ? 'checked' : ''} /> <b>Lean output</b>: trim long command output before the agent reads it</label>
@@ -123,6 +124,8 @@ export function initUsage({ api, $, esc, ago, toast }) {
   body.addEventListener('change', (e) => {
     const lean = e.target.closest('[data-usage-lean]');
     if (lean) return save({ lean: lean.checked }, lean.checked ? 'Lean output is on for sessions started from now on' : 'Lean output is off for sessions started from now on');
+    const spill = e.target.closest('[data-usage-spill]');
+    if (spill) return save({ spill: spill.checked }, spill.checked ? 'Held backlog work starts on another engine' : 'Held backlog work waits for the reset');
     const s = e.target.closest('[data-usage-set]');
     if (s) save({ [s.dataset.usageSet]: s.value }, 'Saved');
   });

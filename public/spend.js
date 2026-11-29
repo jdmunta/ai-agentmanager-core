@@ -49,10 +49,62 @@ export function initSpend({ api, esc, toast, $ }) {
       : '<p class="hint">No agents in this period.</p>';
   }
 
+  const span = (ms) => {
+    const m = Math.round((ms ?? 0) / 60_000);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+  };
+  const times = (x) => (x == null ? '—' : `×${x}`);
+  // What agents needed you for, and what cuts the most of it.
+  const WHY = {
+    permission: ['permission prompts', 'Say yes to the same prompt a few times and Agent Manager offers a rule that answers it from then on; or a permission mode that asks less (Edit on the agent).'],
+    question: ['questions', 'Without you at "Agree, then run" answers questions from what is already decided: the request, the agreed points, the ground rules, your earlier answers.'],
+    limit: ['usage limits', 'Agents carry on by themselves after a reset; Usage can hold new work before a limit, or start new agents on another engine.'],
+    error: ['errors and crashes', 'Look at the agents that stopped on an error: the inbox has each one.'],
+  };
+  function whyHtml(why) {
+    const rows = Object.entries(why ?? {}).filter(([, ms]) => ms >= 60_000).sort((x, y) => y[1] - x[1]);
+    if (!rows.length) return '';
+    const [top] = rows[0];
+    return `<p class="yt-why"><b>Needed you for</b> ${rows.map(([k, ms]) => `${esc(WHY[k]?.[0] ?? k)} ${span(ms)}`).join(' · ')}.<br><span class="hint">Most of it, ${esc(WHY[top]?.[0] ?? top)}: ${esc(WHY[top]?.[1] ?? '')}</span></p>`;
+  }
+
+  // Your time against the agents' and what merged (src/yourtime.js).
+  function fillYourTime(y) {
+    const t = y.total;
+    const kpi = (label, value, hint = '') => `<div class="kpi"><div class="kpi-v">${value}</div><div class="kpi-l">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+    if (!t.you && !t.working && !t.needs) {
+      $('#yourtime-body').innerHTML = '<p class="hint">Nothing recorded in this period yet. Your time is counted from now on.</p>';
+      return;
+    }
+    const days = y.byDay.slice(-14);
+    const max = Math.max(...days.map((d) => d.working + d.needs), 1);
+    const bar = (ms, cls) => (ms ? `<i class="${cls}" style="height:${Math.max(2, Math.round((ms / max) * 40))}px"></i>` : '');
+    $('#yourtime-body').innerHTML = `
+      <div class="kpis">
+        ${kpi('agent hours for each of yours', times(t.leverage), `agents worked ${span(t.working)}`)}
+        ${kpi('your time', span(t.you), `${t.stepIns} time${t.stepIns === 1 ? '' : 's'} you stepped in`)}
+        ${kpi('of yours per merged PR', t.youPerMerged == null ? '—' : span(t.youPerMerged), `${t.merged} merged`)}
+        ${kpi('agents needed you', span(t.needs), 'a prompt, a question, a limit or a crash')}
+        ${kpi('agents idle', span(t.waiting), 'finished, or waiting for your next message')}
+      </div>
+      ${whyHtml(t.why)}
+      ${days.length > 1 ? `<div class="yt-bars" title="Each day: agents working (green) and needing you (red)">${days.map((d) => `<span title="${esc(d.day)}: agents worked ${span(d.working)}, needed you ${span(d.needs)}; your time ${span(d.you)}, ${d.merged} merged">${bar(d.needs, 'needs')}${bar(d.working, 'working')}</span>`).join('')}</div>` : ''}
+      ${y.byProject.length > 1 ? `<details class="stats-table" open><summary>By project</summary><div class="yt-wide"><table class="spend-table">
+        <tr><th></th><th>Your time</th><th>Stepped in</th><th>Merged</th><th>Yours / merged</th><th>Agents worked</th><th>Needed you</th><th>×</th></tr>
+        ${y.byProject.map((p) => `<tr><td>${esc(p.project ?? 'No project')}</td><td>${span(p.you)}</td><td>${p.stepIns}</td><td>${p.merged}</td><td>${p.youPerMerged == null ? '—' : span(p.youPerMerged)}</td><td>${span(p.working)}</td><td>${span(p.needs)}</td><td>${times(p.leverage)}</td></tr>`).join('')}
+      </table></div></details>` : ''}
+      <p class="hint">Your time is what you pressed or typed here and on the phone, with actions under 2 minutes apart as one stretch; reading elsewhere isn't seen. Agents' time is from their pulse. To get more done for the same time: cut what they need you for (Without you, allowed rules), and keep more of them working.</p>`;
+  }
+
   async function refresh() {
     try {
       fill(await api('GET', '/budgets'));
-      if (dlg.open) fillStats(await api('GET', `/stats?days=${$('#stats-days').value}`));
+      if (dlg.open) {
+        const days = $('#stats-days').value;
+        const [st, y] = await Promise.all([api('GET', `/stats?days=${days}`), api('GET', `/your-time?days=${days}`)]);
+        fillStats(st);
+        fillYourTime(y);
+      }
     } catch {}
   }
   $('#stats-days').onchange = () => refresh();

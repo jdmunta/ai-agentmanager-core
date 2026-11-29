@@ -1079,6 +1079,18 @@ tr.rv-note td { padding: 6px 10px; background: var(--panel); font-family: inheri
 .tag.fail { color: var(--red); }
 .badge.ready { background: var(--green); color: #fff; border-color: var(--green); }
 .land-empty { padding: 10px 14px; }
+/* The landing train (train.js): pull requests merged one after another per repository. */
+.land-train { margin: 0 0 8px; }
+.train-bar { display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.land-train .train-repo, .land-train > .hint { padding: 4px 14px; font-size: 13px; }
+.land-train ol { margin: 4px 0 0; padding-left: 22px; }
+.train-car { padding: 3px 0; }
+.train-car a { color: inherit; }
+.train-car .train-state { display: block; color: var(--muted); font-size: 12px; }
+.train-car.car-merging .train-state, .train-car.car-checks .train-state, .train-car.car-updating .train-state { color: var(--accent); }
+.train-car.car-held .train-state { color: var(--red); }
+.train-car.car-merged { opacity: .6; }
+.train-car.car-merged .train-state { color: var(--green); }
 .land-settings { padding: 8px 14px 14px; font-size: 13px; }
 .land-settings summary { cursor: pointer; color: var(--muted); margin-bottom: 6px; }
 .land-settings label { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
@@ -1095,6 +1107,16 @@ input.inline { display: inline-block; width: 80px; padding: 1px 4px; }
 .spend-big { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
 .spend-bars { display: flex; align-items: flex-end; gap: 3px; height: 42px; margin-bottom: 8px; }
 .spend-bars span { width: 12px; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .8; }
+/* Results → Your time: each day, agents working (green) under needing you (red). */
+.yt-bars { display: flex; align-items: flex-end; gap: 3px; height: 42px; margin-bottom: 8px; }
+.yt-bars span { display: flex; flex-direction: column; justify-content: flex-end; width: 12px; height: 100%; }
+.yt-bars i { display: block; }
+.yt-bars i.working { background: var(--green); border-radius: 0 0 1px 1px; }
+.yt-bars i.needs { background: var(--red); border-radius: 2px 2px 0 0; }
+.yt-wide { overflow-x: auto; }
+.yt-why { margin: 4px 0 10px; font-size: 13px; }
+.yt-wide td { white-space: nowrap; }
+#yourtime-body { min-width: 0; }
 .spend-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .spend-table th, .spend-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 .spend-table tr.over td { color: var(--red); }
@@ -2413,3 +2435,29 @@ table.eval-items tr.eval-na td { color: var(--muted); }
 .chip-gauge.busy > i { background: var(--yellow); }
 .chip-gauge.heavy > i { background: var(--red); }
 .budget-gauge { width: 60px; }
+.walk-top { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.walk-pos { font-weight: 600; white-space: nowrap; }
+.walk-dots { display: flex; flex-wrap: wrap; gap: 3px; flex: 1; min-width: 0; }
+.walk-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .45; }
+.walk-dot.on, .walk-dot[class*=" d-"] { opacity: 1; }
+.walk-dot.on { outline: 2px solid var(--accent, #4c6ef5); outline-offset: 1px; }
+.walk-dot.d-approved, .walk-dot.d-landing { background: var(--green); }
+.walk-dot.d-back { background: #f08c00; }
+.walk-dot.d-skipped { background: var(--muted); }
+.walk-card { padding: 10px 12px; border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; touch-action: pan-y; }
+.walk-card.rf-close { border-left-color: var(--red); }
+.walk-card.rf-look { border-left-color: #f08c00; }
+.walk-card.rf-skim { border-left-color: var(--green); }
+.walk-card h4 { margin: 8px 0 2px; font-size: 13px; }
+.walk-title { margin: 2px 0 6px; color: var(--muted); }
+.walk-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; }
+.walk-md { max-height: 40vh; overflow: auto; }
+.walk-md p { margin: 0 0 6px; }
+.tag.walk-done { color: var(--green); font-weight: 600; }
+.walk-bar { position: sticky; bottom: 0; background: var(--panel); padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 10px; }
+.walk-actions, .walk-note .need-actions { margin: 0; }
+.walk-note textarea { width: 100%; box-sizing: border-box; }
+.walk-land { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 13px; }
+.walk-land input { width: auto; margin: 0; }
+.walk-keys { margin: 4px 0 0; }
+.walk-end { padding: 12px 0; }

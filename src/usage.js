@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths } from './config.js';
 
-export const USAGE_DEFAULTS = { enabled: true, warnAt: 80, holdAt: null };
+export const USAGE_DEFAULTS = { enabled: true, warnAt: 80, holdAt: null, spill: false };
 export const usageFile = () => path.join(paths.home, 'usage', 'claude.json');
 export const statusLineScript = () => path.join(path.dirname(fileURLToPath(import.meta.url)), 'statusline.js');
 const STALE_MS = 6 * 3_600_000;
@@ -26,7 +26,7 @@ const iso = (sec) => (typeof sec === 'number' && sec > 0 ? new Date(sec * 1000).
 export function usageSettings(config = {}) {
   const u = { ...USAGE_DEFAULTS, ...config.usage };
   const level = (v) => (v === null || v === '' || v === undefined || v === 'off' ? null : Math.max(1, Math.min(100, Math.round(Number(v)) || 0)) || null);
-  return { enabled: u.enabled !== false, warnAt: level(u.warnAt), holdAt: level(u.holdAt) };
+  return { enabled: u.enabled !== false, warnAt: level(u.warnAt), holdAt: level(u.holdAt), spill: u.spill === true };
 }
 
 /** Claude Code's `rate_limits` (from its status line input) as windows. */
@@ -109,6 +109,7 @@ export class EngineUsage {
       else next[k] = Math.round(Number(v));
     }
     if ('enabled' in patch) next.enabled = patch.enabled !== false;
+    if ('spill' in patch) next.spill = patch.spill === true;
     this.config.usage = next;
     this.onChange();
     return next;
@@ -247,6 +248,21 @@ export class EngineUsage {
     if (!w && !v.limited) return undefined;
     const why = w ? `${Math.round(w.used)}% of its ${w.label.toLowerCase()} limit is used${w.resetsIn ? ` (resets ${w.resetsIn})` : ''}` : `it stopped at a limit${v.limited.resetsIn ? ` (resets ${v.limited.resetsIn})` : ''}`;
     return { allow: false, reason: `${def.label} is held for new work: ${why}. Start it on another engine, wait for the reset, or change "hold new work" in Usage` };
+  }
+
+  /**
+   * With "start backlog work on another engine" on: an installed engine other than `from` that
+   * isn't held or stopped at a limit, in the order engines are listed; else null.
+   */
+  spillTo(from) {
+    if (!this.settings.spill) return null;
+    for (const def of this.engines()) {
+      if (def.id === from || !def.installed) continue;
+      if (this.policy('agent.create', { input: { engine: def.id } })) continue;
+      if (this.engineView(def).limited) continue;
+      return def.id;
+    }
+    return null;
   }
 }
 

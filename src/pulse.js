@@ -1,6 +1,6 @@
 // Pulse: what an agent was doing over the last hours, as the times its state changed (working,
 // waiting for you to say more, needing you, off), for the strip under it in the agents list.
-// Kept on the agent as { seen, log: [[ms, kind], ...] }; seen is the last time the daemon was up,
+// Kept on the agent as { seen, log: [[ms, kind, why?], ...] } (why: what it needs you for); seen is the last time the daemon was up,
 // so the time it was down shows as off rather than as whatever the agent was doing then.
 
 export const PULSE_WINDOW_MS = 6 * 3600e3;
@@ -16,11 +16,22 @@ export function pulseKind(v) {
   return rt.busy ? 'working' : 'waiting';
 }
 
-/** The pulse with `kind` from `t` on: unchanged when it already is that; old entries let go. */
-export function notePulse(pulse, kind, t) {
+/** What an agent needing you needs you for: permission, question, limit or error; else null. */
+export function pulseWhy(v) {
+  if (pulseKind(v) !== 'needs') return null;
+  const rt = v.runtime ?? {};
+  if (!rt.running || rt.waiting?.state === 'error') return 'error';
+  if (rt.limited) return 'limit';
+  if (rt.attention) return /permission|trust|approv|allow/i.test(rt.attention) ? 'permission' : 'question';
+  return 'question';
+}
+
+/** The pulse with `kind` (needing you for `why`) from `t` on: unchanged when it already is that; old entries let go. */
+export function notePulse(pulse, kind, t, why = null) {
   const log = pulse?.log ?? [];
-  if (log.at(-1)?.[1] === kind) return pulse;
-  const next = [...log, [t, kind]];
+  const last = log.at(-1);
+  if (last?.[1] === kind && (last[2] ?? null) === why) return pulse;
+  const next = [...log, why ? [t, kind, why] : [t, kind]];
   // Keep the last entry before the cut: it says what the agent was doing when the window opens.
   let from = 0;
   while (from < next.length - 1 && next[from + 1][0] <= t - KEEP_MS) from++;

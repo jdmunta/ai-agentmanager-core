@@ -35,7 +35,9 @@ import { pulseSegments, pulseStrip, spanText } from '../public/pulse.js';
 import { changeImpactHtml, drawChangeMap, drawFlowMap, planFlowHtml } from '../public/logical.js';
 import { prSize, sizeParts } from '../src/prsize.js';
 import { sizeBar, sizeWord } from '../public/prsize.js';
-import { notePulse, pulseKind, pulseRestart, pulseView } from '../src/pulse.js';
+import { notePulse, pulseKind, pulseRestart, pulseView, pulseWhy } from '../src/pulse.js';
+import { YourTime, dayOf, termReply } from '../src/yourtime.js';
+import { Train } from '../src/train.js';
 import { normalizeReview, parsePrUrl, recheckMessage, reviewDraft, reviewRows, reviewerPrompt, Reviews } from '../src/reviews.js';
 import { reviewerSpeech } from '../public/reviews.js';
 import { MAX_CLAIMS, claimsMarkdown, claimsPrompt, combineClaims, parseClaims, countsLine, inSources, missing as claimsMissing, specifics, totals as claimTotals, verdictOf } from '../src/claims.js';
@@ -5485,8 +5487,8 @@ test('usage: an engine\'s plan limits from Claude Code\'s status line and Codex\
   ]);
   assert.deepEqual(codexWindows({ primary: null, secondary: { used_percent: 'x' } }, t0), []);
   assert.deepEqual([untilWords('2026-03-10T12:40:00Z', t0), untilWords('2026-03-10T14:10:00Z', t0), untilWords('2026-03-14T12:00:00Z', t0), untilWords('2026-03-10T11:00:00Z', t0)], ['in 40m', 'in 2h 10m', 'in 4 days', 'now']);
-  assert.deepEqual(usageSettings({ usage: { warnAt: 'off', holdAt: '95' } }), { enabled: true, warnAt: null, holdAt: 95 });
-  assert.deepEqual(usageSettings({}), { enabled: true, warnAt: 80, holdAt: null });
+  assert.deepEqual(usageSettings({ usage: { warnAt: 'off', holdAt: '95' } }), { enabled: true, warnAt: null, holdAt: 95, spill: false });
+  assert.deepEqual(usageSettings({}), { enabled: true, warnAt: 80, holdAt: null, spill: false });
 
   // The status line: records what Claude Code hands it, and still shows a line (yours, when you have one).
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-usage-'));
@@ -5539,6 +5541,14 @@ test('usage: an engine\'s plan limits from Claude Code\'s status line and Codex\
   assert.equal(u.policy('agent.create', { input: { engine: 'codex' } }), undefined);
   assert.equal(u.policy('agent.start', { agent: { engine: 'claude' } }), undefined, 'agents already there carry on');
   assert.equal(u.view().engines[0].level, 'held');
+  // Backlog work held there goes to another installed engine that isn't held, when turned on.
+  assert.equal(u.spillTo('claude'), null, 'off unless you say so');
+  u.update({ spill: true });
+  assert.equal(u.spillTo('claude'), 'codex');
+  engines[1].installed = false;
+  assert.equal(u.spillTo('claude'), null, 'no other engine installed (Muse Code is not)');
+  engines[1].installed = true;
+  u.update({ spill: false });
   assert.throws(() => u.update({ holdAt: 500 }), /1 to 100, or off/);
 
   // The window resets: the old number no longer holds, nothing is held, and the next one alerts afresh.
@@ -8693,4 +8703,186 @@ test('refreshing running agents: a few at a time, not all at once; pull requests
   await m.refreshEach(['a'], Date.now());
   assert.deepEqual(calls, [['a', false]], 'git still, pull requests later');
   resetHealth();
+});
+
+test('your time: stretches of your actions, step-ins, agents\' time from their pulses split at midnight, and merged pull requests', () => {
+  const at = (h, m = 0) => new Date(2026, 10, 20, h, m).getTime();
+  const agents = {
+    a: { id: 'a', project: 'web', pulse: { log: [[at(9), 'working'], [at(11), 'needs', 'permission'], [at(11, 20), 'needs', 'limit'], [at(11, 30), 'working']] } },
+    b: { id: 'b', project: 'api', pulse: { log: [[at(23), 'working'], [at(23) + 2 * 3600e3, 'waiting']] } },
+  };
+  const store = { data: { worklog: { events: [{ date: new Date(at(12)).toISOString(), event: 'pr_merged', project: 'web' }, { date: new Date(at(12)).toISOString(), event: 'pr_opened', project: 'web' }] } }, list: () => Object.values(agents), get: (id) => agents[id], saved: 0, save() { this.saved++; } };
+  const yt = new YourTime({ store, projectOf: (a) => a.project });
+  // Two actions 90 s apart on a: one stretch, 1 min + 90 s, one step in. Then b 30 s later: a step in.
+  yt.touch('a', at(10));
+  yt.touch('a', at(10) + 90_000);
+  yt.touch('b', at(10) + 120_000);
+  // Twenty minutes later, on nothing: a new stretch, no step in.
+  yt.touch(null, at(10, 22));
+  yt.close();
+  const day = store.data.yourTime.days[dayOf(at(10))];
+  assert.equal(day.web.you, 60_000 + 90_000);
+  assert.equal(day.web.stepIns, 1);
+  assert.equal(day.api.you, 30_000);
+  assert.equal(day.api.stepIns, 1);
+  assert.equal(day[''].you, 60_000);
+  assert.equal(store.saved, 1, 'saved once, not on every action');
+
+  const v = yt.view({ days: 0, now: at(11, 45) });
+  const web = v.byProject.find((p) => p.project === 'web');
+  // a: 9-11 working, 11-11:30 needs (counted), 11:30-11:45 working (now, not yet counted).
+  assert.equal(web.working, 2.25 * 3600e3);
+  assert.equal(web.needs, 0.5 * 3600e3);
+  assert.deepEqual(v.total.why, { permission: 20 * 60_000, limit: 10 * 60_000 });
+  // What it needs you for, from its view.
+  const rv = (runtime, status = 'running') => ({ status, runtime: { running: true, ...runtime } });
+  assert.equal(pulseWhy(rv({ attention: 'Permission prompt' })), 'permission');
+  assert.equal(pulseWhy(rv({ attention: 'Folder trust prompt' })), 'permission');
+  assert.equal(pulseWhy(rv({ attention: 'Question' })), 'question');
+  assert.equal(pulseWhy(rv({ limited: { kind: 'limit' } })), 'limit');
+  assert.equal(pulseWhy(rv({ waiting: { state: 'error' } })), 'error');
+  assert.equal(pulseWhy({ status: 'error', runtime: { running: false } }), 'error');
+  assert.equal(pulseWhy(rv({ busy: true })), null);
+  // A new reason is a new entry; the same one is not.
+  const p1 = notePulse(null, 'needs', 1, 'permission');
+  assert.equal(notePulse(p1, 'needs', 2, 'permission'), p1);
+  assert.deepEqual(notePulse(p1, 'needs', 3, 'question').log, [[1, 'needs', 'permission'], [3, 'needs', 'question']]);
+  assert.equal(web.merged, 1);
+  assert.equal(web.youPerMerged, 150_000);
+  assert.equal(store.data.yourTime.counted.a, at(11, 30));
+  // b worked 23:00 to 01:00: an hour on each day.
+  const days = Object.fromEntries(v.byDay.map((d) => [d.day, d]));
+  assert.equal(days[dayOf(at(23))].working, 2.25 * 3600e3 + 3600e3);
+  assert.equal(days[dayOf(at(23) + 2 * 3600e3)].working, 3600e3);
+  // Counted again: nothing twice.
+  yt.count();
+  assert.equal(yt.view({ days: 0, now: at(11, 45) }).total.working, v.total.working);
+  // Agent hours per hour of yours: only once there are 5 minutes of yours to divide by.
+  assert.equal(v.total.leverage, null);
+  yt.touch(null, at(11, 40));
+  yt.touch(null, at(11, 41));
+  const w = yt.view({ days: 0, now: at(11, 45) }).total;
+  assert.equal(w.you, 6 * 60_000);
+  assert.equal(w.leverage, Math.round((w.working / w.you) * 10) / 10);
+  assert.equal(termReply('\x1b[I'), true);
+  assert.equal(termReply('\x1b[12;40R'), true);
+  assert.equal(termReply('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\'), true, 'its background color, asked by the engine');
+  assert.equal(termReply('y'), false);
+  assert.equal(termReply('\x1b[A'), false, 'an arrow key is you');
+});
+
+test('landing train: one at a time per repository, brought up to date, failures to the agent and back, held after three, a review passed over', async () => {
+  const { EventEmitter } = await import('node:events');
+  const pr = (n, f = {}) => ({ url: `https://github.com/o/${f.repo ?? 'r'}/pull/${n}`, number: n, title: `PR ${n}`, state: 'OPEN', source: 'opened', head: `h${n}`, openedAt: `2026-11-0${n}T00:00:00Z`, checks: { state: 'passed' }, mergeState: 'CLEAN', ...f });
+  const agents = {};
+  for (const [id, p] of [['a', pr(1)], ['b', pr(2)], ['c', pr(3, { checks: { state: 'failed', failed: ['test'] }, mergeState: 'UNSTABLE' })], ['d', pr(4, { repo: 'q', checks: { state: 'failed', failed: ['lint'] } })], ['e', pr(5, { repo: 'q', mergeState: 'BLOCKED', review: 'REVIEW_REQUIRED' })], ['f', pr(6, { repo: 'q' })], ['g', pr(7, { isDraft: true })]]) {
+    agents[id] = { id, name: `agent ${id}`, prs: { [p.url]: p } };
+  }
+  const P = (id) => Object.values(agents[id].prs)[0];
+  const store = { data: {}, get: (id) => agents[id], list: () => Object.values(agents), save() {} };
+  const manager = Object.assign(new EventEmitter(), { mustGet: (id) => agents[id], view: () => ({ priority: 2 }), refreshed: [], async refresh(id) { this.refreshed.push(id); } });
+  const calls = [];
+  const landing = {
+    async merge(id, { url }) { calls.push(['merge', id]); if (id === 'f') throw new Error('Pull request is not mergeable'); Object.assign(agents[id].prs[url], { state: 'MERGED' });
+      // As GitHub does with "up to date before merging": the others in the repository fall behind.
+      for (const o of Object.values(agents)) for (const p of Object.values(o.prs)) if (p.state === 'OPEN' && p.url.split('/pull/')[0] === url.split('/pull/')[0] && p.mergeState === 'CLEAN') p.mergeState = 'BEHIND'; },
+    async updateBranch(id) { calls.push(['update', id]); return { merged: 2, target: 'origin/main', pushed: true }; },
+    fix(id) { calls.push(['fix', id]); },
+  };
+  const train = new Train({ manager, store, landing, log: () => {} });
+  try {
+    assert.throws(() => train.add('g'), /draft/);
+    const added = train.addAll();
+    // Not the one needing a fix, nor the draft; ready ones first, then the oldest.
+    assert.deepEqual(added.map((c) => c.number), [1, 2, 6, 5]);
+    train.add('c');
+    train.add('d');
+    await train.step();
+    const car = (n) => train.view().cars.find((c) => c.number === n);
+    // r: #1 merged, then #2, behind now, brought up to date. q: #5 waits for a review and is passed over; #6 refused by GitHub: held; #4 to its agent.
+    assert.equal(car(1).state, 'merged');
+    assert.equal(car(2).state, 'updating');
+    assert.equal(car(5).state, 'review');
+    assert.equal(car(6).state, 'held');
+    assert.match(car(6).note, /refused the merge: Pull request is not mergeable/);
+    assert.equal(car(4).state, 'agent');
+    assert.match(car(4).note, /Failing checks: lint/);
+    assert.deepEqual(calls.filter(([k]) => k === 'merge').map(([, id]) => id), ['a', 'f']);
+    // Merged, but GitHub not asked again yet: not put on twice.
+    P('a').state = 'OPEN';
+    assert.equal(train.addAll().length, 0);
+    assert.equal(train.add('a').state, 'merged');
+    P('a').state = 'MERGED';
+
+    // #2 is brought up to date once for its head, then its checks are waited for.
+    await train.step();
+    await train.step();
+    assert.equal(calls.filter(([k, id]) => k === 'update' && id === 'b').length, 1);
+    assert.equal(car(2).state, 'updating');
+    assert.match(car(2).note, /2 commits from origin\/main merged in/);
+    Object.assign(P('b'), { head: 'h2b', mergeState: 'UNKNOWN', checks: { state: 'running', running: 2 } });
+    await train.step();
+    assert.equal(car(2).state, 'checks');
+    Object.assign(P('b'), { mergeState: 'CLEAN', checks: { state: 'passed' } });
+    await train.step();
+    assert.equal(car(2).state, 'merged');
+    // #3 (failing) goes to its agent once it is the front.
+    await train.step();
+    assert.equal(car(3).state, 'agent');
+
+    // #4: the agent pushed and checks pass: back on the train. Failing again three times: it waits for you.
+    Object.assign(P('d'), { head: 'h4b', checks: { state: 'running', running: 1 }, mergeState: 'UNKNOWN' });
+    await train.step();
+    assert.equal(car(4).state, 'checks');
+    for (const h of ['h4c', 'h4d', 'h4e']) {
+      Object.assign(P('d'), { head: h, checks: { state: 'failed', failed: ['lint'] }, mergeState: 'UNSTABLE' });
+      await train.step();
+    }
+    assert.equal(car(4).state, 'held');
+    assert.match(car(4).note, /3 times/);
+    // Put on again by you: its turn again, its tries back.
+    train.add('d', P('d').url);
+    assert.equal(car(4).state, 'queued');
+    assert.equal(car(4).tries, 0);
+    // Taken off; the pull requests asked of GitHub while waited for.
+    train.remove(P('e').url);
+    assert.equal(car(5), undefined);
+    assert.ok(manager.refreshed.length > 0);
+  } finally {
+    train.close();
+  }
+});
+
+test('backlog: an item whose engine is held for new work starts on another one when Usage says so, without a model or mode that engine lacks', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { Backlog } = await import('../src/backlog.js');
+  const made = [];
+  const manager = Object.assign(new EventEmitter(), {
+    create(opts) {
+      made.push(opts);
+      if ((opts.engine ?? 'claude') === 'claude') throw Object.assign(new Error('Claude Code is held for new work: 96% of its 5-hour session limit is used (usage)'), { status: 403 });
+      return { id: 'n1' };
+    },
+  });
+  const store = { data: {}, save() {}, patch() {} };
+  const b = new Backlog({ manager, store, config: {} });
+  try {
+    b.view = () => ({});
+    const it = { id: 'i1', title: 'Paginate /orders', status: 'queued', model: 'opus', permissionMode: 'acceptEdits' };
+    // Off: it waits, as before.
+    assert.throws(() => b.launch({ ...it }), /held for new work/);
+    b.spillTo = (from) => (from === 'claude' ? 'codex' : null);
+    const done = b.launch(it);
+    assert.equal(done.status, 'active');
+    assert.equal(done.agentId, 'n1');
+    assert.deepEqual([done.spilled.from, done.spilled.to], ['claude', 'codex']);
+    assert.deepEqual([made.at(-1).engine, made.at(-1).model], ['codex', undefined]);
+    // Some other refusal is not a hold: not moved.
+    manager.create = () => {
+      throw Object.assign(new Error('Refused by policy'), { status: 403 });
+    };
+    assert.throws(() => b.launch({ ...it, spilled: undefined }), /Refused by policy/);
+  } finally {
+    clearInterval(b.timer);
+  }
 });
