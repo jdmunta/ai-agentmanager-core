@@ -2392,6 +2392,7 @@ export class AgentManager extends EventEmitter {
     const prev = this.runtimes.get(agent.id) ?? { pty: null, ...loadScrollback(agent.id), restored: true };
     const rt = {
       pty: null,
+      cwd,
       planning,
       chunks: prev?.chunks ?? [],
       size: prev?.size ?? 0,
@@ -5250,6 +5251,39 @@ export class AgentManager extends EventEmitter {
     return state.calls?.size === 1 ? [...state.calls.values()][0] : null;
   }
 
+  /**
+   * Claude Code asks whether to trust a folder it was given: one of the agent's own (its folder, or
+   * its brief and the like under the data folder) is answered yes by itself. Pre-trusting usually
+   * spares the question, but Claude Code processes starting together rewrite ~/.claude.json and can
+   * drop what was just trusted. Any other folder is still left to the person.
+   */
+  autoTrust(agent, rt) {
+    if (!this.config.trustAgentFolders) return false;
+    const dir = engineOf(agent).promptChoices(rt.tail, rt.attention)?.dir;
+    let real = null;
+    try {
+      real = dir && fs.realpathSync(dir);
+    } catch {}
+    if (!real) return false;
+    const inside = (root) => {
+      try {
+        const r = fs.realpathSync(root);
+        return real === r || real.startsWith(r + path.sep);
+      } catch {
+        return false;
+      }
+    };
+    if (!inside(paths.home) && !(rt.cwd && inside(rt.cwd))) return false;
+    // Once per folder per run: a screen that keeps asking is left to the person.
+    rt.trusted ??= new Set();
+    if (rt.trusted.has(real)) return false;
+    rt.trusted.add(real);
+    this.answerPrompt(agent.id, 'trust');
+    rt.attention = null;
+    console.log(`[agentmgr] ${agent.id}: trusted its folder ${real} when Claude Code asked`);
+    return true;
+  }
+
   /** A permission prompt for a call one of the repo's allowed rules covers is answered yes by itself. */
   autoAllow(agent, rt) {
     if (this.config.rules?.auto === false) return false;
@@ -5468,6 +5502,7 @@ export class AgentManager extends EventEmitter {
         const a0 = this.store.get(id);
         rt.attention = (a0 ? engineOf(a0).attention : []).find(([re]) => re.test(screen))?.[1] ?? null;
         if (a0 && rt.attention === PERMISSION) this.autoAllow(a0, rt);
+        if (a0 && rt.attention === 'Folder trust prompt') this.autoTrust(a0, rt);
         // Stopped at a usage limit or a busy service: shown, and resumed when it resets.
         rt.limited = a0 && !rt.attention ? this.limitOf(id, rt, t) : null;
         const a = this.store.get(id);

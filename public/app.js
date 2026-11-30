@@ -5172,7 +5172,9 @@ $('#about-btn').onclick = async () => {
   }
 };
 $('#about-close').onclick = () => aboutDialog.close();
-// Restarts and updates with their times (src/history.js): the latest few, the rest on More.
+// Restarts and updates with their times (src/history.js): folded to the latest, the latest few
+// when opened, the rest on All.
+let historyOpen = false;
 async function loadHistory(all = false) {
   const box = $('#about-history');
   let list = [];
@@ -5180,9 +5182,11 @@ async function loadHistory(all = false) {
     list = await api('GET', '/history');
   } catch {} // an older daemon keeps none
   const shown = all ? list : list.slice(0, 6);
+  const when = (e) => new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   box.innerHTML = list.length
-    ? `<h3>History</h3><ul class="eng-list">${shown.map((e) => `<li><span class="eng-name hist-at" title="${esc(ago(e.at))}">${esc(new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span> <span class="${e.ok === false ? 'warn' : ''}">${esc(e.text)}</span></li>`).join('')}</ul>${list.length > shown.length ? '<p class="hint"><button type="button" class="link" data-hist-all>All ' + list.length + '</button></p>' : ''}`
+    ? `<details class="about-fold"${historyOpen || all ? ' open' : ''}><summary><h3>History</h3> <span class="hint">${list.length} · last ${esc(ago(list[0].at))}</span></summary><ul class="eng-list">${shown.map((e) => `<li><span class="eng-name hist-at" title="${esc(ago(e.at))}">${esc(when(e))}</span> <span class="${e.ok === false ? 'warn' : ''}">${esc(e.text)}</span></li>`).join('')}</ul>${list.length > shown.length ? '<p class="hint"><button type="button" class="link" data-hist-all>All ' + list.length + '</button></p>' : ''}</details>`
     : '';
+  box.querySelector('details')?.addEventListener('toggle', (e) => (historyOpen = e.target.open));
 }
 $('#about-history').addEventListener('click', (e) => e.target.closest('[data-hist-all]') && loadHistory(true));
 $('#about-check').onclick = async () => {

@@ -2483,7 +2483,8 @@ test('Acceptance: what done means waits in the inbox, the points changed and agr
   assert.deepEqual(await js(`[...${dlg}.querySelectorAll('.acc-list li .acc-chip')].map((c) => c.textContent)`), ['Met', 'Not met', 'Met']);
   assert.match(await js(`${dlg}.querySelector('.acc-list li:nth-child(2) .acc-evidence').textContent`), /seen in H1/);
   assert.match(await js(`${dlg}.querySelector('#acc-body .hint').textContent`), /^Agreed .*\. Checked /);
-  assert.equal(await js(`${dlg}.querySelector('[data-acc="check"]').textContent`), 'Check again');
+  // The scores can show a moment before the button catches up (on the next update of the agent).
+  await until(`${dlg}.querySelector('[data-acc="check"]').textContent === 'Check again'`, 'Check again', 10_000);
   assert.ok(await js(`document.documentElement.scrollWidth <= window.innerWidth`), 'no sideways scroll');
   // On a phone: the dialog fits.
   await width(390);
@@ -2670,6 +2671,14 @@ test('About: Restart asks first, and the engines are listed with their versions'
   const rows = await api('GET', '/engines/versions');
   if (rows.length) await until(`document.querySelectorAll('#about-engines .eng-list li').length === ${rows.length}`, 'one line per engine');
   await until(`/started/.test(document.querySelector('#about-history')?.textContent ?? '')`, 'the history: when this daemon started');
+  // Folded to one line until opened, and stays open when it loads again.
+  assert.equal(await js(`document.querySelector('#about-history details').open`), false, 'history folded');
+  assert.match(await js(`document.querySelector('#about-history summary').textContent`), /History\s+\d+ · last /);
+  await js(`document.querySelector('#about-history summary').click()`);
+  await until(`document.querySelector('#about-history details').open`, 'history opened');
+  await js(`document.querySelector('#about-close').click()`);
+  await js(`document.querySelector('#about-btn').click()`);
+  await until(`document.querySelector('#about-dialog').open && document.querySelector('#about-history details')?.open`, 'still open the next time');
   await js(`document.querySelector('#about-close').click()`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });

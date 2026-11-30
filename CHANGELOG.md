@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.97.1 (2026-11-30)
+
+- **Trust questions answered for the agent's own folders:** when Claude Code asks whether to trust one of the agent's own folders (its workspace, or its brief folder), Agent Manager now answers yes itself. Pre-trusting usually prevents the question, but when many agents start together, Claude Code can overwrite `~/.claude.json` and drop folders that were just trusted. A folder that isn't the agent's own still waits for you.
+- **About:** Engines and History are folded to one line each, with a short summary such as "1 update out" or "7 · last 4 hours ago". Engines opens by itself when an update is out.
+- Tests: an Acceptance browser check and two end-to-end checks no longer depend on timing or on which tests ran before them.
+
 ## 1.97.0 (2026-11-30)
 
 **Time to think: you design, agents build.**
