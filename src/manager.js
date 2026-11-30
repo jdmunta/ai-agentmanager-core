@@ -4591,6 +4591,18 @@ export class AgentManager extends EventEmitter {
     };
   }
 
+  /** Its change against the system design, counted for Trend: { never, unlisted }, or null when nothing could be checked. */
+  driftCount(agent) {
+    const d = this.systems?.read(projectOf(agent).key);
+    if (!d?.markdown || !agent.workdir || !fs.existsSync(agent.workdir)) return null;
+    try {
+      const found = driftIn(agent.workdir, this.systems.view(projectOf(agent).key, '').parts, Object.keys(this.changeSets.get(agent.id)?.files ?? {}));
+      return { never: found.filter((x) => x.rule === 'never').length, unlisted: found.filter((x) => x.rule === 'unlisted').length };
+    } catch {
+      return null;
+    }
+  }
+
   /** Where its change goes against the project's system design (drift.js): a line, or null. */
   driftOf(agent) {
     const d = this.systems?.read(projectOf(agent).key);

@@ -105,6 +105,49 @@ export function hotSpots({ commits = [], files = new Map(), bugs = [], days = 90
     .slice(0, top);
 }
 
+/** The folder a file is in, for telling apart where it lives when there is no system design. */
+export function areaOf(file) {
+  const parts = file.split('/');
+  if (parts.length < 2) return '.';
+  // The first folder says little in a src/, lib/ or packages/ layout: the one under it does.
+  return /^(src|lib|app|apps|packages|services|internal|pkg|source)$/.test(parts[0]) && parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
+}
+
+/**
+ * Files that keep changing together although they live apart (another part of the system design,
+ * or another folder): a hidden tie, two halves of one thing, or a missing seam. [{ a, b, together,
+ * share, areas: [a's, b's] }], most often first. `area(file)`: its part's name, or its folder.
+ */
+export function coupledFiles(commits, { area = areaOf, min = 4, share = 0.6, top = 10 } = {}) {
+  const churn = new Map();
+  const pairs = new Map();
+  for (const c of commits) {
+    // Mass changes (renames, formatting, upgrades) tie everything to everything: left out.
+    const files = [...new Set(c.files)].filter((f) => CODE.test(f) && !SKIP.test(f) && !TEST.test(f));
+    if (files.length < 2 || files.length > 20) {
+      for (const f of files) churn.set(f, (churn.get(f) ?? 0) + 1);
+      continue;
+    }
+    for (const f of files) churn.set(f, (churn.get(f) ?? 0) + 1);
+    files.sort();
+    for (let i = 0; i < files.length; i++)
+      for (let j = i + 1; j < files.length; j++) {
+        const k = `${files[i]}\n${files[j]}`;
+        pairs.set(k, (pairs.get(k) ?? 0) + 1);
+      }
+  }
+  const out = [];
+  for (const [k, together] of pairs) {
+    if (together < min) continue;
+    const [a, b] = k.split('\n');
+    const r = together / Math.min(churn.get(a), churn.get(b));
+    const areas = [area(a), area(b)];
+    if (r < share || areas[0] === areas[1]) continue;
+    out.push({ a, b, together, share: Math.round(r * 100) / 100, areas });
+  }
+  return out.sort((x, y) => y.together - x.together || y.share - x.share || x.a.localeCompare(y.a)).slice(0, top);
+}
+
 /** What an agent is asked when a hot spot is handed over. */
 export const debtTask = (h) =>
   `Pay down tech debt in ${h.file} (${h.reasons.join('; ')}). First find what makes it hard to change: long functions, deep nesting, ` +
@@ -165,8 +208,9 @@ export class Debt {
    * `projects()` lists the projects; `dirOf(project)` is its local repository (or null);
    * `bugs(project)` the files with open bugs; `queue(project, title)` hands a task to an agent.
    */
-  constructor({ store, config = {}, projects, dirOf, bugs = () => [], queue = null, scan = scanRepo, onChange = () => {}, log = (m) => console.log(`[agentmgr] ${m}`), now = () => Date.now(), timer = true }) {
-    Object.assign(this, { store, config, projects, dirOf, bugs, queue, scanFn: scan, onChange, log, now });
+  constructor({ store, config = {}, projects, dirOf, bugs = () => [], queue = null, scan = scanRepo, area = () => null, onChange = () => {}, log = (m) => console.log(`[agentmgr] ${m}`), now = () => Date.now(), timer = true }) {
+    // `area(project)`: a function giving a file's part of the system design (or null), for Trend.
+    Object.assign(this, { store, config, projects, dirOf, bugs, queue, scanFn: scan, areaFn: area, onChange, log, now });
     this.running = new Map();
     if (timer && this.settings.enabled) {
       this.timer = setInterval(() => this.tick(), 30 * 60_000);
@@ -210,7 +254,9 @@ export class Debt {
         try {
           const r = await this.scanFn(dir, { days: s.days });
           const spots = hotSpots({ ...r, bugs: this.bugs(p), days: s.days, top: s.top + Object.keys(rec.dismissed ?? {}).length });
-          Object.assign(rec, { at: new Date(this.now()).toISOString(), error: null, days: s.days, commits: r.commits.length, scanned: r.scanned, spots });
+          const inPart = this.areaFn(p);
+          const coupled = coupledFiles(r.commits, { area: (f) => inPart?.(f) ?? areaOf(f) });
+          Object.assign(rec, { at: new Date(this.now()).toISOString(), error: null, days: s.days, commits: r.commits.length, scanned: r.scanned, spots, coupled });
         } catch (e) {
           Object.assign(rec, { at: new Date(this.now()).toISOString(), error: String(e.message).slice(0, 300) });
           this.log(`debt: ${p.name}: ${e.message}`);

@@ -62,6 +62,9 @@ if (group === 'pr' && cmd === 'list' && opt('--state') === 'merged') {
   const label = opt('--label');
   const hits = (state.issues ?? []).filter((i) => i.state === 'OPEN' && i.labels.includes(label) && (!repo || i.repository.nameWithOwner === repo) && (!owner || i.repository.nameWithOwner.startsWith(`${owner}/`)));
   console.log(JSON.stringify(hits.map(pick)));
+} else if (group === 'issue' && cmd === 'list') {
+  // Open issues with a label (Plan → Feedback): state.issues, each with gh's fields and labels.
+  console.log(JSON.stringify((state.issues ?? []).filter((i) => i.url.includes(`/${opt('--repo')}/issues/`) && (!opt('--label') || (i.labels ?? []).includes(opt('--label')))).map(pick)));
 } else if (group === 'issue' && cmd === 'comment') {
   const issue = (state.issues ?? []).find((i) => i.url === args[2]);
   issue.comments = [...(issue.comments ?? []), opt('--body')];

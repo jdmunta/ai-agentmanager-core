@@ -1924,6 +1924,26 @@ table.plan-debt .plan-score { width: 90px; position: relative; }
 table.plan-debt .plan-score b { position: relative; padding-left: 6px; }
 .plan-bar-fill { position: absolute; left: 0; top: 6px; bottom: 6px; background: color-mix(in srgb, var(--red) 22%, transparent); border-radius: 3px; }
 table.plan-debt code { overflow-wrap: anywhere; }
+/* Plan → Feedback: grouped reports, each with what was said. */
+.plan-fb-add { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 8px 0 14px; }
+@media (min-width: 640px) { .plan-fb-add { grid-template-columns: auto 1fr auto auto auto; align-items: start; } }
+.plan-fb-add textarea { min-height: 40px; resize: vertical; font: inherit; }
+.plan-fb-add .button-like { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.plan-fb { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.plan-fb-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.plan-fb-n { font-variant-numeric: tabular-nums; }
+.chip-tag { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.chip-tag.problem { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); }
+.chip-tag.idea { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.plan-quotes { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; }
+.plan-quotes li { margin: 2px 0; overflow-wrap: anywhere; }
+/* Plan → Trend: weeks across, what moved in words above. */
+.plan-trend-scroll { overflow-x: auto; max-width: 100%; }
+table.plan-trend { font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.plan-trend th[scope=row] { text-align: left; font-weight: 500; }
+table.plan-trend td { text-align: right; }
+.plan-says { margin: 6px 0 8px; padding-left: 18px; }
+.plan-project h4 { margin: 12px 0 2px; font-size: 13px; }
 /* AI News: a day heading, then each release with its lab, summary and links. */
 /* ---------- Usage: each engine's plan limits, used and left */
 .usage-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }

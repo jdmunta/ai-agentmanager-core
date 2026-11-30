@@ -7,6 +7,9 @@
 // page, and anyone without the key gets nothing, even knowing the address. Only the person makes
 // one, for a set time (30 minutes to a day); it stops when that time is up, when they stop it, or
 // when Agent Manager stops (the tunnel is a process of ours, so nothing is left behind).
+// A live link can be posted on the agent's pull request (the person's click, never by itself), so
+// reviewers try the change instead of only reading it; when the link ends, the comment is edited
+// to say so.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -112,6 +115,36 @@ export function openGate({ port, key, minutes }) {
   });
 }
 
+/** The repository and number of a pull request link: { host, slug, number }, or null. */
+export function prParts(url) {
+  const m = /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(String(url ?? ''));
+  return m ? { host: m[1], slug: m[2], number: Number(m[3]) } : null;
+}
+
+/** The comment's id, from the link `gh pr comment` prints (…/pull/5#issuecomment-123). */
+export const commentId = (text) => Number(/#issuecomment-(\d+)/.exec(String(text ?? ''))?.[1]) || null;
+
+const when = (iso) => new Date(iso).toUTCString().replace(/:\d\d GMT$/, ' UTC');
+
+/** What is posted on the pull request. */
+export function previewComment(s) {
+  return [
+    `**Live preview of this change:** ${s.url}`,
+    '',
+    `It opens the app as it runs now${s.agentName ? ` in ${s.agentName}` : ''}, until ${when(s.until)} or until it is stopped. Anyone with the whole link can open it, so don't pass it on.`,
+    '',
+    '<sub>Shared from AI Agent Manager.</sub>',
+  ].join('\n');
+}
+
+/** What the comment says once the link has ended. */
+export const endedComment = (s) => `~~Live preview of this change~~: it ended ${when(new Date().toISOString())}.\n\n<sub>Shared from AI Agent Manager.</sub>`;
+
+const ghRun = (args) =>
+  new Promise((resolve, reject) =>
+    execFile(process.env.AGENTMGR_GH_BIN || 'gh', args, { timeout: 60_000 }, (e, out, errOut) => (e ? reject(new Error(String(errOut || e.message).trim().split('\n').pop())) : resolve(String(out)))),
+  );
+
 const runJson = (bin, args) =>
   new Promise((resolve) => execFile(bin, args, { timeout: 10_000 }, (e, out) => {
     try {
@@ -126,8 +159,10 @@ export class Shares {
    * `spawnTunnel(args, via)`: start the tunnel process (tests); `tailscaleState()`: { status, serve },
    * the JSON of `tailscale status` and `tailscale serve status` (tests).
    */
-  constructor({ config = {}, log = () => {}, spawnTunnel = null, tailscaleState = null, pidFile = null } = {}) {
+  constructor({ config = {}, log = () => {}, spawnTunnel = null, tailscaleState = null, pidFile = null, gh = ghRun } = {}) {
     this.config = config;
+    this.gh = gh; // `gh` with these arguments: its output (tests)
+    this.edits = new Set(); // comments being edited to say a link ended
     this.log = log;
     this.spawnTunnel = spawnTunnel;
     this.tailscaleState = tailscaleState;
@@ -164,8 +199,8 @@ export class Shares {
   }
 
   view(s) {
-    const { proc, timer, gate, key, ...rest } = s;
-    return rest;
+    const { proc, timer, gate, key, posted, ...rest } = s;
+    return { ...rest, posted: (posted ?? []).map((p) => p.pr) };
   }
 
   list(agentId = null) {
@@ -247,6 +282,33 @@ export class Shares {
     return this.view(s);
   }
 
+  /** Post a live link on a pull request, once per pull request. */
+  async post(id, prUrl) {
+    const s = this.live.get(id);
+    if (!s) throw err(404, 'No such link (it may have ended already)');
+    const pr = prParts(prUrl);
+    if (!pr) throw err(400, 'Not a pull request link');
+    s.posted ??= [];
+    if (s.posted.some((p) => p.pr === prUrl)) return this.view(s);
+    const out = await this.gh(['pr', 'comment', prUrl, '--body', previewComment(s)]);
+    s.posted.push({ pr: prUrl, comment: commentId(out) });
+    this.log(`share: posted on ${prUrl}`);
+    return this.view(s);
+  }
+
+  /** Each comment a link was posted in, edited to say it ended (the link in it no longer works anyway). */
+  unpost(s) {
+    for (const p of s.posted ?? []) {
+      const pr = prParts(p.pr);
+      if (!pr || !p.comment) continue;
+      const host = pr.host === 'github.com' ? [] : ['--hostname', pr.host];
+      const job = this.gh(['api', ...host, '-X', 'PATCH', `repos/${pr.slug}/issues/comments/${p.comment}`, '-f', `body=${endedComment(s)}`])
+        .catch((e) => this.log(`share: couldn't mark the preview on ${p.pr} as ended: ${e.message}`))
+        .finally(() => this.edits.delete(job));
+      this.edits.add(job);
+    }
+  }
+
   end(id, why) {
     const s = this.live.get(id);
     if (!s) return null;
@@ -255,6 +317,7 @@ export class Shares {
     s.gate?.close();
     s.gate?.closeAllConnections?.();
     this.savePids();
+    this.unpost(s);
     this.log(`share: ${s.url.replace(/\/\?k=.*/, '')} stopped (${why})`);
     return this.view(s);
   }
@@ -277,7 +340,10 @@ export class Shares {
     return { stopped: id };
   }
 
-  close() {
+  /** Stop every link; resolves once the pull request comments say so (at most `waitMs`). */
+  close(waitMs = 8000) {
     for (const id of [...this.live.keys()]) this.stop(id, 'Agent Manager stopped');
+    if (!this.edits.size) return Promise.resolve();
+    return Promise.race([Promise.allSettled([...this.edits]), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
   }
 }

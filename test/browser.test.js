@@ -1413,7 +1413,7 @@ test('Board: agents as cards by where their work stands, resumed and closed from
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
-test('Plan: project dates with checklists, the decision log, the tech debt radar; Today shows the date and the day around a meeting', { skip }, async () => {
+test('Plan: project dates with checklists, the decision log, the tech debt radar, feedback grouped, the trend; Today shows the date and the day around a meeting', { skip }, async () => {
   // A project with an agent at work in its folder, and one that is a git repository.
   for (const n of ['p1', 'p3']) fs.mkdirSync(path.join(home, n));
   const [worker] = await api('POST', '/agents', { intent: 'Plan task', dir: path.join(home, 'p1') });
@@ -1472,6 +1472,22 @@ test('Plan: project dates with checklists, the decision log, the tech debt radar
   assert.match(await js(`document.querySelector('table.plan-debt tr').textContent`), /changed 5 times in 90 days · 3 of them fixes/);
   await js(`document.querySelector('[data-plan-notdebt]').click()`);
   await until(`!document.querySelector('table.plan-debt code')`, 'set aside');
+
+  // Feedback: reports pasted for a project, two about the same thing proposed; Not now sets it aside.
+  await js(`document.querySelector('[data-plan-tab="feedback"]').click()`);
+  await until(`document.querySelector('form[data-plan-feedback] option[value="${w3.shortcut}"]')`, 'the feedback form');
+  await js(`(() => { const f = document.querySelector('form[data-plan-feedback]'); f.project.value = '${w3.shortcut}'; f.project.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(`document.querySelector('[data-plan-fbgithub="${w3.shortcut}"]')`, 'the project picked');
+  await js(`(() => { const f = document.querySelector('form[data-plan-feedback]'); f.text.value = 'Import crashes on large CSV files\\nThe CSV import crashed with a big file\\nPlease add an export to PDF'; f.source.value = 'support'; f.requestSubmit(); })()`);
+  await until(`document.querySelector('.plan-fb .plan-fb-n')?.textContent === '2×'`, 'the two reports grouped');
+  assert.match(await js(`document.querySelector('.plan-fb').textContent`), /2×\s*Problem\s*Import crashes on large CSV files/);
+  assert.match(await js(`document.querySelector('.about-fold summary')?.textContent ?? ''`), /Said once · 1/);
+  await js(`document.querySelector('[data-plan-fbnot]').click()`);
+  await until(`!document.querySelector('[data-plan-fbnot]') && /Added or set aside · 1/.test(document.querySelector('#plan-body').textContent)`, 'set aside');
+
+  // Trend: the weeks of its merged work, or that there is none yet.
+  await js(`document.querySelector('[data-plan-tab="trend"]').click()`);
+  await until(`/Where each codebase is heading/.test(document.querySelector('#plan-body').textContent)`, 'the trend');
   await js(`document.querySelector('[data-plan="close"]').click()`);
 
   // Today: the date near the top, and the day planned around a meeting once the calendar is connected.

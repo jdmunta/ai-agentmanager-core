@@ -668,6 +668,7 @@ An agent never asks you to paste a key into its chat, and never writes one into 
 - Otherwise it is a Cloudflare quick tunnel (`https://….trycloudflare.com`), with `cloudflared` on this computer and no account. To always use one, set `"share": { "via": "cloudflared" }` (or `"tailscale"`) in `~/.agentmanager/config.json`.
 - The link carries a secret key. A gate in Agent Manager lets in a browser that has it (with a cookie, so the page's own links and live reload work) and turns away anyone else, even someone who knows the address. **Anyone with the whole link can open the page while it lasts.**
 - You pick how long it lasts (30 minutes to a day). It ends then, when you press **Stop** (`agentmgr share --stop <id>`), or when Agent Manager stops. Only you can make or stop one, and Agent Manager's own port is never shared.
+- **Post on the PR** (or `agentmgr share <agent> --pr`) puts a live link on the agent's open pull request as a comment, so reviewers try the change instead of only reading it. Everyone who can see the pull request can open the page (on a public repository, anyone). When the link ends, the comment is edited to say so. It's only posted when you press it.
 
 ## Talk: a conversation with an agent, out loud
 
@@ -2091,9 +2092,9 @@ Usage comes from the session transcripts and is refreshed every few seconds whil
 
 `agentmgr mcp run <agent|home> <server> <tool> [arguments or request]` does the first two, and `--session` the third. A destructive tool needs a second click. Plugins can refuse runs outside an agent's session with the `mcp.run` policy.
 
-## Plan: dates, decisions and tech debt
+## Plan: dates, decisions, tech debt, feedback and trend
 
-**Plan** in the top bar (or `c`, or `#plan`) looks ahead, in three tabs. Its button counts the dates that are late or at risk.
+**Plan** in the top bar (or `c`, or `#plan`) looks ahead, in tabs. Its button counts the dates that are late or at risk.
 
 ### Dates
 
@@ -2132,6 +2133,28 @@ Where a project's code costs the most to change. **Scan** (or `agentmgr debt <pr
 - open bugs the bug hunts found in it.
 
 Files that are both changed often and hard to read come first, each with its reasons. Test files count for less; vendored, generated and binary files, and commits that touch more than 40 files, are left out. **Hand to an agent** queues a task in the project's backlog (cover it with tests, then refactor in small steps); **Not debt** sets a file aside for good. Projects with a repository on this computer are scanned again every 7 days. It reads git and the files only: no model is called and nothing leaves the machine. In config.json: `"debt": { "enabled": true, "days": 90, "autoDays": 7, "top": 30 }`.
+
+### Feedback
+
+What the people who use what you build report: support tickets, app-store reviews, a feedback form's export, or GitHub issues.
+
+- **Add** them for a project: paste them (one per paragraph or line), or choose a file. CSV and JSON exports are read as most tools write them: a column or field such as *Review Text*, *body* or *description*, with its date and rating when there is one. **From GitHub issues** brings in the open issues labelled `feedback` in the project's repository. `agentmgr feedback <project> reviews.csv --from "App Store"` and `agentmgr feedback <project> --github` do the same.
+- **Grouped:** reports that say much the same thing are put together, however they are worded ("crashes when I upload IMG_2041.JPG", "uploading photos crashes every time"). Each group is marked a *problem*, an *idea* or neither.
+- **Proposed:** a group reported by two or more people is proposed, with what they said. **Add to backlog** (`agentmgr feedback <project> --add <n>`) gives it to an agent with their words as evidence. For a problem, the agent is asked to reproduce it with a failing test, fix it and keep the test. For an idea, it's asked to plan the smallest change that meets the need. **Not now** sets it aside until more people report it. Reports said once are listed apart, and one that isn't feedback can be removed.
+
+Kept on this computer; no model is called. In config.json: `"feedback": { "label": "feedback", "minReports": 2 }`.
+
+### Trend
+
+Where each codebase is heading, week by week over the last 8 weeks, to help decide what to redesign rather than what to do next (`agentmgr trend [project]`):
+
+- **Merged, and held up:** its agents' merged pull requests, and the share that held up (from [Quality](#quality-what-happened-after-the-merge)).
+- **Test strength:** the share of small breaks their tests caught, and how many changes' tests still passed with the change undone ([Test the tests](#test-the-tests-would-they-notice-a-mistake)).
+- **Against the design:** changes that used a part the [system design](#system-design-yours-to-write) says they must not.
+- **Where agents struggle:** parts of the design (or folders) where a third or more of the merged work over 90 days was reverted, fixed soon after or broke checks.
+- **Files that change together** from different parts, from the Debt scan's history: one thing split in two, or a missing seam.
+
+A few sentences above say what moved between the first and the last four weeks. Test strength and drift are recorded as each pull request merges, so they fill in from now on. No model is called.
 
 ## Your day: Today around your calendar
 

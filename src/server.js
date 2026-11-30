@@ -84,7 +84,7 @@ import { Slackbot } from './slackbot.js';
 import { Cloud } from './cloud.js';
 import { SystemDesigns } from './systemdesign.js';
 import { Focus } from './focus.js';
-import { driftIn, driftLine } from './drift.js';
+import { driftIn, driftLine, partOf } from './drift.js';
 import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
 import { System } from './system.js';
@@ -99,6 +99,8 @@ import { Skills } from './skills.js';
 import { Milestones } from './milestones.js';
 import { Decisions } from './decisions.js';
 import { Debt } from './debt.js';
+import { Feedback } from './feedback.js';
+import { Trend } from './trend.js';
 import { Calendar } from './calendar.js';
 import { loadQuestions } from './inbox.js';
 import { readSpecDoc } from './brief.js';
@@ -533,6 +535,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     dirOf: (p) => p.dir ?? (p.repo && git.isRemoteUrl(p.repo) ? repoCacheDir(p.repo) : p.repo ?? null),
     bugs: (p) => openFindings(p).map((f) => f.file),
     queue: queueTask,
+    // A file's part of the system design, so files that change together are compared across parts.
+    area: (p) => {
+      const parts = (manager.systems?.view(p.key, '').parts ?? []).filter((x) => x.code?.length);
+      return parts.length ? (f) => partOf(f, parts)?.name ?? null : null;
+    },
+    onChange: () => pushPlan(),
+  });
+  // Feedback from the people who use what is built (feedback.js): grouped, then proposed as backlog items.
+  const feedback = new Feedback({
+    store,
+    config,
+    projects: () => manager.listProjects(),
+    queue: queueTask,
+    issues: async (p, label) => {
+      const slug = await cloud.slugOf(p);
+      return JSON.parse((await runIn(ghBin(), ['issue', 'list', '--repo', slug, '--label', label, '--state', 'open', '--limit', '200', '--json', 'number,title,body,url,createdAt'], { timeout: 60_000 })) || '[]');
+    },
     onChange: () => pushPlan(),
   });
   const calendar = new Calendar({ config });
@@ -1171,12 +1190,25 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return { listening: ports, seen };
   }));
   // Share links (share.js): public addresses to an agent's pages, made and stopped by the person only.
-  api.get('/shares', wrap((req) => shares.list(req.query.agent ? String(req.query.agent) : null)));
+  // An agent's open pull requests, which a link can be posted on.
+  const openPrs = (agentId) => Object.values(manager.get(agentId)?.prs ?? {}).filter((p) => p.url && p.source !== 'mentioned' && (!p.state || p.state === 'OPEN'));
+  api.get('/shares', wrap((req) => shares.list(req.query.agent ? String(req.query.agent) : null).map((s) => ({ ...s, openPr: openPrs(s.agentId)[0]?.url ?? null }))));
   api.post('/agents/:id/share', wrap(async (req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is made by the person, not by an agent');
     const a = manager.mustGet(req.params.id);
     if ([port, remotePort].includes(Number(req.body?.port))) throw fail(400, "That is Agent Manager's own port: it is never shared");
     return shares.create({ agentId: a.id, agentName: a.name, port: req.body?.port, minutes: req.body?.minutes });
+  }));
+  // Post a live link on the agent's pull request: the person's click.
+  api.post('/shares/:id/post', wrap(async (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'A link is posted by the person, not by an agent');
+    const s = shares.list().find((x) => x.id === req.params.id);
+    if (!s) throw fail(404, 'No such link (it may have ended already)');
+    const a = manager.mustGet(s.agentId);
+    const open = openPrs(a.id);
+    const pr = req.body?.pr ? open.find((p) => p.url === req.body.pr) : open[0];
+    if (!pr) throw fail(409, `${a.name} has no open pull request to post it on`);
+    return shares.post(s.id, pr.url);
   }));
   api.delete('/shares/:id', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is stopped by the person, not by an agent');
@@ -1984,6 +2016,25 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.post('/debt/:project/queue', wrap((req) => debt.queueSpot(req.params.project, String(req.body?.file ?? ''))));
   api.post('/debt/:project/dismiss', wrap((req) => debt.dismiss(req.params.project, String(req.body?.file ?? ''), req.body?.dismissed !== false)));
+  // Plan → Trend: where each codebase is heading (trend.js), from Quality, Test the tests, drift and the Debt scan.
+  const trend = new Trend({
+    quality,
+    debt,
+    projects: () => manager.listProjects(),
+    projectKeyOf: (it) => {
+      const a = store.get(it.agentId);
+      return a ? projectOf(a).key : (manager.listProjects().find((p) => p.name === it.project)?.key ?? null);
+    },
+    partsOf: (p) => manager.systems?.view(p.key, '').parts ?? [],
+  });
+  api.get('/trend', wrap(() => trend.view()));
+  // Plan → Feedback: reports pasted, dropped or brought in from GitHub issues, grouped into proposals.
+  api.get('/feedback', wrap(() => feedback.view()));
+  api.post('/feedback/:project', wrap((req) => feedback.add(req.params.project, { text: String(req.body?.text ?? '').slice(0, 5_000_000), name: String(req.body?.name ?? ''), source: String(req.body?.source ?? '') })));
+  api.post('/feedback/:project/github', wrap((req) => feedback.fromGitHub(req.params.project)));
+  api.post('/feedback/:project/queue', wrap((req) => feedback.queueGroup(req.params.project, String(req.body?.key ?? ''))));
+  api.post('/feedback/:project/dismiss', wrap((req) => feedback.dismiss(req.params.project, String(req.body?.key ?? ''), req.body?.dismissed !== false)));
+  api.delete('/feedback/:project/items/:id', wrap((req) => feedback.removeItem(req.params.project, req.params.id)));
   // The calendar Today is planned around: its private iCal addresses (never sent back) and working hours.
   api.get('/calendar', wrap(() => calendar.status()));
   api.put('/calendar', wrap((req) => calendar.set(req.body ?? {}, saveConfig)));
@@ -2676,7 +2727,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     budgets.close();
     playbooks.close();
     updates.close();
-    shares.close();
+    const sharesClosed = shares.close();
     clearInterval(focusTick);
     slackbot.stop();
     cloud.close();
@@ -2688,6 +2739,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     builder.stopAll();
     await manager.stopAll({ final: true });
     await manager.flush().catch((err) => console.error(`[agentmgr] final flush failed: ${err.message}`));
+    await sharesClosed; // previews posted on pull requests marked as ended
     try {
       if (fs.readFileSync(paths.pid, 'utf8').trim() === String(process.pid)) fs.unlinkSync(paths.pid);
     } catch {}

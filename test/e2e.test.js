@@ -3784,6 +3784,66 @@ test('standards: a correction you gave two agents of a repository is proposed as
   }
 });
 
+test('plan: feedback pasted and from GitHub issues grouped and handed to the backlog; trend from merged work and the debt scan', async () => {
+  const dir = fs.mkdtempSync(path.join(home, 'fb-'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/fbshop.git'], { cwd: dir });
+  const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir });
+  fs.mkdirSync(path.join(dir, 'src/cart'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'src/billing'), { recursive: true });
+  for (let i = 0; i < 5; i++) {
+    fs.writeFileSync(path.join(dir, 'src/cart/total.js'), `export const total = ${i};\n`);
+    fs.writeFileSync(path.join(dir, 'src/billing/invoice.js'), `export const invoice = ${i};\n`);
+    g('add', '-A');
+    g('commit', '-q', '-m', `change ${i}`);
+  }
+  assert.equal((await call('POST', '/projects', { shortcut: 'fbshop', dir })).status, 200);
+  const ghState = path.join(home, 'fake-gh-feedback.json');
+  const saved = { bin: process.env.AGENTMGR_GH_BIN, noGh: process.env.AGENTMGR_NO_GH, st: process.env.FAKE_GH_STATE, log: process.env.FAKE_GH_LOG };
+  Object.assign(process.env, { AGENTMGR_GH_BIN: path.join(here, 'fake-gh.js'), FAKE_GH_STATE: ghState, FAKE_GH_LOG: path.join(home, 'fake-gh-feedback.log') });
+  delete process.env.AGENTMGR_NO_GH;
+  fs.writeFileSync(ghState, JSON.stringify({ prs: [], issues: [
+    { number: 4, title: 'Dark mode please', body: 'A night theme would help my eyes', url: 'https://github.com/acme/fbshop/issues/4', createdAt: '2026-11-20T00:00:00Z', labels: ['feedback'] },
+    { number: 5, title: 'Refactor the build', body: 'internal chore', url: 'https://github.com/acme/fbshop/issues/5', createdAt: '2026-11-21T00:00:00Z', labels: ['chore'] },
+  ] }));
+  try {
+    const text = 'The app crashes when I upload a photo\n\nUploading pictures makes it crash on iPhone\n\nPlease add dark mode for night use';
+    assert.deepEqual((await call('POST', '/feedback/fbshop', { text, source: 'support' })).body, { added: 3, skipped: 0 });
+    assert.equal((await call('POST', '/feedback/fbshop', { text: 'ok' })).status, 400);
+    const r = (await call('POST', '/feedback/fbshop/github')).body;
+    assert.deepEqual([r.found, r.added, r.label], [1, 1, 'feedback'], 'only the issues with the label');
+    let p = (await call('GET', '/feedback')).body.projects.find((x) => x.shortcut === 'fbshop');
+    assert.deepEqual(p.proposed.map((x) => [x.count, x.kind]), [[2, 'problem'], [2, 'idea']]);
+    assert.deepEqual(p.proposed[1].sources, ['support', 'GitHub issues (feedback)']);
+    const before = (await call('GET', '/backlog')).body.items.length;
+    p = (await call('POST', '/feedback/fbshop/queue', { key: p.proposed[0].key })).body.projects.find((x) => x.shortcut === 'fbshop');
+    const bl = (await call('GET', '/backlog')).body.items;
+    assert.equal(bl.length, before + 1);
+    const item = bl.find((x) => /^From user feedback \(2 reports, from support\)/.test(x.title));
+    assert.ok(item, 'in the backlog with what they said');
+    assert.deepEqual([p.proposed.length, p.handled.length], [1, 1]);
+
+    // Trend: the Debt scan's files that change together, and merged work by week.
+    await call('POST', '/debt/fbshop/scan');
+    await waitFor(async () => (await call('GET', '/debt')).body.projects.find((x) => x.shortcut === 'fbshop')?.at, 20000, 'scanned');
+    const tr = (await call('GET', '/trend')).body;
+    const mine = tr.projects.find((x) => x.shortcut === 'fbshop');
+    assert.deepEqual(mine.coupled.map((c) => [c.a, c.b, c.together]), [['src/billing/invoice.js', 'src/cart/total.js', 5]]);
+    assert.ok(mine.says.some((x) => /changed together 5 times from different parts/.test(x)));
+    assert.equal(mine.weeks.length, 8);
+  } finally {
+    // The backlog starts an agent on it: both go.
+    for (const it of (await call('GET', '/backlog')).body.items.filter((x) => /^From user feedback/.test(x.title))) {
+      await call('DELETE', `/backlog/${it.id}`);
+      if (it.agentId) await call('DELETE', `/agents/${it.agentId}`);
+    }
+    for (const [k, val] of [['AGENTMGR_GH_BIN', saved.bin], ['AGENTMGR_NO_GH', saved.noGh], ['FAKE_GH_STATE', saved.st], ['FAKE_GH_LOG', saved.log]]) {
+      if (val === undefined) delete process.env[k];
+      else process.env[k] = val;
+    }
+  }
+});
+
 test('standards: finished changes under a high-risk path are reviewed by another model with review rounds off, and the pull request is left to you', async () => {
   const origin = makeOrigin('riskrounds');
   const saved = process.env.FAKE_DONE;

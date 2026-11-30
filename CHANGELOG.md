@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.100.0 (2026-11-30)
+
+- **Post a preview on the pull request:** when a 🔗 Share link is live and the agent has an open pull request, **Post on the PR** (or `agentmgr share <agent> --pr`) posts the link as a comment so reviewers can try the change. It's posted only when you press it, once per pull request. When the link ends, the comment is edited to say the preview has ended.
+- **Feedback (Plan → Feedback, `agentmgr feedback`):** paste user reports, choose a text, CSV or JSON export (App Store reviews, support tickets), or bring in open GitHub issues labelled `feedback`. Reports that say the same thing in different words are grouped, and a group two or more people reported is proposed with their quotes. **Add to backlog** hands it to an agent, asked to reproduce it with a failing test first; **Not now** sets it aside until more people report it.
+- **Trend (Plan → Trend, `agentmgr trend`):** where each codebase is heading, week by week over 8 weeks: merged work and the share that held up, small breaks the tests caught, changes whose tests passed without them, and changes against the system design. Also the parts where agents' work most often needed fixing, files from different parts that keep changing together (from the Debt scan), and a few sentences on what moved. Test strength and drift are now recorded as each pull request merges.
+
 ## 1.99.0 (2026-11-30)
 
 - **Tests run without the change:** Test the tests also undoes the agent's code changes, keeps its new and changed tests, and runs them. If they still pass, they don't test the change; Proof, the scorecard, the checklist and `agentmgr test-tests` say so, and **Tell the agent** asks for a test that fails without the change and passes with it. The folder is put back exactly as it was afterwards, and after a crash when Agent Manager next starts.
