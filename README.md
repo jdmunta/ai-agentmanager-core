@@ -89,8 +89,10 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Survives restarts and reboots.** Agents that were running when the daemon stopped (restart, crash or reboot) are resumed with the same session IDs when it starts again. For that after a reboot, turn on **Start at login** in ☰ → Settings (or run `agentmgr service install`); without it, the daemon starts only when you run `agentmgr`.
 - **Shells next to each agent.** **Open shell** gives a terminal in the agent's folder for running commands by hand. **+ Shell** opens as many more as you need, each in its own tab.
 - **Browser tabs.** **+ Browser** opens a page as this machine sees it, in a tab next to the agent's terminals. That can be the agent's dev server on `localhost:5173`, a site on its network or VPN, or any address. Local addresses the agent prints are offered as suggestions. It works from your phone or laptop too (see below).
+- **▶ Preview.** One press opens what the agent is running in a browser tab, from the laptop or the phone: the port its session, its shells or its [lane](#lanes-each-agents-own-ports) listen on now (a dev server started by hand in its folder counts too), or else an address its terminals printed. A second press goes back to the same tab. If nothing listens yet, the address box opens and says which ports are the agent's. The address box also offers what is **Listening now** before what was printed.
 - **Live browser.** Browser tabs run a real Chrome on this machine and stream it into the tab: you see its screen and your clicks, scrolling, typing and paste go back to it, from the laptop or the phone. Because the page runs here, `localhost` is this machine, sites that refuse to be framed load normally, and popups (a sign-in window) open as tabs of their own and come back when they close. Chrome (or Chromium, Brave, Edge; `browserBin` in config.json picks one) runs headless with its own profile in `~/.agentmanager/browser-profile`, so sign-ins are remembered; it starts on the first view and stops after 15 minutes with nobody watching. Downloads go to `~/Downloads/agentmanager`. A site that still refuses it as a bot may accept `"browserHeadless": false`, which runs Chrome with a real window on this machine's screen. On Linux where Chrome's sandbox can't start (containers, Ubuntu 23.10+ user-namespace restrictions) the tab says so; `"browserNoSandbox": true` runs it without the sandbox, at your own risk. **Lite** on the bar switches a tab to the frame mode (the page loads in your own browser; quicker for a dev server).
 - **CLI sign-in links.** When a terminal prints a sign-in link that returns to a port on this machine (`railway login`, `gh auth login --web`, `gcloud auth login`...), a bar above the terminal offers **Open sign-in**: the link opens in a live browser tab here, so the provider's redirect to `http://127.0.0.1:PORT/callback` reaches the waiting CLI by itself, from any device. It opens on its own if you just typed the command. Without a live browser, it opens a window on your device; from another device you then paste the address you land on (`127.0.0.1:PORT/callback…`) into the bar and AI Agent Manager delivers it to the CLI, only on the port the link named.
+- **Speak instead of typing.** In any text box (a reply to an agent, a new agent's request, a note when you send work back, a review comment), a 🎤 shows at the corner while you are in it. Press it and speak: the words go in where the cursor is, as you speak. Press it again or Esc to stop, then read it over and send it yourself. It uses the browser's own speech recognition (Chrome, Edge and Safari, on the iPhone too), which may send the audio to the browser's maker to turn it into text. It isn't offered in terminals, code or boxes that type into a page.
 - **Attach files and screenshots.** Drop files on the terminal, paste a screenshot, or use **📎 Attach**. The file is saved on the daemon's machine and its path is pasted into the terminal, which is how Claude Code picks up images and files.
 - **Your layout.** Drag the edge of the agent list, or the line between the brief and the terminal, to resize them; double-click a line to reset it. **Expand** (Ctrl+Shift+E) fills the window with the terminal, shell or browser tab; **Full screen** fills the screen. Agents active in the last day sort to the top; idle ones are dimmed.
 - **As an app.** In Chrome or Edge, click the install icon in the address bar (or ⋮ → Cast, save and share → Install page as app). AI Agent Manager then opens in its own window with its own Dock or taskbar icon, and the daemon keeps running as before.
@@ -2147,6 +2149,27 @@ agentmgr lanes --base 30000 --size 20
 
 Lanes are a convention the agent is told and given, not a wall: nothing stops a tool that ignores `PORT` from taking 3000. That is what the Ports column is for. Agents in containers get no lane; a container has its own ports.
 
+### Ready worktrees: agents start on the work, not on installs
+
+A new worktree is a fresh checkout: no `.env`, no `node_modules`, nothing built. Without help, an agent spends its first minutes installing, and two agents install the same things side by side. So a new agent's worktree is made ready before it starts:
+
+- **Local files copied.** What your checkout's `.worktreeinclude` names (gitignore patterns: `.env`, `.env.local`, `config/local.json`) is copied from your checkout, when git ignores it. Nothing else is copied, and a file git tracks is never overwritten.
+- **node_modules cloned.** When the worktree's `package.json` and lockfile are the same as your checkout's, your `node_modules` is cloned into it: copy-on-write (APFS on macOS, reflinks on Linux), so it takes a second and no extra disk. Where the file system can't clone, nothing is copied (never a slow full copy).
+- **The setup command.** **⚙** on a project in the agent list (or `agentmgr project setup <shortcut> "npm ci"`) sets a command run in each new worktree before its agent starts: `npm ci`, `uv sync`, `make deps`, a script. Its output goes to `~/.agentmanager/logs/setup-<agent>.log`. If it fails, the agent starts anyway, its instructions say so, and its detail shows it.
+- **One kept ready.** **Keep one worktree ready for the next agent** (or `--ready on`) checks out, copies and sets up one worktree ahead, in the background. The next agent in that project starts in it at once: it is moved to the agent's folder, put on the latest base, and set up again only if a lockfile changed. Then the next one is made. Off by default: it takes the disk space of one more worktree. Not made while on [hold](#hold-stop-what-goes-on-by-itself).
+
+The agent is told what is already there, so it doesn't install it all again. Each agent's detail has **Ready** under Workspace: what was copied, cloned and run, how long the setup took, and its log.
+
+- The setup command runs on this computer with your rights, like a command you type. Only you can set it: an agent's request to change it is refused.
+- Agents in containers get the copied files, not the cloned `node_modules` or the setup command: what is installed here is for the wrong system.
+- `"readyWorktrees": false` in config.json turns it all off.
+
+```sh
+agentmgr project setup cc "npm ci"        # the command, for each new worktree
+agentmgr project setup cc --ready on      # and one kept ready
+agentmgr project setup cc ""              # no command
+```
+
 ## Board
 
 **Board** in the top bar (or `B`, or `#board`) shows every agent as a card, in the column for where its work stands:
@@ -2213,6 +2236,7 @@ State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shar
   "reviewConventions": true,
   "handoffIdleSec": 5,
   "cloneFilter": "blob:none",
+  "readyWorktrees": true,
   "shell": "/bin/zsh",
   "inbox": true,
   "maxCheckpoints": 40,

@@ -3012,6 +3012,23 @@ export async function main(argv) {
       console.log(`${bold(p.shortcut)} base: ${p.base ?? dim('(repo default branch)')}`);
     });
   projCmd
+    .command('setup')
+    .description('Ready worktrees: the command that sets up a new agent\'s worktree ("npm ci"), and one worktree kept ready')
+    .argument('<shortcut>')
+    .argument('[command]', 'run in each new worktree before its agent starts ("" to clear)')
+    .option('--ready <on|off>', 'keep one worktree checked out and set up ahead, for the next agent')
+    .action(async (sc, command, opts) => {
+      await daemon();
+      const body = {};
+      if (command !== undefined) body.setup = command;
+      if (opts.ready !== undefined) body.spare = opts.ready === 'on';
+      const p = Object.keys(body).length ? await api('PATCH', `/projects/${encodeURIComponent(sc)}`, body) : (await api('GET', '/projects')).find((x) => x.shortcut === sc);
+      if (!p) throw new Error(`No project "${sc}"`);
+      console.log(`${bold(p.shortcut)} setup: ${p.setup ?? dim('(none)')}`);
+      console.log(`${bold(p.shortcut)} keep one ready: ${p.spare ? `on${p.ready ? dim(` (${p.ready.state})`) : ''}` : 'off'}`);
+      console.log(dim('Files your checkout\'s .worktreeinclude names (.env, local config) are copied, and node_modules is cloned when the lockfile matches.'));
+    });
+  projCmd
     .command('rm')
     .description('Forget a shortcut (agents are not touched; a new shortcut is assigned when one is next used)')
     .argument('<shortcut>')

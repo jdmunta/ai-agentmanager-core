@@ -83,7 +83,7 @@ import { Runbooks } from './runbooks.js';
 import { reaStatus } from './rea.js';
 import { EngineUsage, codexWindows } from './usage.js';
 import { leanSettings, leanStats, leanSweep } from './lean.js';
-import { laneOf, laneSettings } from './lanes.js';
+import { laneOf, laneSettings, listeners, previewPorts, processes } from './lanes.js';
 import { LocalModels } from './localmodels.js';
 import { Skills } from './skills.js';
 import { Milestones } from './milestones.js';
@@ -1032,6 +1032,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/sessions/scan', wrap((req) => manager.scanSessions({ days: req.query.days })));
   api.post('/sessions/import', wrap((req) => manager.importSessions(req.body?.sessions, { start: req.body?.start !== false, copy: Boolean(req.body?.copy) })));
   api.get('/agents/:id/local-urls', wrap((req) => manager.localUrls(req.params.id)));
+  // Preview: what this agent's work can be looked at on now (what its session, shells and lane listen
+  // on), and the addresses its terminals printed. The page opens the first in a browser tab.
+  api.get('/agents/:id/preview', wrap(async (req) => {
+    const a = manager.mustGet(req.params.id);
+    const settings = laneSettings(config);
+    const [procs, listening] = await Promise.all([processes(), listeners()]);
+    const ports = previewPorts({ roots: manager.sessionPids(a.id), lane: settings.enabled ? laneOf(a.lane, settings) : null, procs, listeners: listening, skip: [port, remotePort].filter(Boolean) });
+    const seen = manager.localUrls(a.id).filter((u) => !ports.some((p) => u.replace(/\/$/, '') === p.url));
+    return { listening: ports, seen };
+  }));
   // A CLI's sign-in link: opened in a real browser window; its callback finished on this machine.
   api.post('/agents/:id/signin', wrap((req) => manager.addSignIn(req.params.id, req.body?.url)));
   api.post('/agents/:id/signin/finish', wrap((req) => manager.finishSignIn(req.params.id, req.body?.url)));
@@ -1111,7 +1121,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // ---------------------------------------------------------- project shortcuts
   api.get('/projects', wrap(() => manager.listProjects()));
   api.post('/projects', wrap((req) => manager.addProject(req.body ?? {})));
-  api.patch('/projects/:ref', wrap((req) => manager.updateProject(req.params.ref, req.body ?? {})));
+  api.patch('/projects/:ref', wrap((req) => {
+    // A setup command runs on this computer by itself: only the person sets it.
+    if (req.headers['x-agentmgr-agent'] && ('setup' in (req.body ?? {}) || 'spare' in (req.body ?? {}))) throw fail(403, "A project's setup is the person's to set, not an agent's");
+    return manager.updateProject(req.params.ref, req.body ?? {});
+  }));
   api.delete('/projects/:ref', wrap((req) => manager.removeProject(req.params.ref)));
 
   // ---------------------------------------------------------- backlog

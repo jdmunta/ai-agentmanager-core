@@ -7,6 +7,8 @@ import { pulseStrip } from '/pulse.js';
 import { cancelDialog } from '/back.js';
 import { initBackground } from '/background.js';
 import { initHold } from '/hold.js';
+import { initDictate } from '/dictate.js';
+import { initReady } from '/ready.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initDropZone } from '/dropzone.js';
@@ -440,6 +442,8 @@ $('#decide-btn').onclick = () => decideUi.open();
 const usageUi = initUsage({ api, $, esc, ago, toast: (m, ms) => toast(m, ms) });
 const backgroundUi = initBackground({ api, $, esc, ago });
 const holdUi = initHold({ api, $, ago: (t) => ago(t), toast: (m, ms) => toast(m, ms) });
+initDictate({ toast: (m, ms) => toast(m, ms) });
+const readyUi = initReady({ api, esc, ago: (t) => ago(t), toast: (m, ms) => toast(m, ms) });
 $('#usage-btn').onclick = () => usageUi.open();
 const skillsUi = initSkills({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), openAgent: (id) => select(id) });
 $('#skills-btn').onclick = () => skillsUi.open();
@@ -1474,6 +1478,7 @@ function renderList() {
           <span class="caret">${open ? '▾' : '▸'}</span>
           ${g.shortcut ? `<span class="shortcut" data-rename="${esc(g.shortcut)}" title="Shortcut: type @${esc(g.shortcut)} to filter, or use it as the project when adding agents (click to rename)">${esc(g.shortcut)}</span>` : ''}
           <span class="pname">${esc(g.label)}</span>
+          ${g.shortcut ? `<span class="pready" data-ready-project="${esc(g.shortcut)}" title="Ready worktrees: a setup command for new agents' worktrees, and one kept ready">⚙</span>` : ''}
           <span class="pcounts">
             ${g.top <= 1 ? prioChip(g.top) : ''}
             ${g.waiting ? `<span class="pill attention" title="needs input">${g.waiting}</span>` : ''}
@@ -2923,6 +2928,7 @@ function renderDetail() {
           <dt>Head</dt><dd>${a.git?.head ? `<code>${esc(a.git.head.sha)}</code> ${esc(a.git.head.subject)}` : '—'}</dd>
           ${a.baseRef ? `<dt>Branched from</dt><dd><code>${esc(a.baseRef)}</code></dd>` : ''}
           ${a.worktree ? `<dt>Worktree of</dt><dd><code>${esc(a.sourceDir)}</code></dd>` : ''}
+          ${a.ready?.summary ? `<dt title="What was in its worktree before it started: copied from your checkout, cloned, or set up by the project's setup command (⚙ on the project)">Ready</dt><dd${a.ready.setup && !a.ready.setup.ok ? ' class="bad"' : ''}>${esc(a.ready.summary)}${a.ready.setup?.log ? ` · <span class="muted" title="${esc(a.ready.setup.tail ?? '')}">log: <code>${esc(a.ready.setup.log)}</code></span>` : ''}</dd>` : ''}
           ${a.laneInfo ? `<dt title="Its own ports and name ending, in its environment and instructions, so what it starts doesn't collide with another agent's. What it listens on now is in OS">Lane</dt><dd>ports <code>${a.laneInfo.first}–${a.laneInfo.last}</code> · names end with <code>${esc(a.laneInfo.suffix)}</code></dd>` : ''}
           ${noRepo(a) ? '' : `<dt>Repo memory</dt><dd><button class="link" data-act="memory" title="What agents learned working in this repo; every agent here gets it">View and edit</button></dd>`}
         </dl>
@@ -3252,6 +3258,7 @@ const term = {
     for (const tab of document.querySelectorAll('.term-tab[data-kind]')) tab.classList.toggle('active', tab.dataset.kind === this.kind);
     $('#browser-new').classList.toggle('active', this.kind === 'browser:new');
     $('#shell-new').disabled = !a?.workdir || a.status === 'preparing';
+    $('#preview-open').disabled = !a?.workdir || a.status === 'preparing';
     if (isBrowser(this.kind) && this.kind !== 'browser:new' && !a?.browsers?.some((t) => `browser:${t.n}` === this.kind)) {
       // Closed on another device, or a popup that closed itself: back to the page that opened it.
       const back = liveView.opener && a?.browsers?.find((t) => t.n === liveView.opener);
@@ -3379,10 +3386,14 @@ const term = {
   },
 
   async suggest(id) {
-    const urls = await api('GET', `/agents/${id}/local-urls`).catch(() => []);
+    const { listening = [], seen: urls = [] } = await api('GET', `/agents/${id}/preview`).catch(() => ({}));
     if (this.agentId !== id || this.kind !== 'browser:new') return;
-    $('#browser-suggest').innerHTML = urls.length
-      ? `<span class="muted">Seen in this agent's terminals:</span> ${urls.map((u) => `<button type="button" class="small" data-url="${esc(u)}">${esc(u)}</button>`).join(' ')}`
+    const buttons = (list) => list.map((u) => `<button type="button" class="small" data-url="${esc(u)}">${esc(u)}</button>`).join(' ');
+    $('#browser-suggest').innerHTML = listening.length || urls.length
+      ? [
+          listening.length ? `<span class="muted">Listening now:</span> ${listening.map((p) => `<button type="button" class="small" data-url="${esc(p.url)}" title="${esc(p.name ?? '')}${p.inLane ? ' · in its lane' : ''}">${esc(p.url)}</button>`).join(' ')}` : '',
+          urls.length ? `<span class="muted">Seen in this agent's terminals:</span> ${buttons(urls)}` : '',
+        ].filter(Boolean).join('<br>')
       : '<span class="muted">Type a port (5173) or an address (localhost:3000/app, example.com). Local addresses the agent prints, like a dev server\'s, show up here.</span>';
   },
 
@@ -3584,6 +3595,7 @@ $('.term-tabs').addEventListener('click', async (e) => {
     });
   }
   if (e.target.closest('#browser-new')) return term.open(id, 'browser:new');
+  if (e.target.closest('#preview-open')) return openPreview(id);
   const close = e.target.closest('[data-close]');
   if (close) {
     e.stopPropagation();
@@ -3621,6 +3633,24 @@ async function openPort(id, port) {
   select(id);
   await act(async () => {
     const tab = await api('POST', `/agents/${id}/browsers`, { url: `localhost:${port}`, mode: liveAvailable ? 'live' : 'lite' });
+    upsertBrowsers(id, tab.n, tab.url, tab.mode);
+    term.open(id, `browser:${tab.n}`);
+  });
+}
+const sameAddress = (a, b) => String(a).replace(/\/$/, '').replace('127.0.0.1', 'localhost') === String(b).replace(/\/$/, '').replace('127.0.0.1', 'localhost');
+/** Preview: what the agent runs now (what its session, shells or lane listen on) in a browser tab. */
+async function openPreview(id) {
+  await act(async () => {
+    const { listening, seen } = await api('GET', `/agents/${id}/preview`);
+    const url = listening[0]?.url ?? seen[0];
+    if (!url) {
+      term.open(id, 'browser:new');
+      const lane = agents.get(id)?.laneInfo;
+      return toast(`Nothing of this agent listens on a port yet. Start its dev server${lane ? ` (its ports are ${lane.first}–${lane.last}; PORT is ${lane.first})` : ''}, or ask the agent to.`, 6000);
+    }
+    const have = (agents.get(id)?.browsers ?? []).find((t) => sameAddress(t.url, url));
+    if (have) return term.open(id, `browser:${have.n}`);
+    const tab = await api('POST', `/agents/${id}/browsers`, { url, mode: liveAvailable ? 'live' : 'lite' });
     upsertBrowsers(id, tab.n, tab.url, tab.mode);
     term.open(id, `browser:${tab.n}`);
   });
@@ -4300,6 +4330,11 @@ document.addEventListener('click', (e) => {
 });
 
 $('#agent-list').addEventListener('click', (e) => {
+  const ready = e.target.closest('[data-ready-project]');
+  if (ready) {
+    e.stopPropagation();
+    return readyUi.open(ready.dataset.readyProject).catch((err) => toast(err.message, 5000));
+  }
   const rename = e.target.closest('[data-rename]');
   if (rename) {
     e.stopPropagation();

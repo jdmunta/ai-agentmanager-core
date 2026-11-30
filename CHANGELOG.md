@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.92.0 (2026-11-29)
+
+- **Ready worktrees:** a new agent's worktree is made ready before the agent starts, so it doesn't spend its first minutes on installs.
+  - Files your checkout's `.worktreeinclude` names, like `.env`, are copied in when git ignores them.
+  - `node_modules` is cloned from your checkout by copy-on-write when the lockfile matches. It takes a second and no extra disk.
+  - Each project can have a setup command (**⚙** on the project, or `agentmgr project setup cc "npm ci"`). If it fails, the agent starts anyway and is told.
+  - **Keep one worktree ready** sets up the next agent's worktree ahead of time, so it starts at once. It's off by default.
+  - The agent is told what is already installed, and its detail shows **Ready** with the setup log.
+- **▶ Preview:** one press opens what an agent is running in a browser tab, on the phone too. It finds the port the agent's session, shells or lane of ports listen on. The address box also lists what is **Listening now**.
+- **Speak instead of typing:** a 🎤 shows in the corner of the text box you're in. Your words go in where the cursor is, and you send them yourself. It uses the browser's own speech recognition, on the iPhone too.
+
 ## 1.91.0 (2026-11-29)
 
 - **What you approved is what merges.**

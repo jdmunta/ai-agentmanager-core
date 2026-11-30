@@ -2464,6 +2464,16 @@ table.eval-items tr.eval-na td { color: var(--muted); }
 /* Hold (hold.js): the switch by the connection light, and while on, a bar at the bottom of every view. */
 .hold-btn { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; cursor: pointer; }
 .hold-btn.on { color: #fff; background: var(--red); border-color: var(--red); font-weight: 600; }
+.pready { opacity: .45; font-size: 12px; padding: 0 2px; cursor: pointer; }
+.pready:hover, .project-head:focus-visible .pready { opacity: 1; }
+.ready-form { padding: 20px; display: flex; flex-direction: column; gap: 8px; }
+.ready-form input[name="setup"] { width: 100%; font-family: ui-monospace, Menlo, monospace; }
+.ready-form .actions { display: flex; justify-content: flex-end; }
+.dictate-mic { position: fixed; z-index: 1200; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); font-size: 14px; line-height: 26px; text-align: center; cursor: pointer; opacity: .85; }
+.dictate-mic:hover { opacity: 1; }
+.dictate-mic.listening { color: #fff; background: var(--red); border-color: var(--red); opacity: 1; animation: dictate-pulse 1.2s ease-in-out infinite; }
+@keyframes dictate-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .dictate-mic.listening { animation: none; } }
 .hold-banner { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 900; width: max-content; max-width: min(900px, calc(100vw - 32px)); box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--red); border-left-width: 4px; border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .hold-banner[hidden] { display: none; }
 /* Toasts above the bar, not under it. */

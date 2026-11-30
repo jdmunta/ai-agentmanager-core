@@ -1726,6 +1726,72 @@ test('Hold: one press holds what goes on by itself, a bar says so on every view 
   assert.equal((await api('GET', '/hold')).on, false);
 });
 
+test('Preview, the mic and ready worktrees: one press opens what an agent runs; a mic in the text box you are in; ⚙ on a project', { skip }, async () => {
+  const dir = path.join(fs.realpathSync(home), 'pv');
+  fs.mkdirSync(dir, { recursive: true });
+  await api('POST', '/projects', { shortcut: 'pv', dir });
+  const [a] = await api('POST', '/agents', { intents: ['Preview it'], dir });
+  let ag;
+  for (let i = 0; i < 100 && (ag = (await api('GET', '/agents')).find((v) => v.id === a.id))?.status !== 'running'; i++) await sleep(100);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`[...document.querySelectorAll('#detail-body button')].some((x) => x.textContent.trim() === 'Open terminal')`, 'Open terminal');
+  await js(`[...document.querySelectorAll('#detail-body button')].find((x) => x.textContent.trim() === 'Open terminal').click()`);
+  await until(`!document.querySelector('#term-wrap').hidden && !document.querySelector('#preview-open').disabled`, 'the agent open, Preview offered');
+  // Nothing listens yet: the address box, and why.
+  await js(`document.querySelector('#preview-open').click()`);
+  await until(`document.querySelector('#browser-new').classList.contains('active')`, 'the address box');
+  await until(`[...document.querySelectorAll('.toast')].some((t) => /Nothing of this agent listens on a port yet/.test(t.textContent))`, 'told why');
+  // A dev server in its lane: one press opens it, a second goes back to the same tab.
+  const http = await import('node:http');
+  const dev = http.createServer((q, r) => r.end('<title>dev</title>hello'));
+  await new Promise((r) => dev.listen(ag.laneInfo.first, '127.0.0.1', r));
+  try {
+    await js(`document.querySelector('#preview-open').click()`);
+    await until(`/\\/browser:\\d+$/.test(location.hash)`, 'a browser tab');
+    const now = async () => (await api('GET', '/agents')).find((v) => v.id === a.id);
+    const tabs = (await now()).browsers;
+    assert.deepEqual(tabs.map((t) => t.url.replace(/\/$/, '')), [`http://localhost:${ag.laneInfo.first}`]);
+    await js(`document.querySelector('.term-tab[data-kind="claude"]').click()`);
+    await js(`document.querySelector('#preview-open').click()`);
+    await until(`location.hash.endsWith('/browser:${tabs[0].n}')`, 'the same tab again');
+    assert.equal((await now()).browsers.length, 1);
+    // The address box offers it as listening now.
+    await js(`document.querySelector('#browser-new').click()`);
+    await until(`/Listening now:/.test(document.querySelector('#browser-suggest').textContent)`, 'listening now, suggested');
+  } finally {
+    dev.close();
+  }
+  // The mic: on the text box you are in (where this browser can hear), not in the terminal.
+  if (await js(`Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)`)) {
+    await until(`document.querySelector('#detail-body textarea.notes')`, "the agent's notes");
+    // A page without the window's focus gets no focus events; a person's tap gives it the focus.
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await js(`document.querySelector('#detail-body textarea.notes').focus()`);
+    await until(`!document.querySelector('.dictate-mic').hidden`, 'the mic by the notes', 10_000, `JSON.stringify({ active: document.activeElement?.tagName + '.' + document.activeElement?.className, style: document.querySelector('.dictate-mic').style.cssText, focus: document.hasFocus() })`);
+    assert.ok(await js(`(() => { const m = document.querySelector('.dictate-mic').getBoundingClientRect(), b = document.querySelector('#detail-body textarea.notes').getBoundingClientRect(); return m.right <= b.right + 1 && m.bottom <= b.bottom + 1 && m.left >= b.left - 1; })()`), await js(`JSON.stringify([document.querySelector('.dictate-mic').getBoundingClientRect(), document.querySelector('#detail-body textarea.notes').getBoundingClientRect()])`));
+    // Left for the terminal's own box: no mic there.
+    await js(`document.querySelector('.term-tab[data-kind="claude"]').click()`);
+    await until(`document.activeElement?.classList.contains('xterm-helper-textarea') || (document.querySelector('.xterm-helper-textarea').focus(), false)`, 'in the terminal');
+    await until(`document.querySelector('.dictate-mic').hidden`, 'not in the terminal');
+    await send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  }
+  // ⚙ on the project: its setup command and one kept ready.
+  await js(`location.hash = ''`);
+  const sc = 'pv';
+  const order = await js(`document.querySelector('#list-order').value`);
+  await js(`(() => { const o = document.querySelector('#list-order'); o.value = 'project'; o.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(`document.querySelector('[data-ready-project="pv"]')`, 'the ⚙ on its project');
+  await js(`document.querySelector('[data-ready-project="${sc}"]').click()`);
+  await until(`document.querySelector('.ready-dialog').open && document.querySelector('.ready-dialog input[name="setup"]')`, 'the ready dialog');
+  await js(`(() => { const f = document.querySelector('.ready-form'); f.setup.value = 'npm ci'; f.requestSubmit(); })()`);
+  await until(`!document.querySelector('.ready-dialog').open`, 'saved');
+  assert.equal((await api('GET', '/projects')).find((p) => p.shortcut === sc).setup, 'npm ci');
+  await js(`(() => { const o = document.querySelector('#list-order'); o.value = ${JSON.stringify(order)}; o.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await fetch(`${base}/api/projects/pv`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+  await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+});
+
 test('Your time in Results: a click of yours is counted, a script\'s is not; the agents\' time beside it', { skip }, async () => {
   // A click of an earlier test counts for a few seconds more (the browser's user activation).
   await until(`!navigator.userActivation.isActive`, 'no click of yours in the last seconds', 10_000);
