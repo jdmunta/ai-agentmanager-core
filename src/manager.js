@@ -2356,6 +2356,17 @@ export class AgentManager extends EventEmitter {
       fs.mkdirSync(leanDir(agent.id), { recursive: true });
       writableDir = [writableDir ?? [], fs.realpathSync(leanDir(agent.id))].flat();
     }
+    // The folders it is given besides its own (its brief, uploads…): trusted like its own folder, so
+    // Claude Code doesn't stop to ask about each one.
+    if (this.config.trustAgentFolders && engine.trust) {
+      for (const d of [writableDir ?? []].flat()) {
+        try {
+          engine.trust(d);
+        } catch (err) {
+          console.error(`[agentmgr] could not pre-trust ${d}: ${err.message}`);
+        }
+      }
+    }
     return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript() }) : [])], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
   }
 
@@ -5183,6 +5194,12 @@ export class AgentManager extends EventEmitter {
   answerPrompt(ref, key) {
     const agent = this.mustGet(ref);
     const keys = { esc: '\x1b', enter: '\r', up: '\x1b[A', down: '\x1b[B' };
+    // Claude Code's trust questions have no numbers: Yes is one down from the highlighted No, then Enter.
+    if (key === 'trust') {
+      this.write(agent.id, keys.down);
+      setTimeout(() => this.write(agent.id, keys.enter), 300);
+      return { ok: true };
+    }
     const data = keys[key] ?? (/^\d$/.test(key) ? key : null);
     if (!data) throw Object.assign(new Error('Unsupported key'), { status: 400 });
     // A yes to a permission prompt counts toward offering a rule for it in this repo.
