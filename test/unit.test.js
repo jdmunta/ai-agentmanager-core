@@ -9314,3 +9314,355 @@ test('answering a trust question: one down from No, then Enter', async () => {
   await new Promise((r) => setTimeout(r, 400));
   assert.deepEqual(writes, ['\x1b[B', '\r']);
 });
+
+test('vault: names like environment variables, values in the store, read only where allowed', async () => {
+  const { Vault, checkName, fileStore, keychainStore } = await import('../src/vault.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-vault-'));
+  const store = fileStore(path.join(dir, 'values.json'));
+  const logs = [];
+  const v = new Vault({ file: path.join(dir, 'vault.json'), store, log: (m) => logs.push(m) });
+  assert.equal(checkName('STRIPE_TEST_KEY'), 'STRIPE_TEST_KEY');
+  assert.throws(() => checkName('stripe key'), /environment variable/);
+  assert.throws(() => checkName('1KEY'), /environment variable/);
+  assert.throws(() => v.grant('API_KEY', { agent: 'a1' }), /no value yet/);
+  v.set('API_KEY', 's3cret "with" quotes');
+  assert.equal((fs.statSync(path.join(dir, 'values.json')).mode & 0o777).toString(8), '600');
+  assert.equal(JSON.stringify(v.list()).includes('s3cret'), false, 'the list never has values');
+  assert.throws(() => v.read('API_KEY', 'a1', 'p1'), /not allowed for this agent/);
+  v.grant('API_KEY', { agent: 'a1' });
+  assert.equal(v.read('API_KEY', 'a1', 'p1'), 's3cret "with" quotes');
+  assert.ok(v.list()[0].usedAt && logs.some((l) => /API_KEY read by agent a1/.test(l)));
+  assert.throws(() => v.read('API_KEY', 'a2', 'p1'), /not allowed/);
+  v.grant('API_KEY', { project: 'p1' });
+  assert.equal(v.read('API_KEY', 'a2', 'p1'), 's3cret "with" quotes', 'allowed for the whole project');
+  assert.deepEqual(v.envFor('a3', 'p1'), { API_KEY: 's3cret "with" quotes' });
+  assert.deepEqual(v.envFor('a3', 'p2'), {});
+  v.revoke('API_KEY', { project: 'p1' });
+  assert.throws(() => v.read('API_KEY', 'a2', 'p1'), /not allowed/);
+  // Kept across restarts; removing takes the value too.
+  const again = new Vault({ file: path.join(dir, 'vault.json'), store });
+  assert.equal(again.read('API_KEY', 'a1'), 's3cret "with" quotes');
+  again.remove('API_KEY');
+  assert.equal(store.get('API_KEY'), null);
+  assert.deepEqual(again.list(), []);
+
+  // The keychain gets the value on stdin, quoted, never on the command line.
+  const calls = [];
+  const kc = keychainStore((cmd, args, opts) => (calls.push([cmd, args, opts?.input]), Buffer.from('v\n')));
+  kc.set('TOKEN', 'a"b\\c');
+  assert.deepEqual(calls[0][1], ['-i']);
+  assert.equal(calls[0][2], 'add-generic-password -U -s agentmgr -a "TOKEN" -w "a\\"b\\\\c"\n');
+  assert.ok(!calls[0][1].join(' ').includes('a"b'));
+  assert.equal(kc.get('TOKEN'), 'v');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('share links: a tunnel per port, the link once it is up, ended by time, by hand or on shutdown', async () => {
+  const { Shares, tunnelUrl } = await import('../src/share.js');
+  const { EventEmitter } = await import('node:events');
+  assert.equal(tunnelUrl('INF |  https://calm-river-12.trycloudflare.com  |'), 'https://calm-river-12.trycloudflare.com');
+  assert.equal(tunnelUrl('https://example.com'), null);
+  const procs = [];
+  const fake = (args) => {
+    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false, args });
+    p.kill = () => ((p.killed = true), p.emit('exit', 0));
+    procs.push(p);
+    setTimeout(() => p.stderr.emit('data', `INF Your quick Tunnel has been created! Visit it at:\nINF |  https://t${procs.length}.trycloudflare.com  |\n`), 20);
+    setTimeout(() => p.stderr.emit('data', 'INF Registered tunnel connection connIndex=0\n'), 40);
+    return p;
+  };
+  const logs = [];
+  const sh = new Shares({ spawnTunnel: fake, log: (m) => logs.push(m) });
+  await assert.rejects(sh.create({ port: 'x' }), /Which port/);
+  const s = await sh.create({ agentId: 'a1', agentName: 'cart', port: 3000, minutes: 30 });
+  assert.equal(s.url, 'https://t1.trycloudflare.com');
+  assert.deepEqual(procs[0].args, ['tunnel', '--no-autoupdate', '--url', 'http://localhost:3000', '--http-host-header', 'localhost:3000']);
+  assert.equal(Date.parse(s.until) - Date.parse(s.at), 30 * 60_000);
+  assert.equal((await sh.create({ port: 3000 })).id, s.id, 'one link per port');
+  assert.deepEqual(sh.list('a1').map((x) => x.url), ['https://t1.trycloudflare.com']);
+  assert.equal('proc' in sh.list()[0], false);
+  sh.stop(s.id);
+  assert.ok(procs[0].killed);
+  assert.deepEqual(sh.list(), []);
+  await sh.create({ port: 4000 });
+  procs[1].emit('exit', 1); // cloudflared died on its own
+  assert.deepEqual(sh.list(), []);
+  await sh.create({ port: 5000 });
+  sh.close();
+  assert.ok(procs[2].killed);
+  assert.ok(logs.some((l) => /stopped \(Agent Manager stopped\)/.test(l)));
+  const failing = new Shares({ spawnTunnel: () => { const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} }); setTimeout(() => (p.stderr.emit('data', 'ERR failed to request quick Tunnel'), p.emit('exit', 1)), 10); return p; } });
+  await assert.rejects(failing.create({ port: 3000 }), /cloudflared stopped \(exit 1\): ERR failed to request quick Tunnel/);
+});
+
+test('talk: what a spoken line means, the status read aloud, and which choice is yes', async () => {
+  const { statusSpeech, talkIntent, yesKey } = await import('../src/talk.js');
+  assert.equal(talkIntent('What are you doing?'), 'status');
+  assert.equal(talkIntent('is it done'), 'status');
+  assert.equal(talkIntent('how is it going'), 'status');
+  assert.equal(talkIntent('yes', { waiting: true }), 'yes');
+  assert.equal(talkIntent('go ahead please', { waiting: true }), 'yes');
+  assert.equal(talkIntent('yes', { waiting: false }), 'tell', 'nothing to say yes to: sent as a message');
+  assert.equal(talkIntent('no thanks', { waiting: true }), 'no');
+  assert.equal(talkIntent('stop', { busy: true }), 'stop');
+  assert.equal(talkIntent('stop', { busy: false }), 'status', 'nothing to stop: say where it is');
+  assert.equal(talkIntent('add a test for the empty cart'), 'tell');
+  assert.equal(talkIntent('  '), 'nothing');
+  const v = { name: 'cart-fix', intent: 'Fix the cart total', status: 'running', runtime: { running: true, busy: true }, brief: { solution: 'Sum **numbers**, not strings', summary: { passed: 2, failed: 1, total: 4 } }, prs: [{ state: 'OPEN', checks: { state: 'passed' } }] };
+  assert.equal(statusSpeech(v), 'cart-fix is working. Its plan: Sum numbers, not strings. 2 of 4 checks passed, 1 failed. Its pull request is open, checks passed.');
+  const waiting = { name: 'x', intent: 'y', runtime: { running: true, attention: 'Permission prompt', prompt: { question: 'Run npm test?', choices: [{ key: '1', label: 'Yes' }, { key: '3', label: 'No' }] } }, brief: { results: { outcome: 'done', delivered: ['the fix'], notDone: ['docs'] } } };
+  assert.equal(statusSpeech(waiting), 'x is waiting for you: Run npm test? Say yes or no. It says the work is done: the fix. Not done: docs.');
+  assert.equal(yesKey(waiting.runtime.prompt), '1');
+  assert.equal(yesKey({ choices: [{ key: 'trust', label: 'Yes, add it' }, { key: 'esc', label: 'No, exit' }] }), 'trust');
+  assert.equal(yesKey({ choices: [{ key: '2', label: 'Allow once' }] }), '2');
+});
+
+test('look on a phone: the iOS Simulator and Android, through stand-ins for xcrun and adb', async () => {
+  const { deviceLook, devicePrompt, deviceTools, errorLines, parseStep, where } = await import('../src/look.js');
+  const png = Buffer.from('\x89PNG sim');
+  const calls = [];
+  const ios = async (cmd, args) => {
+    calls.push(args.join(' '));
+    if (args[1] === 'list') return Buffer.from('== Devices ==\n-- iOS 20.1 --\n    iPhone 17 (0A1B2C3D-0000-1111-2222-333344445555) (Booted) \n');
+    if (args[1] === 'io') return fs.writeFileSync(args.at(-1), png), Buffer.from('');
+    if (args[1] === 'spawn') return Buffer.from('Timestamp Ty Process\n2026-11-30 10:00:01 E Cart[123] Total is NaN\n2026-11-30 10:00:01 E SpringBoard[9] noise\n');
+    return Buffer.from('');
+  };
+  const r = await deviceLook({ device: 'ios', target: 'com.acme.Cart', steps: [parseStep('wait:10')], run: ios, tools: { ios: '/usr/bin/xcrun' } });
+  assert.equal(r.title, 'iPhone 17');
+  assert.ok(r.png.equals(png));
+  assert.ok(calls.includes('simctl launch booted com.acme.Cart'));
+  assert.deepEqual(r.errors.map((e) => e.text), ['2026-11-30 10:00:01 E Cart[123] Total is NaN', '2026-11-30 10:00:01 E SpringBoard[9] noise'], "the app's own errors first");
+  calls.length = 0;
+  await deviceLook({ device: 'ios', target: 'cart://basket', run: ios, tools: { ios: 'x' } });
+  assert.ok(calls.includes('simctl openurl booted cart://basket'), 'a link is opened, not launched');
+  await assert.rejects(deviceLook({ device: 'ios', run: async () => Buffer.from('== Devices ==\n'), tools: { ios: 'x' } }), /No simulator is running/);
+  await assert.rejects(deviceLook({ device: 'ios', tools: { ios: null } }), /comes with Xcode/);
+  await assert.rejects(deviceLook({ device: 'ios', steps: [parseStep('click:#x')], tools: { ios: 'x' } }), /only wait/);
+
+  const adbCalls = [];
+  const adb = async (cmd, args) => {
+    adbCalls.push(args.join(' '));
+    if (args[0] === 'devices') return Buffer.from('List of devices attached\nemulator-5554\tdevice\n\n');
+    if (args[0] === 'exec-out') return png;
+    if (args[0] === 'logcat' && args[1] === '-d') return Buffer.from('--------- beginning of main\n11-30 10:00 E AndroidRuntime: FATAL EXCEPTION in com.acme.cart\n');
+    if (args.includes('getprop')) return Buffer.from('Pixel 9\n');
+    return Buffer.from('');
+  };
+  const ar = await deviceLook({ device: 'android', target: 'com.acme.cart', run: adb, tools: { android: '/x/adb' } });
+  assert.equal(ar.title, 'Pixel 9');
+  assert.ok(adbCalls.includes('shell monkey -p com.acme.cart -c android.intent.category.LAUNCHER 1'));
+  assert.ok(adbCalls.indexOf('logcat -c') < adbCalls.indexOf('shell monkey -p com.acme.cart -c android.intent.category.LAUNCHER 1'), 'old errors cleared first');
+  assert.match(ar.errors[0].text, /FATAL EXCEPTION/);
+  await assert.rejects(deviceLook({ device: 'android', run: async () => Buffer.from('List of devices attached\n\n'), tools: { android: 'x' } }), /No Android emulator/);
+
+  assert.deepEqual(deviceTools({ adbBin: '/a/adb' }, () => false), { ios: null, android: '/a/adb' });
+  assert.match(devicePrompt({ ios: 'x', android: null }), /an iOS app.*agentmgr look --ios <bundle id or deep link>/);
+  assert.doesNotMatch(devicePrompt({ ios: 'x', android: null }), /android/i);
+  assert.equal(where({ device: 'ios', asked: 'com.acme.Cart', url: 'com.acme.Cart' }), 'iOS Simulator · com.acme.Cart');
+  assert.equal(where({ url: 'http://localhost:3000/cart' }), '/cart');
+  assert.deepEqual(errorLines(''), []);
+
+  const { Looks } = await import('../src/look.js');
+  const agent = { id: 'ag3' };
+  const looks = new Looks({ manager: { mustGet: () => agent, patch: (id, p) => Object.assign(agent, p) }, takeDevice: async ({ device, target }) => ({ png, title: 'iPhone 17', url: target, status: null, errors: [], failed: [], text: '', stepError: null, ms: 1 }) });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-devlook-'));
+  looks.dir = () => tmp;
+  await assert.rejects(looks.look('ag3', { device: 'watch' }), /ios or android/);
+  const e = await looks.look('ag3', { device: 'ios', url: 'com.acme.Cart', label: 'basket', before: true });
+  assert.deepEqual([e.file, e.device, e.phone, e.asked], ['1-basket-before-ios.png', 'ios', true, 'com.acme.Cart']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('Slack: a mention starts an agent in a project, a reply in its thread talks to it, its questions come back; only the people listed', async () => {
+  const { Slackbot, fromSlack, parseStart } = await import('../src/slackbot.js');
+  const http = await import('node:http');
+  const { WebSocketServer } = await import('ws');
+  assert.deepEqual(parseStart('<@U0APP> cc: fix the login bug', ['cc']), { project: 'cc', intent: 'fix the login bug' });
+  assert.deepEqual(parseStart('@cc fix it', ['cc']), { project: 'cc', intent: 'fix it' });
+  assert.deepEqual(parseStart('note: this is not a project', ['cc']), { project: null, intent: 'note: this is not a project' });
+  assert.equal(fromSlack('see <https://x.dev/a|x.dev> &amp; a &lt;b&gt;'), 'see https://x.dev/a & a <b>');
+
+  const posts = [];
+  const wss = new WebSocketServer({ port: 0 });
+  await new Promise((r) => wss.once('listening', r));
+  const acks = [];
+  let sock;
+  wss.on('connection', (ws) => {
+    sock = ws;
+    ws.on('message', (d) => acks.push(JSON.parse(String(d)).envelope_id));
+  });
+  const srv = http.createServer((q, r) => {
+    let body = '';
+    q.on('data', (c) => (body += c)).on('end', () => {
+      const m = q.url.split('/').pop();
+      r.setHeader('content-type', 'application/json');
+      if (m === 'auth.test') return r.end(JSON.stringify({ ok: true, team: 'Acme', user_id: 'UBOT' }));
+      if (m === 'apps.connections.open') return r.end(JSON.stringify({ ok: q.headers.authorization === 'Bearer xapp-1', url: `ws://127.0.0.1:${wss.address().port}` }));
+      if (m === 'chat.postMessage') return posts.push(JSON.parse(body)), r.end('{"ok":true}');
+      r.end('{"ok":false,"error":"unknown_method"}');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-'));
+  const agents = new Map();
+  const said = [];
+  const manager = {
+    store: { get: (id) => agents.get(id) },
+    listProjects: () => [{ shortcut: 'cc' }, { shortcut: 'web' }],
+    createMany: ([intent], opts) => {
+      const a = { id: `a${agents.size + 1}`, name: `agent-${agents.size + 1}`, intent, project: opts.project, startedBy: opts.startedBy, runtime: { running: true, busy: true }, questions: [], prs: [] };
+      agents.set(a.id, a);
+      return [a];
+    },
+    view: (a) => a,
+    talk: (id, text) => (said.push([id, text]), { say: `Sent to ${agents.get(id).name}.` }),
+  };
+  const bot = new Slackbot({ manager, file: path.join(dir, 'slackbot.json'), api: `http://127.0.0.1:${srv.address().port}`, pollMs: 50 });
+  assert.throws(() => bot.change({ appToken: 'nope' }), /starts with xapp-/);
+  assert.throws(() => bot.change({ appToken: 'xapp-1', botToken: 'xoxb-1', enabled: true }), /at least one Slack person/);
+  assert.throws(() => bot.change({ users: 'bob' }), /member ID/);
+  const v = bot.change({ appToken: 'xapp-1', botToken: 'xoxb-1', users: 'U01', project: 'web', enabled: true });
+  assert.equal(v.appToken, 'xapp-…pp-1');
+  assert.ok(!JSON.stringify(v).includes('xoxb-1'), 'tokens are masked');
+  const wait = async (fn, ms = 3000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
+  await wait(() => sock && bot.view().connected);
+  const event = (e, id = `E${Math.random()}`) => sock.send(JSON.stringify({ type: 'events_api', envelope_id: id, payload: { event: e } }));
+
+  event({ type: 'app_mention', user: 'U09', channel: 'C1', ts: '1.0', text: '<@UBOT> cc: delete prod' }, 'env-1');
+  await wait(() => posts.length === 1);
+  assert.match(posts[0].text, /Only the people set up/);
+  assert.equal(agents.size, 0);
+  assert.ok(acks.includes('env-1'), 'every event is acknowledged');
+
+  event({ type: 'app_mention', user: 'U01', channel: 'C1', ts: '2.0', text: '<@UBOT> cc: fix the login bug' });
+  await wait(() => posts.length === 2);
+  assert.deepEqual([...agents.values()].map((a) => [a.project, a.intent, a.startedBy]), [['cc', 'fix the login bug', 'slack']]);
+  assert.deepEqual([posts[1].channel, posts[1].thread_ts], ['C1', '2.0']);
+  assert.match(posts[1].text, /Started \*agent-1\* in cc/);
+
+  event({ type: 'app_mention', user: 'U01', channel: 'C1', ts: '3.0', text: '<@UBOT> tidy the README' });
+  await wait(() => posts.length === 3);
+  assert.equal(agents.get('a2').project, 'web', 'no project named: the default one');
+
+  event({ type: 'message', user: 'U01', channel: 'C1', ts: '2.5', thread_ts: '2.0', text: 'add a test for &lt;SSO&gt;' });
+  await wait(() => posts.length === 4);
+  assert.deepEqual(said, [['a1', 'add a test for <SSO>']]);
+  assert.equal(posts[3].thread_ts, '2.0');
+  event({ type: 'message', user: 'U01', channel: 'C1', ts: '9.0', text: 'just chatting' });
+  event({ type: 'message', bot_id: 'B1', channel: 'C1', ts: '9.1', thread_ts: '2.0', text: 'my own post' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(said.length, 1, 'not in a thread of an agent, or a bot: ignored');
+
+  // A question from the agent comes back to its thread, once.
+  const a1 = agents.get('a1');
+  Object.assign(a1, { runtime: { running: true, attention: 'Permission prompt', prompt: { question: 'Run npm test?', choices: [{ key: '1', label: 'Yes' }] } } });
+  await wait(() => posts.some((p) => p.thread_ts === '2.0' && /waiting for you: Run npm test\? Say yes or no/.test(p.text)));
+  const n = posts.length;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(posts.length, n, 'said once');
+
+  // Kept across a restart: the thread still reaches its agent.
+  bot.stop();
+  const again = new Slackbot({ manager, file: path.join(dir, 'slackbot.json'), api: `http://127.0.0.1:${srv.address().port}`, pollMs: 50 });
+  await wait(() => again.view().connected);
+  event({ type: 'message', user: 'U01', channel: 'C1', ts: '4.0', thread_ts: '2.0', text: 'status?' });
+  await wait(() => said.length === 2);
+  again.stop();
+  wss.close();
+  srv.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('network limits: hosts cleaned, and Claude Code sandbox settings with Agent Manager and the lane always reachable', async () => {
+  const { cleanNetwork, sandboxFor } = await import('../src/netlimit.js');
+  const claudeEngine = (await import('../src/engines/claude.js')).default;
+  assert.deepEqual(cleanNetwork({ allow: 'https://GitHub.com/x, registry.npmjs.org *.pypi.org', strict: 1 }), { allow: ['github.com', 'registry.npmjs.org', '*.pypi.org'], strict: true });
+  assert.equal(cleanNetwork({ allow: '  ' }), null);
+  assert.equal(cleanNetwork('off'), null);
+  assert.throws(() => cleanNetwork({ allow: 'github.com bad!' }), /Not a host: bad!/);
+  assert.equal(sandboxFor(null, { port: 4700 }), null);
+  const sb = sandboxFor({ allow: ['github.com'], strict: true }, { port: 4700, lane: { first: 21000, last: 21001 } });
+  assert.deepEqual(sb, { enabled: true, network: { allowedDomains: ['github.com', '127.0.0.1:4700', 'localhost:4700', 'localhost:21000', '127.0.0.1:21000', 'localhost:21001', '127.0.0.1:21001'], allowLocalBinding: true, strictAllowlist: true } });
+  assert.equal('strictAllowlist' in sandboxFor({ allow: ['github.com'] }, { port: 1 }).network, false);
+  const args = claudeEngine.settingsArgs({}, { sandbox: sb });
+  assert.equal(args[0], '--settings');
+  assert.deepEqual(JSON.parse(args[1]).sandbox, sb);
+});
+
+test('cloud runs: the workflow (valid, inputs never pasted into a script), setup, start, follow, collect and continue, through a stand-in gh', async () => {
+  const { Cloud, WORKFLOW, githubSlug, workflowYaml } = await import('../src/cloud.js');
+  const YAML = (await import('yaml')).default;
+  assert.equal(githubSlug('git@github.com:acme/web.git'), 'acme/web');
+  assert.equal(githubSlug('https://github.com/acme/web'), 'acme/web');
+  assert.equal(githubSlug('https://gitlab.com/acme/web'), null);
+  const wf = YAML.parse(workflowYaml());
+  assert.deepEqual(Object.keys(wf.on), ['workflow_dispatch']);
+  assert.equal(wf['run-name'], 'agentmgr ${{ inputs.run_id }}');
+  for (const step of wf.jobs.agent.steps) if (step.run) assert.doesNotMatch(step.run, /\$\{\{/, `no expression inside a script: ${step.name}`);
+  assert.equal(wf.jobs.agent.env.INTENT, '${{ inputs.intent }}');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-cloud-'));
+  const calls = [];
+  let runState = { status: 'in_progress', conclusion: null };
+  let workflowThere = false;
+  const run = async (cmd, args, opts = {}) => {
+    calls.push([args.join(' '), opts.input ?? null]);
+    const a = args.join(' ');
+    if (cmd === 'git') return 'git@github.com:acme/web.git\n';
+    if (a.startsWith(`api repos/acme/web/contents/${WORKFLOW}`)) { if (!workflowThere) throw new Error('404'); return 'sha'; }
+    if (a.startsWith('secret list')) return 'CLAUDE_CODE_OAUTH_TOKEN\n';
+    if (a === 'api repos/acme/web --jq .default_branch') return 'main\n';
+    if (a.startsWith('api repos/acme/web/git/ref/heads/main')) return 'abc\n';
+    if (a.startsWith('pr create')) return 'https://github.com/acme/web/pull/5\n';
+    if (a.startsWith('run list')) return JSON.stringify([{ databaseId: 77, displayTitle: `agentmgr ${started.id}`, url: 'https://github.com/acme/web/actions/runs/77', ...runState }]);
+    if (a.startsWith('run download')) {
+      const out = args[args.indexOf('-D') + 1];
+      fs.writeFileSync(path.join(out, 'BRIEF.md'), '## Problem\nx\n## Results\nOutcome: done\n- Delivered: the fix\n');
+      fs.writeFileSync(path.join(out, 'result.txt'), 'https://github.com/acme/web/pull/9\n');
+      return '';
+    }
+    if (a.startsWith('pr list')) return JSON.stringify([{ url: 'https://github.com/acme/web/pull/9', state: 'OPEN' }]);
+    return '';
+  };
+  const created = [];
+  const manager = { resolveProject: (ref) => (ref === 'web' ? { shortcut: 'web', dir: '/w' } : null), createMany: ([intent], opts) => (created.push([intent, opts]), [{ id: 'loc1', name: opts.name }]) };
+  let started;
+  const notified = [];
+  const cloud = new Cloud({ manager, run, gh: 'gh', token: () => 'sk-ant-oat-tok', file: path.join(dir, 'cloud.json'), pollMs: 1e9, notify: (r) => notified.push(r.id) });
+  await assert.rejects(cloud.start('web', 'fix it'), /Set up cloud runs/);
+  const st = await cloud.setup('web');
+  const secretCall = calls.find((c) => c[0].startsWith('secret set'));
+  assert.deepEqual(secretCall, ['secret set CLAUDE_CODE_OAUTH_TOKEN -R acme/web', 'sk-ant-oat-tok'], 'the token goes on stdin, not the command line');
+  assert.ok(calls.some((c) => c[0].startsWith(`api -X PUT repos/acme/web/contents/${WORKFLOW}`) && c[0].includes('branch=agentmgr/add-cloud-workflow')));
+  assert.equal(st.setupPr, 'https://github.com/acme/web/pull/5');
+  await assert.rejects(cloud.start('web', 'fix it'), /Merge the setup pull request first/);
+  workflowThere = true;
+  assert.equal((await cloud.status('web')).ready, true);
+  await assert.rejects(cloud.start('web', '  '), /What should/);
+  started = await cloud.start('web', 'Fix the cart total; "quotes" and $(rm -rf /) stay text', { base: 'dev' });
+  assert.match(started.id, /^[a-f0-9]{10}$/);
+  const dispatch = calls.find((c) => c[0].startsWith('workflow run'))[0];
+  assert.ok(dispatch.includes(`-f run_id=${started.id}`) && dispatch.includes('-f base=dev'));
+  await cloud.follow();
+  assert.deepEqual([cloud.list()[0].status, cloud.list()[0].runId], ['in_progress', 77]);
+  assert.throws(() => cloud.continueHere(started.id), /not finished/);
+  runState = { status: 'completed', conclusion: 'success' };
+  await cloud.follow();
+  const r = cloud.list()[0];
+  assert.deepEqual([r.status, r.outcome, r.pr], ['completed', 'done', 'https://github.com/acme/web/pull/9']);
+  assert.match(r.brief, /Delivered: the fix/);
+  assert.deepEqual(notified, [started.id]);
+  const a = cloud.continueHere(started.id);
+  assert.equal(a.name, `cloud-${started.id}`);
+  assert.match(created[0][0], new RegExp(`git fetch origin agentmgr/cloud-${started.id}[\\s\\S]*Delivered: the fix`));
+  assert.equal(created[0][1].project, 'web');
+  assert.equal(cloud.seen(started.id).seen, true);
+  // Kept across restarts.
+  const again = new Cloud({ manager, run, token: () => '', file: path.join(dir, 'cloud.json'), pollMs: 1e9 });
+  assert.equal(again.list()[0].continuedBy, 'loc1');
+  await assert.rejects(again.setup('web'), /Claude token first/);
+  cloud.close();
+  again.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

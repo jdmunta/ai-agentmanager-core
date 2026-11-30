@@ -84,6 +84,8 @@
             <button role="menuitem" id="usage-btn" title="What is used and left of each engine's plan limits (Claude Code's 5-hour session and week, Codex's), and when they reset">Usage…</button>
             <button role="menuitem" id="skills-btn" title="Skills: the Agent Skills Claude Code has here (yours and each project's), which agents used them, and adding more from a repository">Skills…</button>
             <button role="menuitem" id="settings-btn">Settings…</button>
+            <button role="menuitem" id="cloud-btn" title="Agents on GitHub Actions, so work goes on while this computer is off">Cloud runs…</button>
+            <button role="menuitem" id="vault-btn" title="Keys and tokens agents asked for and you gave: who may read each, and when it was last read">Secrets…</button>
             <button role="menuitem" id="worklog-btn" title="What your agents got done: pull requests, bugs fixed, issues filed; kept in a spreadsheet for reviews">Work record…</button>
             <button role="menuitem" id="files-btn" data-open-files title="This computer's folders: send it a file from this device (a photo, a document), or fetch one from it (a log, a build)">Files on this computer…</button>
             <button role="menuitem" id="cleanup-btn" title="Close agents idle for a while, and delete old closed ones">Clean up…</button>
@@ -167,6 +169,8 @@
               <span id="browser-tabs" class="term-tabs"></span>
               <button class="term-tab term-add" id="browser-new" title="View a page as this machine sees it (a dev server on localhost, or any address), from any device">+ Browser</button>
               <button class="term-tab term-add" id="preview-open" title="Open what this agent is running (the dev server its session, shells or lane of ports listen on) in a browser tab, from any device">▶ Preview</button>
+              <button class="term-tab term-add" id="talk-open" title="Talk with this agent out loud: ask how it's going, say yes or no to what it waits on, stop it, or tell it what to do">🎙 Talk</button>
+              <button class="term-tab term-add" id="share-open" title="A public link to one of this agent's pages, for a teammate or a client, for a set time">🔗 Share</button>
             </div>
             <span id="term-title"></span>
             <span class="spacer"></span>
@@ -725,6 +729,7 @@
           <label class="check"><input type="checkbox" name="includeIntent" /> include the intent text in the message</label>
           <label class="check"><input type="checkbox" name="enabled" /> <b>Alerts on</b></label>
         </fieldset>
+        <fieldset id="slackbot-box" class="slackbot-box"></fieldset>
         <div id="alerts-recent" class="hint"></div>
         <p id="alerts-error" class="error" hidden></p>
         <div class="dialog-actions">

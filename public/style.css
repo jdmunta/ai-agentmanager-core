@@ -2497,3 +2497,38 @@ body.held .toast { bottom: 76px; }
 .look-pair figure { margin: 0; min-width: 0; }
 .look-pair img { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; display: block; background: #fff; }
 .look-pair figcaption { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* Secrets (vault.js): the list and the add row; the value box in an agent's ask. */
+.vault-dialog { width: min(560px, calc(100vw - 32px)); }
+.vault-list { list-style: none; margin: 8px 0; padding: 0; }
+.vault-list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.vault-list li > .hint { grid-column: 1; }
+.vault-list li > button { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.vault-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.vault-add input { flex: 1 1 140px; min-width: 0; }
+.secret-value { display: block; margin: 6px 0; font-size: 13px; }
+.secret-value input { width: 100%; box-sizing: border-box; }
+
+/* Share a link (share.js): the links made, and the row to make one. */
+.share-dialog { width: min(600px, calc(100vw - 32px)); }
+.share-list { list-style: none; margin: 8px 0; padding: 0; font-size: 13px; }
+.share-list li { padding: 6px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.share-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 10px 0; }
+.share-new select, .share-new input { max-width: 100%; }
+
+/* 🎙 Talk (talk.js): a sheet at the bottom with the conversation so far. */
+.talk-panel { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(460px, calc(100vw - 32px)); max-height: 50vh; display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); z-index: 60; font-size: 14px; }
+.talk-head { display: flex; align-items: center; gap: 8px; }
+.talk-head button { margin-left: auto; }
+.talk-lines { overflow-y: auto; min-height: 40px; }
+.talk-lines p { margin: 4px 0; padding: 6px 10px; border-radius: 10px; max-width: 85%; overflow-wrap: anywhere; }
+.talk-me { margin-left: auto !important; background: var(--accent-soft, rgba(120, 130, 250, 0.15)); }
+.talk-agent { background: var(--chip, rgba(127, 127, 127, 0.12)); }
+
+/* Cloud runs (cloud.js): the setup line, the request and the runs. */
+.cloud-dialog { width: min(620px, calc(100vw - 32px)); }
+.cloud-form textarea, .cloud-form select { width: 100%; box-sizing: border-box; }
+.cloud-runs { list-style: none; margin: 8px 0; padding: 0; }
+.cloud-runs li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.cloud-intent { margin: 2px 0; }
+.cloud-status { margin: 6px 0; }

@@ -87,7 +87,7 @@ const api = async (method, route, body) => (await fetch(`${base}/api${route}`, {
 // The daemon on `port`, waited for until it answers (started again by a test that restarts it).
 async function startDaemon(port) {
   daemon = spawn(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'serve'], {
-    env: { ...process.env, AGENTMGR_HOME: home, AGENTMGR_PORT: String(port), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', AGENTMGR_NO_GH: '1', AGENTMGR_CLIPBOARD_FILE: path.join(home, 'clipboard.txt'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), AGENTMGR_CLAUDE_DESKTOP_DIR: path.join(home, 'claude-desktop'), FAKE_CLAUDE_LOG: path.join(home, 'fake.log') },
+    env: { ...process.env, AGENTMGR_HOME: home, AGENTMGR_PORT: String(port), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', AGENTMGR_NO_GH: '1', AGENTMGR_SECRETS_FILE: path.join(home, 'secret-values.json'), AGENTMGR_CLIPBOARD_FILE: path.join(home, 'clipboard.txt'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), AGENTMGR_CLAUDE_DESKTOP_DIR: path.join(home, 'claude-desktop'), FAKE_CLAUDE_LOG: path.join(home, 'fake.log') },
     stdio: 'ignore',
   });
   for (let i = 0; i < 100; i++) {
@@ -2602,6 +2602,40 @@ test('1.72 on a phone: Why on a review line, Try this path, the guess, and Glanc
 });
 
 // Last: it restarts the daemon.
+test('the new screens: a secret asked for in the inbox, Secrets, Cloud runs, Share, Talk, Slack in Alerts, network limits on a project', { skip }, async () => {
+  const [a] = await api('POST', '/agents', { intents: ['Needs a key'], start: false });
+  await fetch(`${base}/api/agents/${a.id}/secrets/request`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', 'x-agentmgr-agent': a.id }, body: JSON.stringify({ name: 'PAY_KEY', why: 'the payment tests' }) });
+  await js(`document.querySelector('[data-tab="inbox"], #tab-inbox, [data-view="inbox"]')?.click()`);
+  await until(`document.querySelector('[data-need="secret:${a.id}:PAY_KEY"]')`, 'the ask in the inbox');
+  const card = `document.querySelector('[data-need="secret:${a.id}:PAY_KEY"]')`;
+  assert.match(await js(`${card}.textContent.replace(/\\s+/g, ' ')`), /Asks for the secret PAY_KEY.*For: the payment tests/);
+  await js(`${card}.querySelector('[data-ib="secret-agent"]').click()`);
+  await until(`/Type the value of PAY_KEY first/.test(document.body.textContent)`, 'a value is needed first');
+  // Typed and pressed together: the inbox may redraw in between otherwise.
+  await js(`(() => { const c = ${card}; c.querySelector('[data-secret-value]').value = 'pk_test_9'; c.querySelector('[data-ib="secret-agent"]').click(); })()`);
+  await until(`!${card}`, 'answered: gone');
+  assert.ok((await api('GET', '/vault')).secrets.some((x) => x.name === 'PAY_KEY' && x.agents.includes(a.id)));
+  // Secrets in the menu: listed without the value.
+  await js(`document.querySelector('#vault-btn').click()`);
+  await until(`document.querySelector('.vault-dialog')?.open && /PAY_KEY/.test(document.querySelector('.vault-list')?.textContent ?? '')`, 'Secrets');
+  assert.equal(await js(`document.querySelector('.vault-dialog').textContent.includes('pk_test_9')`), false);
+  await js(`document.querySelector('.vault-dialog [data-vault-close]').click()`);
+  // Cloud runs.
+  await js(`document.querySelector('#cloud-btn').click()`);
+  await until(`document.querySelector('.cloud-dialog')?.open && /Cloud runs/.test(document.querySelector('.cloud-dialog').textContent)`, 'Cloud runs');
+  assert.equal(await js(`document.querySelector('.cloud-dialog [data-cloud-run]').disabled`), true, 'nothing to start before a project is set up');
+  await js(`document.querySelector('.cloud-dialog [data-cloud-close]').click()`);
+  // Slack in Alerts.
+  await js(`document.querySelector('#alerts-btn').click()`);
+  await until(`/Start and talk to agents from Slack/.test(document.querySelector('#slackbot-box')?.textContent ?? '')`, 'Slack in Alerts');
+  await js(`document.querySelector('#alerts-close').click()`);
+  // Share and Talk on the terminal bar.
+  assert.ok(await js(`Boolean(document.querySelector('#share-open') && document.querySelector('#talk-open'))`));
+  await api('DELETE', '/vault/PAY_KEY');
+  await api('DELETE', `/agents/${a.id}`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('About: Restart asks first, and the engines are listed with their versions', { skip }, async () => {
   await js(`document.querySelector('#about-btn').click()`);
   await until(`document.querySelector('#about-dialog').open && document.querySelector('#about-engines')`, 'About open');

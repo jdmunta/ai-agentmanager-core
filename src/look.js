@@ -7,7 +7,7 @@
 // --before and the same label as a later one makes a before/after pair. They show in Proof, count
 // in the scorecard as taken by the app (not the agent's word), and go into the pull request only
 // when the person asks (Add to the pull request).
-import { spawn } from 'node:child_process';
+import { execFile as execFileCb, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,11 @@ const TEXT_CHARS = 1200;
 const VIEWPORTS = { desktop: { width: 1280, height: 800, mobile: false, deviceScaleFactor: 1 }, phone: { width: 390, height: 844, mobile: true, deviceScaleFactor: 2 } };
 const err = (status, message) => Object.assign(new Error(message), { status });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** For an iOS or Android app, when a simulator or adb is here. */
+export const devicePrompt = (tools) =>
+  `For a change to a${tools.ios && tools.android ? 'n iOS or Android' : tools.ios ? 'n iOS' : 'n Android'} app, look at it the same way: start it in the ${[tools.ios && 'iOS Simulator', tools.android && 'Android emulator'].filter(Boolean).join(' or ')} and run ` +
+  `${[tools.ios && '`agentmgr look --ios <bundle id or deep link>`', tools.android && '`agentmgr look --android <package or deep link>`'].filter(Boolean).join(' or ')} (with --before and --label as for pages): it opens the app, saves a screenshot and prints the errors the system logged.`;
 
 export const lookPrompt = () =>
   'When your change affects what a person sees in a browser (a page, a component, styles, how a web app behaves), check it yourself in a real ' +
@@ -182,6 +187,63 @@ export async function lookAt({ url, steps = [], phone = false, full = false, con
   }
 }
 
+// Phones: the iOS Simulator (xcrun simctl) and an Android emulator or device (adb), when installed.
+// The app (a bundle id or package) or a link is opened first; then a screenshot and the errors
+// the system logged meanwhile. Steps other than wait: aren't offered there.
+const execBuf = (cmd, args, timeout = 30_000) =>
+  new Promise((resolve, reject) => execFileCb(cmd, args, { timeout, encoding: 'buffer', maxBuffer: 64 << 20 }, (e, out, errOut) => (e ? reject(new Error(`${path.basename(cmd)} ${args.slice(0, 3).join(' ')}: ${String(errOut || e.message).trim().split('\n').pop()}`)) : resolve(out))));
+
+export function deviceTools(config = {}, exists = fs.existsSync) {
+  const onPath = (name) => [...(process.env.PATH ?? '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), 'Library/Android/sdk/platform-tools')].map((d) => d && path.join(d, name)).find((p) => p && exists(p)) ?? null;
+  const xcrun = config.xcrunBin ?? (process.platform === 'darwin' && exists('/Applications/Xcode.app') ? onPath('xcrun') : null);
+  return { ios: xcrun, android: config.adbBin ?? onPath('adb') };
+}
+
+export async function deviceLook({ device, target = '', steps = [], config = {}, run = execBuf, tools = deviceTools(config) }) {
+  const started = Date.now();
+  const bad = steps.find((s) => s.kind !== 'wait');
+  if (bad) throw err(400, `On a ${device === 'ios' ? 'simulator' : 'phone'} only wait:<ms> steps are offered, not ${bad.kind}`);
+  const t = String(target ?? '').trim();
+  let png;
+  let logs = '';
+  if (device === 'ios') {
+    const x = tools.ios;
+    if (!x) throw err(501, 'No iOS Simulator here (it comes with Xcode)');
+    const booted = String(await run(x, ['simctl', 'list', 'devices', 'booted'])).match(/^\s+(.+?) \(([0-9A-F-]{36})\) \(Booted\)/m);
+    if (!booted) throw err(409, 'No simulator is running: start one (open -a Simulator) and your app in it');
+    if (/^[a-z][\w+.-]*:/i.test(t)) await run(x, ['simctl', 'openurl', 'booted', t]);
+    else if (t) await run(x, ['simctl', 'launch', 'booted', t]);
+    for (const s of steps) await sleep(s.ms);
+    await sleep(t ? 1500 : 200);
+    const file = path.join(os.tmpdir(), `agentmgr-sim-${process.pid}-${Date.now()}.png`);
+    await run(x, ['simctl', 'io', 'booted', 'screenshot', file]);
+    png = fs.readFileSync(file);
+    fs.rmSync(file, { force: true });
+    logs = String(await run(x, ['simctl', 'spawn', 'booted', 'log', 'show', '--style', 'compact', '--last', `${Math.ceil((Date.now() - started) / 1000) + 5}s`, '--predicate', 'messageType == error']).catch(() => ''));
+    return { png, title: booted[1], url: t || 'simulator', status: null, errors: errorLines(logs, t), failed: [], text: '', stepError: null, ms: Date.now() - started };
+  }
+  const a = tools.android;
+  if (!a) throw err(501, 'No adb here (Android platform tools)');
+  const devices = String(await run(a, ['devices'])).split('\n').slice(1).filter((l) => /\tdevice$/.test(l));
+  if (!devices.length) throw err(409, 'No Android emulator or phone is connected: start one, and your app in it');
+  await run(a, ['logcat', '-c']).catch(() => {});
+  if (/^[a-z][\w+.-]*:/i.test(t)) await run(a, ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', t]);
+  else if (t) await run(a, ['shell', 'monkey', '-p', t, '-c', 'android.intent.category.LAUNCHER', '1']);
+  for (const s of steps) await sleep(s.ms);
+  await sleep(t ? 1500 : 200);
+  png = Buffer.from(await run(a, ['exec-out', 'screencap', '-p']));
+  logs = String(await run(a, ['logcat', '-d', '-t', '300', '*:E']).catch(() => ''));
+  const model = String(await run(a, ['shell', 'getprop', 'ro.product.model']).catch(() => 'Android')).trim();
+  return { png, title: model, url: t || 'android', status: null, errors: errorLines(logs, t), failed: [], text: '', stepError: null, ms: Date.now() - started };
+}
+
+/** The error lines worth showing: the app's own first when it is named, at most 30. */
+export function errorLines(logs, app = '') {
+  const lines = String(logs).split('\n').map((l) => l.trim()).filter((l) => l && !/^(Timestamp|-+ beginning of|Filtering the log)/.test(l));
+  const own = app && !/:/.test(app) ? lines.filter((l) => l.includes(app.split('.').pop())) : [];
+  return [...new Set([...own, ...lines])].slice(0, 30).map((text) => ({ type: 'log', text: text.slice(0, 400) }));
+}
+
 const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 
 /** The agent record's summary of its looks, for the list, Proof and the scorecard. */
@@ -211,6 +273,9 @@ export function lookFacts(s) {
   return [`the agent looked at its pages in a real browser (screenshots taken by the app): ${s.count} screenshot${s.count === 1 ? '' : 's'} of ${s.pages} page${s.pages === 1 ? '' : 's'}, ${s.pairs} with a before and after; ${s.errors ? `${s.errors} of the latest still show console errors, failed requests or a step that failed` : 'the latest show no console errors or failed requests'}`];
 }
 
+/** Where a look was taken: a page's path, or the device and app. */
+export const where = (l) => (l.device ? `${l.device === 'ios' ? 'iOS Simulator' : 'Android'}${l.asked ? ` · ${l.asked}` : ''}` : (() => { try { return new URL(l.url).pathname; } catch { return l.url; } })());
+
 /** Markdown for the pull request: before/after images at `urlOf(file)`, and what each showed. */
 export function looksMarkdown(list, urlOf) {
   const byLabel = new Map();
@@ -221,8 +286,8 @@ export function looksMarkdown(list, urlOf) {
   const out = ['### Checked in a browser', '', '_Screenshots taken by AI Agent Manager in a headless Chrome, as the agent checked its change._', ''];
   for (const [label, { before, after }] of byLabel) {
     const last = after ?? before;
-    const notes = [last.status ? `HTTP ${last.status}` : null, last.phone ? 'phone size' : null, last.errors.length ? `${last.errors.length} console error${last.errors.length === 1 ? '' : 's'}` : 'no console errors', last.failed.length ? `${last.failed.length} failed request${last.failed.length === 1 ? '' : 's'}` : null, last.stepError].filter(Boolean).join(' · ');
-    out.push(`**${label}** · \`${new URL(last.url).pathname}\` · ${notes}`, '');
+    const notes = [last.status ? `HTTP ${last.status}` : null, last.phone && !last.device ? 'phone size' : null, last.errors.length ? `${last.errors.length} console error${last.errors.length === 1 ? '' : 's'}` : 'no console errors', last.failed.length ? `${last.failed.length} failed request${last.failed.length === 1 ? '' : 's'}` : null, last.stepError].filter(Boolean).join(' · ');
+    out.push(`**${label}** · \`${where(last)}\` · ${notes}`, '');
     if (before && after) out.push('| Before | After |', '| --- | --- |', `| <img src="${urlOf(before.file)}" width="400"> | <img src="${urlOf(after.file)}" width="400"> |`, '');
     else out.push(`<img src="${urlOf(last.file)}" width="600">`, '');
   }
@@ -231,10 +296,11 @@ export function looksMarkdown(list, urlOf) {
 
 /** Each agent's looks: taken, kept with the brief (the last MAX_LOOKS), listed. */
 export class Looks {
-  constructor({ manager, config = {}, take = lookAt, log = () => {} } = {}) {
+  constructor({ manager, config = {}, take = lookAt, takeDevice = deviceLook, log = () => {} } = {}) {
     this.manager = manager;
     this.config = config;
     this.take = take;
+    this.takeDevice = takeDevice;
     this.log = log;
     this.busy = new Set();
   }
@@ -295,23 +361,24 @@ export class Looks {
   }
 
   /** Take one: { url, steps: ["click:…"], label, before, phone, full }. */
-  async look(agentId, { url, steps = [], label = '', before = false, phone = false, full = false } = {}) {
+  async look(agentId, { url, steps = [], label = '', before = false, phone = false, full = false, device = null } = {}) {
     const agent = this.manager.mustGet(agentId);
-    const href = localUrl(url);
+    if (device && !['ios', 'android'].includes(device)) throw err(400, 'The device is ios or android');
+    const href = device ? String(url ?? '').trim().slice(0, 300) : localUrl(url);
     const parsed = (Array.isArray(steps) ? steps : [steps]).filter(Boolean).map(parseStep);
     if (parsed.length > MAX_STEPS) throw err(400, `At most ${MAX_STEPS} steps`);
     if (this.busy.has(agent.id)) throw err(409, 'Already looking at a page for this agent; wait for it');
     this.busy.add(agent.id);
     try {
-      const r = await this.take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), config: this.config });
+      const r = device ? await this.takeDevice({ device, target: href, steps: parsed, config: this.config }) : await this.take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), config: this.config });
       const dir = this.dir(agent.id);
       fs.mkdirSync(dir, { recursive: true });
       const list = this.list(agent.id);
       const n = (list.at(-1)?.n ?? 0) + 1;
-      const name = slug(label) || slug(new URL(href).pathname) || 'page';
-      const file = `${n}-${name}${before ? '-before' : ''}${phone ? '-phone' : ''}.png`;
+      const name = slug(label) || (device ? device : slug(new URL(href).pathname)) || 'page';
+      const file = `${n}-${name}${before ? '-before' : ''}${phone ? '-phone' : ''}${device ? `-${device}` : ''}.png`;
       fs.writeFileSync(path.join(dir, file), r.png);
-      const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: String(label || '').slice(0, 80) || null, before: Boolean(before), phone: Boolean(phone), title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file, ms: r.ms };
+      const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: String(label || '').slice(0, 80) || null, before: Boolean(before), phone: Boolean(phone || device), device: device || null, title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file, ms: r.ms };
       const kept = [...list, entry];
       for (const old of kept.splice(0, Math.max(0, kept.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
       fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(kept, null, 1));

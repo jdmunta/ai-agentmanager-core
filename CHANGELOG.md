@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.96.0 (2026-11-30)
+
+- **Secrets:** an agent asks for a key by name (`agentmgr secret request NAME`) instead of asking you to paste it into its chat.
+  - You give it in the inbox and allow it for that agent or its whole project.
+  - The agent reads it inside its commands with `$(agentmgr secret get NAME)`.
+  - Values are kept in the macOS keychain, and only the agent they're allowed for can read them, from this computer. **☰ → Secrets…** lists them.
+- **🔗 Share:** a public link to one of an agent's pages, for a teammate or a client, for 30 minutes to a day, through a Cloudflare quick tunnel. Only you make or stop one.
+- **🎙 Talk:** a spoken conversation with an agent, on the phone too.
+  - Ask how it's going, say yes or no to what it waits on, or "stop".
+  - Anything else is sent to it.
+- **Slack:** mention the app with a request to start an agent, and reply in its thread to talk to it. Its questions and its finish come back to the thread.
+  - It's a Slack app in Socket Mode, and only the people you list can use it.
+- **Cloud runs:** agents on GitHub Actions, so work goes on while this computer is off.
+  - Set a project up once (the token secret, and the workflow in a pull request you merge).
+  - Each run comes back as a branch and a pull request with the agent's brief, and **Continue here** picks it up locally.
+- **Phone apps:** `agentmgr look --ios` and `--android` take screenshots and logged errors from the iOS Simulator or an Android emulator.
+- **Network limits per project:** the hosts Claude Code agents' commands may reach, through Claude Code's own sandbox. Anything else asks you, or is refused when strict.
+
 ## 1.95.1 (2026-11-30)
 
 - **No more silent stop at Claude Code's trust question:** newer Claude Code also asks about the extra folders an agent is given (its brief, uploads). Agent Manager now trusts those by default too, like the agent's own folder, so agents start without stopping. `"trustAgentFolders": false` turns this off.

@@ -1,0 +1,71 @@
+// 🔗 Share on an agent's terminal bar: a public link to one of its pages (src/share.js) for a
+// teammate or a client, for a set time; the links made so far, to copy or stop.
+
+export function initShare({ api, esc, toast }) {
+  const dialog = Object.assign(document.createElement('dialog'), { className: 'share-dialog' });
+  document.body.append(dialog);
+  let agentId = null;
+
+  const render = (ports, links) => {
+    const mins = [[30, '30 minutes'], [120, '2 hours'], [480, '8 hours'], [1440, '1 day']];
+    dialog.innerHTML = `<form method="dialog" class="share-form">
+      <button type="button" class="dialog-x" data-share-close aria-label="Close" title="Close">×</button>
+      <h2>Share a link</h2>
+      <p class="hint">A public address (Cloudflare quick tunnel) to one of this agent's pages. <b>Anyone with the link can open it</b> until it ends; it ends at the time you pick, when you stop it, or when Agent Manager stops.</p>
+      ${links.length ? `<ul class="share-list">${links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url)}</a> <span class="hint">port ${l.port} · until ${esc(new Date(l.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</span> <button type="button" class="small" data-share-copy="${esc(l.url)}">Copy</button> <button type="button" class="small" data-share-stop="${esc(l.id)}">Stop</button></li>`).join('')}</ul>` : ''}
+      <div class="share-new">
+        <label>Page <select name="port">${ports.map((p) => `<option value="${p.port}">${esc(p.url)}${p.name ? ` · ${esc(p.name)}` : ''}</option>`).join('')}<option value="">Another port…</option></select></label>
+        <input name="other" type="number" min="1" max="65535" placeholder="3000" hidden>
+        <label>For <select name="minutes">${mins.map(([m, t]) => `<option value="${m}"${m === 120 ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <button type="button" class="small primary" data-share-make>Make a link</button>
+      </div>
+      ${ports.length ? '' : '<p class="hint">Nothing of this agent listens on a port yet: start its dev server, or type a port.</p>'}
+    </form>`;
+    const f = dialog.querySelector('form');
+    const other = () => (f.other.hidden = f.port.value !== '');
+    f.port.onchange = other;
+    other();
+  };
+
+  const load = async () => {
+    const [{ listening }, links] = await Promise.all([api('GET', `/agents/${agentId}/preview`), api('GET', `/shares?agent=${encodeURIComponent(agentId)}`)]);
+    render(listening, links);
+  };
+
+  dialog.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-share-close]')) return dialog.close();
+    const copy = e.target.closest('[data-share-copy]')?.dataset.shareCopy;
+    if (copy) return navigator.clipboard?.writeText(copy).then(() => toast('Link copied'), () => toast(copy, 8000));
+    const stop = e.target.closest('[data-share-stop]')?.dataset.shareStop;
+    try {
+      if (stop) {
+        await api('DELETE', `/shares/${stop}`);
+        toast('Link stopped');
+      } else if (e.target.closest('[data-share-make]')) {
+        const f = dialog.querySelector('form');
+        const btn = e.target.closest('button');
+        btn.disabled = true;
+        btn.textContent = 'Making the link…';
+        const s = await api('POST', `/agents/${agentId}/share`, { port: Number(f.port.value || f.other.value), minutes: Number(f.minutes.value) });
+        navigator.clipboard?.writeText(s.url).catch(() => {});
+        toast(`Link made and copied: ${s.url}`, 6000);
+      } else return;
+      await load();
+    } catch (err) {
+      toast(err.message, 6000);
+      load().catch(() => {});
+    }
+  });
+
+  return {
+    async open(id) {
+      agentId = id;
+      try {
+        await load();
+        dialog.showModal();
+      } catch (e) {
+        toast(e.message, 5000);
+      }
+    },
+  };
+}

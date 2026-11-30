@@ -25,6 +25,10 @@ export function initReady({ api, esc, ago, toast }) {
         <label class="check"><input type="checkbox" name="spare" ${p.spare ? 'checked' : ''}> Keep one worktree ready for the next agent</label>
         <p class="hint">Checked out, copied and set up ahead, so the next agent starts in seconds. It is moved to the latest base when taken, and set up again only if a lockfile changed. Takes the disk space of one more worktree.</p>
         ${stateLine(p)}
+        <h3>Network</h3>
+        <label>Hosts its agents' commands may reach <input name="network" value="${esc((p.network?.allow ?? []).join(', '))}" placeholder="github.com, registry.npmjs.org, *.pypi.org" autocomplete="off" spellcheck="false" data-no-dictate></label>
+        <label class="check"><input type="checkbox" name="strict" ${p.network?.strict ? 'checked' : ''}> Refuse any other host (otherwise the agent asks you, in the inbox)</label>
+        <p class="hint">Empty: no limits. With a list, Claude Code agents run their shell commands in Claude Code's sandbox (macOS and Linux); Agent Manager and the agent's own ports stay reachable. Other engines aren't limited.</p>
         <div class="actions"><button class="primary" value="save">Save</button></div>
       </form>`;
   };
@@ -42,7 +46,7 @@ export function initReady({ api, esc, ago, toast }) {
     e.preventDefault();
     const f = e.target;
     try {
-      const p = await api('PATCH', `/projects/${encodeURIComponent(shortcut)}`, { setup: f.setup.value.trim(), spare: f.spare.checked });
+      const p = await api('PATCH', `/projects/${encodeURIComponent(shortcut)}`, { setup: f.setup.value.trim(), spare: f.spare.checked, network: { allow: f.network.value, strict: f.strict.checked } });
       dialog.close();
       toast(p.setup || p.spare ? `${p.name}: new worktrees are made ready${p.spare ? ', and one is kept ready' : ''}` : `${p.name}: no setup command`);
     } catch (err) {

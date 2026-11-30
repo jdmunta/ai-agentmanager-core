@@ -606,7 +606,44 @@ For a change you'd see in a browser, "it works" is also the agent's word unless 
   - **Open** shows each page's before and after side by side, with the errors.
   - The review scorecard is told what the screenshots showed, as the app's own finding rather than the agent's word.
 - **On the pull request, when you ask.** **Add them to the pull request** puts the screenshots in a ref of their own in the repository (`refs/agentmgr/looks/…`, not a branch: nothing to merge or delete). It then comments on the agent's pull request with before and after side by side, linked from that commit. Nothing is posted unless you press it, and an agent's own call is refused.
+- **Phone apps.** With Xcode's iOS Simulator or Android's `adb` on this computer, `agentmgr look --ios <bundle id or deep link>` and `agentmgr look --android <package or deep link>` open the app in the simulator or emulator that is running, save a screenshot and print the errors the system logged; agents changing an iOS or Android app are asked to use them, with `--before` and `--label` as for pages.
 - **Limits.** Only local addresses can be opened (`localhost`, `127.0.0.1`), and an agent can only look at its own pages. Screenshots are kept with the brief, outside the repository (the last 40). It needs Chrome, Chromium, Brave or Edge on this computer; without one, agents aren't asked. Agents in a container aren't asked either, because this computer's Chrome can't reach their ports. `"look": false` in `config.json` stops asking agents.
+
+## Secrets: keys and tokens agents ask for
+
+An agent never asks you to paste a key into its chat, and never writes one into a file. Instead:
+
+- **It asks by name.** `agentmgr secret request STRIPE_TEST_KEY --why "the payment tests"`. The ask waits in the inbox, where you type the value (when it isn't kept yet) and choose **Allow for this agent**, **Allow for <project>** (every agent in it, now and later) or **No**. The agent is told either way.
+- **It reads it inside a command.** `STRIPE_KEY="$(agentmgr secret get STRIPE_TEST_KEY)" npm test`. A value is read only by the agent it is allowed for, from its own session on this computer; not by another agent, not through the API by anyone else, not from the phone. Agents started later get it in their environment.
+- **Where it's kept.** In the macOS keychain (service `agentmgr`), or elsewhere in a file only you can read. **☰ → Secrets…** lists what is kept, who may read each and when it was last read, and removes one; `agentmgr secret ls | set | allow | rm` does the same. Values are never shown.
+- **Limits.** Once an agent has a value, it is in that agent's process: Agent Manager asks agents not to print or write it, but can't stop one that does. `"vault": false` in `config.json` stops asking agents to use it.
+
+## Share a link to what an agent built
+
+**🔗 Share** on an agent's terminal bar (or `agentmgr share <agent> [port] --for 120`) makes a public `https://….trycloudflare.com` link to one of its pages, for a teammate or a client: a Cloudflare quick tunnel, with `cloudflared` on this computer and no account. You pick how long it lasts (30 minutes to a day); it ends then, when you press **Stop** (`agentmgr share --stop <id>`), or when Agent Manager stops. **Anyone with the link can open the page while it lasts.** Only you can make or stop one; Agent Manager's own port is never shared.
+
+## Talk: a conversation with an agent, out loud
+
+**🎙 Talk** on an agent's terminal bar starts a spoken conversation with it, on the phone too (the browser's own speech recognition and voices). Ask “what are you doing?” or “is it done?” and it answers from what Agent Manager knows (working or waiting, its plan, its checks, what it left out, its pull request); say “yes” or “no” to the prompt it waits on; “stop” interrupts it; anything else is sent to it as a message. It listens again after each answer until you press **Hang up** or say “bye”. No model is called to understand you.
+
+## Slack: start and talk to agents there
+
+Mention the app in a channel (`@Agent Manager cc: fix the login bug`) to start an agent in that project (or the default project you set); reply in its thread to talk to it, as with **🎙 Talk**; its questions, prompts, finish and pull request come back to the thread. It is a Slack app you make in Socket Mode, so nothing on this computer has to be reachable from the internet: **☰ → Alerts…** (or `agentmgr slack on --app-token xapp-… --bot-token xoxb-… --users U0123 --project cc`) takes its app-level token (`connections:write`), its bot token (`app_mentions:read`, `chat:write`, `channels:history`, `groups:history`, `im:history`; events `app_mention`, `message.channels`, `message.groups`, `message.im`) and the Slack people (member IDs) who may use it; anyone else is told no.
+
+## Cloud runs: agents on GitHub Actions
+
+For work that should go on while this computer is off. **☰ → Cloud runs…** (or `agentmgr cloud`):
+
+- **Set up a project once.** **Set up** stores the Claude token (from `claude setup-token`, kept with `agentmgr secret set CLAUDE_CODE_OAUTH_TOKEN` or in Settings → Containers) as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, and opens a pull request adding `.github/workflows/agentmgr-cloud.yml`. Merge it to turn cloud runs on; it only runs when started from here.
+- **Start a run.** The workflow runs Claude Code on a GitHub runner with your request, unattended. It pushes `agentmgr/cloud-<id>`, opens a pull request with the agent's brief, and keeps the brief and the log as the run's artifact.
+- **Follow it.** Agent Manager follows each run while it is on, and picks finished ones up when it comes back. A card in the inbox shows the outcome and the pull request; **Continue here** starts a local agent on that branch, told what the cloud agent did.
+- **Limits.** Runs use the repository's Actions minutes and your Claude plan. The cloud agent runs without permission prompts on a throwaway runner, so it can only touch that checkout. A pull request opened by GitHub Actions doesn't start the repository's other workflows (GitHub's rule); push to its branch or close and reopen it to run them. If the repository doesn't let GitHub Actions open pull requests, the branch is pushed and the run says so.
+
+## Network limits per project
+
+**⚙** on a project → **Network** (or `agentmgr project network cc github.com,registry.npmjs.org [--strict]`) lists the hosts its agents' shell commands may reach. Claude Code agents then run their commands in Claude Code's own sandbox (macOS and Linux). Agent Manager and the agent's own ports stay reachable. Any other host makes the agent ask you (in the inbox), or with **strict** is refused. Empty means no limits, and that's the default. Other engines aren't limited.
+
+**Seen in a real run:** git and curl reach the allowed hosts and nothing else. Inside the sandbox, `npm` couldn't write its cache (EPERM), and Node's built-in `fetch` doesn't go through the sandbox's proxy, so it can't resolve hosts. Leave a project without limits if its agents need those.
 
 ## Pre-mortem: how could this go wrong?
 
