@@ -37,7 +37,7 @@ export function proofRows(a, esc) {
   const b = a.breaks;
   const n = (st) => (b?.breaks ?? []).filter((x) => x.status === st).length;
   const tested = b
-    ? `<p class="proof-row"><b>Tests tested</b> <span class="tag ${!b.baseline?.ok || n('missed') ? 'proof-bad' : 'proof-ok'}" title="Lines of the change broken one at a time, and the tests run on each">${!b.baseline?.ok ? 'the tests fail as it is' : `${n('caught')} of ${n('caught') + n('missed')} breaks caught`}</span>${doc?.entries ? '' : ' <button class="small" data-act="proof-open">Open</button>'}</p>`
+    ? `<p class="proof-row"><b>Tests tested</b> <span class="tag ${!b.baseline?.ok || n('missed') || b.without?.status === 'missed' ? 'proof-bad' : 'proof-ok'}" title="Lines of the change broken one at a time, and the tests run on each">${!b.baseline?.ok ? 'the tests fail as it is' : `${n('caught')} of ${n('caught') + n('missed')} breaks caught${b.without?.status === 'missed' ? '; pass without the change' : b.without?.status === 'caught' ? '; fail without the change' : ''}`}</span>${doc?.entries ? '' : ' <button class="small" data-act="proof-open">Open</button>'}</p>`
     : finished && !doc?.entries
       ? '<p class="hint proof-row">Do its tests notice a mistake? <button class="small" data-act="proof-open">Test its tests</button></p>'
       : '';
@@ -132,16 +132,17 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
       : !m.baseline.ok
         ? `<p class="hint">Run ${ago(m.at)} with <code>${esc(m.commands.join(' && '))}</code>: the tests fail before anything is changed (exit ${m.baseline.code ?? 'none, stopped'}), so there is nothing to compare with.</p><pre class="proof-out bad">${esc(m.baseline.tail ?? '')}</pre>`
         : `<p class="hint">${m.stale ? 'Before the latest changes: ' : ''}Run ${ago(m.at)} with <code>${esc(m.commands.join(' && '))}</code>: <b>${esc(v.line)}</b>.${m.sentAt ? ` The ones not noticed were sent to the agent ${ago(m.sentAt)}.` : ''}</p>
+           ${m.without && m.without.status !== 'skipped' ? `<ul class="breaks-list"><li><div class="proof-title"><span class="tag ${mark[m.without.status][0]}">${m.without.status === 'caught' ? 'Fail without it' : 'Pass without it'}</span> Without the change <span class="hint">its code as before, its tests kept: ${esc(m.without.tests.join(', '))}</span></div>${m.without.status === 'missed' ? "<p class=\"hint\">The tests still passed with the agent's code changes undone: they don't test what it changed.</p>" : ''}</li></ul>` : m.without?.why ? `<p class="hint">Not run without the change: ${esc(m.without.why)}.</p>` : ''}
            ${m.breaks.length ? `<ul class="breaks-list">${m.breaks.map(row).join('')}</ul>` : ''}
            ${m.restored === false ? '<p class="hint proof-warn">The folder is not as it was before the run: look at its changes.</p>' : ''}`;
     return `<h3 class="breaks-head">Test the tests</h3>
-      <p class="hint">Do its tests notice a mistake? This breaks the lines the agent changed, one at a time (<code>===</code> becomes <code>!==</code>, <code>&amp;&amp;</code> becomes <code>||</code>, a number goes up by one), runs the tests on each, and puts the line back. A break the tests still pass on is a line nothing checks.</p>
+      <p class="hint">Do its tests notice a mistake? This breaks the lines the agent changed, one at a time (<code>===</code> becomes <code>!==</code>, <code>&amp;&amp;</code> becomes <code>||</code>, a number goes up by one), runs the tests on each, and puts the line back. A break the tests still pass on is a line nothing checks. It also runs them once with the change's code undone and its tests kept: tests that still pass don't test the change.</p>
       ${last}
       ${v.canRun ? `<label class="breaks-cmd">The command that runs the tests <input type="text" data-breaks="command" value="${esc(command)}" placeholder="${esc(v.commands.join(' && ') || 'npm test')}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-      <p class="hint">${v.commands.length ? 'Empty: the passing commands the agent recorded, shown in grey.' : 'The agent recorded no passing test command: type the one that runs the tests.'} It runs in the agent's folder on this computer, without its permission prompts, up to ${v.max + 1} times.</p>` : `<p class="hint">${esc(v.whyNot)}</p>`}
+      <p class="hint">${v.commands.length ? 'Empty: the passing commands the agent recorded, shown in grey.' : 'The agent recorded no passing test command: type the one that runs the tests.'} It runs in the agent's folder on this computer, without its permission prompts, up to ${v.max + 2} times.</p>` : `<p class="hint">${esc(v.whyNot)}</p>`}
       <div class="breaks-actions">
         ${v.canRun ? `<button type="button" class="small" data-breaks="run" ${v.running ? 'disabled' : ''}>${v.running ? 'Breaking and testing…' : m ? 'Run it again' : 'Break the code and run the tests'}</button>` : ''}
-        ${m && !m.stale && m.missed ? `<button type="button" class="small" data-breaks="send" ${v.running ? 'disabled' : ''} title="Sends the lines whose breaks were not noticed, asking for tests that fail when they are wrong">${m.sentAt ? 'Tell the agent again' : 'Tell the agent'}</button>` : ''}
+        ${m && !m.stale && (m.missed || m.without?.status === 'missed') ? `<button type="button" class="small" data-breaks="send" ${v.running ? 'disabled' : ''} title="Sends the lines whose breaks were not noticed, asking for tests that fail when they are wrong">${m.sentAt ? 'Tell the agent again' : 'Tell the agent'}</button>` : ''}
       </div>`;
   }
 

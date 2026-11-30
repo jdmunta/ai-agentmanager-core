@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.99.0 (2026-11-30)
+
+- **Tests run without the change:** Test the tests also undoes the agent's code changes, keeps its new and changed tests, and runs them. If they still pass, they don't test the change; Proof, the scorecard, the checklist and `agentmgr test-tests` say so, and **Tell the agent** asks for a test that fails without the change and passes with it. The folder is put back exactly as it was afterwards, and after a crash when Agent Manager next starts.
+- **Lessons from corrections you repeat:** when you tell two or more agents of a repository much the same thing ("don't…", "always…", "use X instead"), Standards → Lessons proposes it, in your own words, for you to accept, reword or dismiss. It's read from their Claude Code sessions on this computer; messages Agent Manager sent are left out.
+- **Your answers become design decisions:** System design lists what you decided for the project's agents (answers to their questions, trade-offs, decisions you added) that the design doesn't say yet. **Add to Decisions** puts one in the design's Decisions section.
+
 ## 1.98.0 (2026-11-30)
 
 - **Share links through Tailscale Funnel:** when this computer has Tailscale with Funnel turned on, 🔗 Share makes an `https://<computer>.<tailnet>.ts.net:10000` link. Only port 10000 is used; other Funnel ports are left alone. One such link can be live at a time; otherwise, a Cloudflare quick tunnel is used as before. Set `"share": { "via": … }` to always use one of them.

@@ -1,6 +1,6 @@
 // Standards, inside the Quality view: what every change in a repository has to meet. Lessons from
-// what went wrong (proposed from the merged pull requests that had a problem, yours to word and
-// accept), the paths that are high risk, and the checks the app runs itself before a change is scored.
+// what went wrong (proposed from the merged pull requests that had a problem and from corrections
+// you gave several agents, yours to word and accept), the paths that are high risk, and the checks the app runs itself before a change is scored.
 
 const SAVED = 'agentmgr.standardsRepo';
 
@@ -36,7 +36,7 @@ export function initStandards({ api, esc, toast, rerender }) {
           ${source(l.source)}
           <div class="std-line">
             <input type="text" maxlength="300" value="${esc(l.text)}" placeholder="What should agents do differently here? One line." aria-label="The lesson" />
-            <button type="button" class="small" data-std="draft" ${busy === l.id ? 'disabled' : ''} title="Have a model word it from the pull request and what followed; yours to change">${busy === l.id ? 'Wording…' : 'Suggest wording'}</button>
+            <button type="button" class="small" data-std="draft" ${busy === l.id ? 'disabled' : ''} title="Have a model word it from the pull request and what followed, or from what you told the agents; yours to change">${busy === l.id ? 'Wording…' : 'Suggest wording'}</button>
             <button type="button" class="small primary" data-std="accept" title="Every later agent in this repository is given it, and the scorecard checks it">Accept</button>
             <button type="button" class="small ghost" data-std="dismiss" title="Nothing to learn from this one">Dismiss</button>
           </div></li>`,
@@ -48,8 +48,8 @@ export function initStandards({ api, esc, toast, rerender }) {
     return `<section class="std-section">
       <h3>Lessons <span class="hint">${r.lessons.length} of ${data.limits.lessons}</span></h3>
       <p class="hint">One line each. Every later agent in this repository is told to follow them, and the review scorecard checks each one against the changes: a lesson not followed means "Not ready".</p>
-      ${prop ? `<h4>Proposed, from pull requests that had a problem</h4><ul class="std-list">${prop}</ul>` : ''}
-      ${acc ? `<ul class="std-list">${acc}</ul>` : prop ? '' : '<p class="hint">No lessons yet. One is proposed here whenever a merged pull request is reverted, fixed afterwards, fails its checks or had changes requested.</p>'}
+      ${prop ? `<h4>Proposed, from pull requests that had a problem and corrections you keep giving</h4><ul class="std-list">${prop}</ul>` : ''}
+      ${acc ? `<ul class="std-list">${acc}</ul>` : prop ? '' : '<p class="hint">No lessons yet. One is proposed here whenever a merged pull request is reverted, fixed afterwards, fails its checks or had changes requested, and when you tell two or more agents here much the same thing (“don’t…”, “always…”, “use X instead”).</p>'}
       <form data-std-form="lesson" class="std-line"><input type="text" name="text" maxlength="300" required placeholder="Add a lesson: e.g. Every new endpoint checks the caller's permissions in a test" aria-label="A new lesson" /><button class="small">Add lesson</button></form>
     </section>`;
   }

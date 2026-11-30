@@ -626,6 +626,7 @@ What it does:
 - **AI challenges it; it doesn't write it.** **Critique** (`agentmgr design <sc> --critique`) asks a sparring partner for the risks, the alternatives not considered, the open questions and the contradictions.
 - **A change becomes work.** When you save a change, the work it asks for is proposed: one item for each thing that would make the code match, worked out by AI from what you changed, or one per line you added without it. Tick the ones you want and **Add to the backlog**, in one go.
 - **Earlier versions** are kept (the last 30) and can be brought back.
+- **Your answers, offered as decisions.** What you decided for the project's agents (your answers to their questions, trade-offs, and decisions you logged) is listed under **From your answers** until the design mentions it. **Add to Decisions** puts it at the end of the Decisions section for you to save, and every agent follows it from then on.
 
 ### Drift: where a change goes against the design
 
@@ -794,12 +795,14 @@ Proof shows the tests ran and passed. It does not show they could have failed. T
 
 A break the tests fail on is **Caught**. A break they still pass on is **Not noticed**: that line can be wrong and no test will say so.
 
+**Without the change.** The tests are also run once with the agent's source changes undone and its test changes kept: changed files as they were where it started, files it added removed, files it deleted put back. If the tests still pass, they don't test what it changed (the classic "this test fails before the fix"), and the result says **Pass without it**. It isn't run when the change touched no test, or only tests. Everything is put back afterwards in the same way as a broken line.
+
 - **Where.** In the agent's **Proof** dialog, under **Test the tests**: **Break the code and run the tests**. Or `agentmgr test-tests <agent> --run`. The Results then show **Tests tested**, for example "5 of 6 breaks caught".
 - **Which tests.** The passing commands the agent recorded in its proof, or the command you type (`-c "npm test"`).
 - **Which lines.** Up to 8 (`--max`), spread over the changed source lines and over the kinds of break. Test files, comments, text inside strings, imports and logging lines are left alone.
-- **Tell the agent.** **Tell the agent** (or `--send`) sends it the lines whose breaks went unnoticed and asks for tests that fail when they are wrong, or a reason why none should.
+- **Tell the agent.** **Tell the agent** (or `--send`) sends it the lines whose breaks went unnoticed and asks for tests that fail when they are wrong, or a reason why none should. When its tests pass without the change, it is asked for a test that fails without it.
 - **What it feeds.** The review scorecard is given the result. When no break was caught, its tests score is at most 35; when more than half went unnoticed, at most 55. A run made before the latest changes is not counted.
-- **Exit code.** `agentmgr test-tests` exits with 1 when a break went unnoticed or the tests fail as they are.
+- **Exit code.** `agentmgr test-tests` exits with 1 when a break went unnoticed, the tests pass without the change, or the tests fail as they are.
 
 **How the folder is kept safe.** The tests are run first with nothing changed; if they fail, nothing is broken. One line of one file is different at a time, and it is put back before the next. The line is written down before it is changed, so a daemon that stops halfway puts it back when it starts again. A run does not start while the agent is working, messages to the agent wait until the run is over, and typing to the agent stops the run. After the run the app compares the folder's changes with those before it and says so if they differ.
 
@@ -1904,7 +1907,7 @@ agentmgr quality set --days 30           # watch each merge for 30 days
 
 The **Standards** tab in Quality (or `agentmgr standards`) holds, per repository, the rules that turn what went wrong before into how agents work next. Only you set them; an agent's own calls to change them are refused.
 
-**Lessons.** Whenever a merged pull request is reverted, fixed afterwards, fails its checks or had changes requested by a reviewer, a lesson is proposed for its repository. Word it in one line, or use **Suggest wording** to have a model draft it from the pull request and what reviewers wrote, then **Accept** or **Dismiss**. You can add your own too. Accepted lessons (at most 40 per repository) are given to every agent started there from then on, and the review scorecard checks each one against the changes: a lesson not followed means "Not ready", and Improve sends it back to the agent.
+**Lessons.** Whenever a merged pull request is reverted, fixed afterwards, fails its checks or had changes requested by a reviewer, a lesson is proposed for its repository. One is also proposed when you have told **two or more agents** of a repository much the same thing after their request: a correction like "don't use axios, use fetch" or "always run the linter first", read from their Claude Code sessions (messages the app sent are left out). It starts in your own words, the shortest of them; one you dismiss, or that an existing lesson already says, isn't proposed again. Word it in one line, or use **Suggest wording** to have a model draft it from the pull request and what reviewers wrote, then **Accept** or **Dismiss**. You can add your own too. Accepted lessons (at most 40 per repository) are given to every agent started there from then on, and the review scorecard checks each one against the changes: a lesson not followed means "Not ready", and Improve sends it back to the agent.
 
 **High-risk paths.** Mark the parts where a mistake is expensive: `src/auth/**`, `**/migrations/**`, `*.sql`. `*` stays inside a folder, `**` crosses folders, and a name without a slash fits at any depth. A change that touches one:
 

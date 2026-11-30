@@ -9,6 +9,7 @@ import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { readLog } from './readlog.js';
+import { transcriptPath } from '../src/tracker.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // E2E_PART=i/n (set by test/run.js): this process runs every n-th test from the i-th, in order,
@@ -2252,7 +2253,9 @@ test("test the tests: the agent's changed lines are broken one at a time with it
   assert.equal(ran.status, 200, JSON.stringify(ran.body));
   v = ran.body;
   assert.deepEqual(v.last.breaks.map((b) => [b.file, b.line, b.from, b.to, b.status]), [['calc.js', 2, '<=', '>', 'caught'], ['calc.js', 3, '5', '6', 'caught'], ['calc.js', 4, '&&', '||', 'caught'], ['calc.js', 6, '===', '!==', 'missed']]);
-  assert.deepEqual([v.last.baseline.ok, v.last.tried, v.last.caught, v.last.missed, v.last.stale, v.last.restored, v.line], [true, 4, 3, 1, false, true, '3 of 4 breaks caught by its tests']);
+  assert.deepEqual([v.last.baseline.ok, v.last.tried, v.last.caught, v.last.missed, v.last.stale, v.last.restored, v.line], [true, 4, 3, 1, false, true, '3 of 4 breaks caught by its tests; its tests fail without the change']);
+  // Without the change (calc.js as it was where the agent started, its test kept): the test fails.
+  assert.deepEqual([v.last.without.status, v.last.without.tests, v.last.without.by], ['caught', ['calc.test.js'], 'node calc.test.js']);
   assert.match(v.last.breaks[0].tail, /expected: 10/);
   assert.deepEqual([v.last.breaks[0].by, v.last.breaks[0].code], ['node calc.test.js', 1]);
   assert.equal(fs.readFileSync(file, 'utf8'), src, 'the file is as the agent wrote it');
@@ -3737,6 +3740,47 @@ test('standards: lessons, high-risk paths and the bar of a repository, told to i
     delete manager.store.data.quality.items[url];
     await call('POST', `/agents/${a.id}/stop`);
     await call('PUT', '/standards/repo', { key, risk: [], bar: { tests: false, checks: [] } });
+  }
+});
+
+test('standards: a correction you gave two agents of a repository is proposed as a lesson, in your words; what the app said is not yours', async () => {
+  const origin = makeOrigin('corrections');
+  const made = [];
+  for (const intent of ['Add the export button', 'Add the import button', 'Fix the date picker']) made.push((await call('POST', '/agents', { intent, repo: `file://${origin}`, start: false })).body[0]);
+  const ready = [];
+  for (const a of made) ready.push(await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000, 'ready'));
+  const key = (await call('GET', '/standards')).body.repos.find((r) => r.key.endsWith('/corrections')).key;
+  // Their sessions as Claude Code writes them: the request, then what was said to each.
+  const said = [
+    ["Don't use axios here, use fetch instead.", 'Looks good, carry on'],
+    ['No, never use axios in this repo: use fetch', 'Use fetch instead of axios please'],
+    ['Always run the linter before you commit'],
+  ];
+  const appText = 'Always run the linter before you commit';
+  manager.tell(made[0].id, appText, { source: 'app' }); // the app, not you: left out
+  manager.outbox.delete(made[0].id);
+  ready.forEach((a, i) => {
+    const sid = `corr-${i}`;
+    manager.patch(a.id, { sessions: [{ id: sid }] });
+    const file = transcriptPath(a.workdir, sid);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const lines = [a.intent, ...said[i]].map((t, n) => JSON.stringify({ type: 'user', timestamp: new Date(Date.now() - (10 - n) * 60_000).toISOString(), message: { content: t } }));
+    if (i === 0) lines.push(JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: appText } }));
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+  });
+  try {
+    const repo = (await call('GET', '/standards')).body.repos.find((r) => r.key === key);
+    assert.equal(repo.proposed.length, 1, JSON.stringify(repo.proposed));
+    const p = repo.proposed[0];
+    assert.equal(p.text, 'Use fetch instead of axios please', 'your own words, the shortest');
+    assert.deepEqual([p.source.kind, p.source.title], ['correction', 'You told 2 agents much the same thing']);
+    assert.match(p.source.detail, /"Don't use axios here, use fetch instead\."; "No, never use axios in this repo: use fetch"; "Use fetch instead of axios please"/);
+    // Dismissed: not proposed again; told once more, still not.
+    assert.equal((await call('DELETE', `/standards/lessons/${p.id}?key=${encodeURIComponent(key)}`)).status, 200);
+    fs.appendFileSync(transcriptPath(ready[2].workdir, 'corr-2'), JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: "Don't use axios, it's fetch here" } }) + '\n');
+    assert.equal((await call('GET', '/standards')).body.repos.find((r) => r.key === key).proposed.length, 0);
+  } finally {
+    for (const a of made) await call('DELETE', `/agents/${a.id}`);
   }
 });
 
