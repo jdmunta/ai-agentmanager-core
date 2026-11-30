@@ -542,11 +542,26 @@ if (args.includes('--') && args[args.indexOf('--') + 1]?.includes('#ask')) {
     setTimeout(() => setInterval(() => process.stdout.write(`\x1b[1C\x1b[7A\r\x1b[23A\x1b[38;2;153;153;153m${(on = !on) ? '⏺' : ' '}\x1b[39m\r\r\n${'\r\n'.repeat(22)}`), 300), 400);
   }
 }
+// "#trustask(<dir>)": ask whether to trust a folder given with --add-dir (<dir>, else the first one),
+// drawn as Claude Code does; down then Enter answers Yes.
+let trustAsk = /#trustask(?:\(([^)]+)\))?/.exec(prompt);
+if (trustAsk) {
+  const dir = trustAsk[1] ?? briefDir;
+  setTimeout(() => process.stdout.write(`\r\n Adding a new directory:\r\n\r\n ${dir}\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n ❯ No, exit\r\n   Yes, add it\r\n\r\n Enter to confirm · Esc to cancel\r\n`), 200);
+}
+let trustDown = false;
 process.stdout.write(`fake-claude ready ${args.includes('--resume') ? 'resumed' : 'new'} ${sid}\r\n`);
 process.stdin.setRawMode?.(true);
 process.stdin.on('data', (d) => {
   const s = d.toString();
   if (s.includes('exit')) process.exit(3);
+  if (trustAsk && s === '\x1b[B') trustDown = true;
+  else if (trustAsk && s === '\r') {
+    if (trustDown) fs.appendFileSync(`${process.env.FAKE_CLAUDE_LOG}.trust`, JSON.stringify({ trusted: trustAsk[1] ?? briefDir, sid }) + '\n');
+    process.stdout.write(trustDown ? `\r\n${'Trusted: carrying on\r\n'.repeat(40)}` : '\r\nNo, exit\r\n');
+    if (!trustDown) process.exit(4);
+    trustAsk = null;
+  }
   if (asked && s === '1') {
     write({ type: 'user', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: asked, content: 'ok' }] } });
     asked = null;

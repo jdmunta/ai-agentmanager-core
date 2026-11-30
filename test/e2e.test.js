@@ -836,6 +836,22 @@ test('system design: yours to write, given to the agents, their changes checked 
   await call('DELETE', `/agents/${a.id}`);
 });
 
+test("Claude Code asking to trust the agent's own folder is answered by itself; another folder is left to you", async () => {
+  const [a] = (await call('POST', '/agents', { intent: 'Trust me #trustask' })).body;
+  await waitFor(() => readLog(`${claudeLog}.trust`).some((l) => l.sid === a.sessionId), 15_000, 'answered yes by itself');
+  assert.equal((await call('GET', `/agents/${a.id}`)).body.runtime.attention, null);
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-trust-'));
+  const [b] = (await call('POST', '/agents', { intent: `Trust that #trustask(${fs.realpathSync(other)})` })).body;
+  const v = await waitFor(async () => {
+    const x = (await call('GET', `/agents/${b.id}`)).body;
+    return x.runtime?.attention === 'Folder trust prompt' && x;
+  }, 15_000, 'left to the person');
+  assert.equal(v.runtime.prompt.question, `Trust ${fs.realpathSync(other)} for this agent?`);
+  await call('DELETE', `/agents/${a.id}`);
+  await call('DELETE', `/agents/${b.id}`);
+  fs.rmSync(other, { recursive: true, force: true });
+});
+
 test('task agents keep a brief and are told to follow skills and hooks; general sessions are not', async () => {
   const [a] = (await call('POST', '/agents', { intent: 'Brief me' })).body;
   const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 8000, 'launch');
@@ -5776,7 +5792,8 @@ test('Codex agents: launch with instructions, adopt the session Codex picks, usa
 });
 
 test('Antigravity agents: instructions in the first message, adopt the conversation agy picks, prompts, trust, resume, Explain', async () => {
-  const agyLaunches = () => readLog(process.env.FAKE_AGY_LOG);
+  // Launches only: an engine version check (About's Engines) may be in the log from an earlier test.
+  const agyLaunches = () => readLog(process.env.FAKE_AGY_LOG).filter((l) => !l.args?.includes('--version'));
   const dir = fs.mkdtempSync(path.join(home, 'agy-proj-'));
   const [a] = (await call('POST', '/agents', { intent: 'Fix the login #ask #stuck', dir, engine: 'antigravity', permissionMode: 'acceptEdits' })).body;
   assert.equal(a.engine, 'antigravity');
@@ -5974,7 +5991,7 @@ test('plugins: policies refuse actions, listeners hear them, routes live under /
     assert.equal((await call('POST', `/agents/${a.id}/tell`, { text: 'the secret is 42' })).status, 403);
     assert.equal((await call('POST', `/agents/${a.id}/tell`, { text: 'carry on' })).status, 200);
     await waitFor(() => seen('agent.message').some((e) => e.payload.text === 'carry on'), 3000, 'message event');
-    assert.ok(!seen('agent.message').some((e) => /secret/.test(e.payload.text)), 'refused messages are not reported as sent');
+    assert.ok(!seen('agent.message').some((e) => e.payload.agent?.id === a.id && /secret/.test(e.payload.text)), 'refused messages are not reported as sent');
 
     await call('DELETE', `/agents/${a.id}`);
     await waitFor(() => seen('agent.removed').some((e) => e.payload.agent.id === a.id), 3000, 'removed event');

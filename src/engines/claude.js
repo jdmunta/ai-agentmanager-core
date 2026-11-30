@@ -23,7 +23,7 @@ export function trustChoices(screen) {
   const from = before.lastIndexOf(found.head);
   // The path is drawn bold and wrapped at the screen's edge: the words up to the next sentence, joined.
   const dir = from < 0 ? '' : /^\s*(\S[^]*?)\s+(?:This session|Quick safety check)/.exec(before.slice(from + found.head.length))?.[1]?.replace(/\s+/g, '') ?? '';
-  return { question: `Trust ${dir || 'this folder'} for this agent?`, choices: [{ key: 'trust', label: found.yes }, { key: 'esc', label: 'No, exit' }] };
+  return { question: `Trust ${dir || 'this folder'} for this agent?`, dir: dir || null, choices: [{ key: 'trust', label: found.yes }, { key: 'esc', label: 'No, exit' }] };
 }
 
 export default {

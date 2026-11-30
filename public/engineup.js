@@ -6,6 +6,7 @@ export function initEngineUpdates({ api, esc, toast, $, restart }) {
   const box = $('#about-engines');
   let rows = [];
   let timer = null;
+  let open = null; // the person's choice once they open or close it; until then, open when something needs doing
 
   const line = (r) => {
     const job = r.job;
@@ -29,11 +30,23 @@ export function initEngineUpdates({ api, esc, toast, $, restart }) {
     return `<li><span class="eng-name">${esc(r.label)}</span> ${version} ${state} ${how} ${action}</li>`;
   };
 
+  // Folded to one line: what is out of date, if anything. Opens by itself when there is an update to make.
+  const summary = () => {
+    const busy = rows.filter((r) => r.job?.step === 'install').length;
+    const failed = rows.filter((r) => r.job?.step === 'failed').length;
+    const newer = rows.filter((r) => r.newer && !r.job).length;
+    if (busy) return `<span class="hint">updating ${busy}…</span>`;
+    if (failed) return `<span class="error">${failed} update${failed === 1 ? '' : 's'} failed</span>`;
+    if (newer) return `<span class="warn">${newer} update${newer === 1 ? '' : 's'} out</span>`;
+    return `<span class="hint">${rows.length} · ${rows.some((r) => r.latest) ? 'up to date' : 'versions'}</span>`;
+  };
   const draw = () => {
+    const needs = rows.some((r) => r.job || r.newer);
     box.innerHTML = rows.length
-      ? `<h3>Engines</h3><ul class="eng-list">${rows.map(line).join('')}</ul>
-         <p class="hint">New agents start on an updated engine; running ones keep theirs until they or Agent Manager restart. <button type="button" class="link" data-eng-refresh>Check again</button></p>`
+      ? `<details class="about-fold"${open ?? needs ? ' open' : ''}><summary><h3>Engines</h3> ${summary()}</summary><ul class="eng-list">${rows.map(line).join('')}</ul>
+         <p class="hint">New agents start on an updated engine; running ones keep theirs until they or Agent Manager restart. <button type="button" class="link" data-eng-refresh>Check again</button></p></details>`
       : '';
+    box.querySelector('details')?.addEventListener('toggle', (e) => (open = e.target.open));
   };
 
   const load = async (fresh = false) => {
