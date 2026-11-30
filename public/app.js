@@ -31,6 +31,7 @@ import { initWorklog } from '/worklog.js';
 import { initPlaybooks } from '/playbooks.js';
 import { initSetup } from '/setup.js';
 import { initUpdate } from '/update.js';
+import { initEngineUpdates } from '/engineup.js';
 import { initMenu } from '/menu.js';
 import { initScreen } from '/screen.js';
 import { initSupport } from '/support.js';
@@ -251,6 +252,7 @@ const readFirstUi = initReadFirst({ $, esc, md: (t) => md(t), ago: (t) => ago(t)
 const glanceUi = initGlance({ $, esc, ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), readFirst: () => readFirstUi.open(), api });
 initSetup({ api, esc, $ });
 const updateUi = initUpdate({ api, esc, toast, $ });
+const engineUi = initEngineUpdates({ api, esc, toast, $, restart: () => updateUi.restart() });
 initMenu({ api, esc, toast, $ });
 const supportUi = initSupport({ api, $, esc, toast });
 $('#support-btn').onclick = () => supportUi.open();
@@ -5041,6 +5043,7 @@ $('#about-btn').onclick = async () => {
   if (aboutInfo) renderAbout(aboutInfo);
   else $('#about-list').innerHTML = '<dt>Loading…</dt><dd></dd>';
   aboutDialog.showModal();
+  engineUi.load();
   try {
     renderAbout(await loadAbout()); // fresh daemon details (uptime, pid) each time it opens
   } catch (err) {

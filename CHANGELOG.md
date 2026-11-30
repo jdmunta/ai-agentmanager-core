@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.93.0 (2026-11-29)
+
+- **Restart from the app:** **About → Restart** restarts the daemon without an update, from the phone too. It asks first, running agents resume, and the page reloads when it's back.
+- **Engines in About:** each agent engine on this computer (Claude Code, Codex, Gemini CLI…) with its version and whether a newer one is out.
+  - **Update** runs the engine's own update the way it was installed: Homebrew, npm, or `claude update` for Claude Code's own installer. Anything else shows its version and no button.
+  - New agents start on the new version. Running ones keep theirs until restarted, and About names them with a **Restart Agent Manager** button.
+  - Only you can restart or update; agents are refused.
+
 ## 1.92.0 (2026-11-29)
 
 - **Ready worktrees:** a new agent's worktree is made ready before the agent starts, so it doesn't spend its first minutes on installs.

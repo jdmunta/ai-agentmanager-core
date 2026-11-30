@@ -2575,6 +2575,22 @@ test('1.72 on a phone: Why on a review line, Try this path, the guess, and Glanc
 });
 
 // Last: it restarts the daemon.
+test('About: Restart asks first, and the engines are listed with their versions', { skip }, async () => {
+  await js(`document.querySelector('#about-btn').click()`);
+  await until(`document.querySelector('#about-dialog').open && document.querySelector('#about-engines')`, 'About open');
+  const pid = (await api('GET', '/about')).daemon.pid;
+  await js(`document.querySelector('#about-restart').click()`);
+  await until(`document.querySelector('#update-dialog').open && /Restart Agent Manager\?/.test(document.querySelector('#update-title').textContent)`, 'asked first');
+  assert.ok(await js(`Boolean(document.querySelector('#update-actions [data-up="restart-go"]'))`));
+  await js(`document.querySelector('#update-actions [data-up="cancel"]').click()`);
+  await until(`!document.querySelector('#update-dialog').open`, 'cancelled');
+  assert.equal((await api('GET', '/about')).daemon.pid, pid, 'nothing restarted');
+  const rows = await api('GET', '/engines/versions');
+  if (rows.length) await until(`document.querySelectorAll('#about-engines .eng-list li').length === ${rows.length}`, 'one line per engine');
+  await js(`document.querySelector('#about-close').click()`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('a terminal connects again by itself after the daemon restarts', { skip }, async () => {
   const [a] = await api('GET', '/agents');
   const rows = `(document.querySelector('#terminal .xterm-rows')?.textContent ?? '')`;

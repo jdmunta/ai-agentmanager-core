@@ -177,6 +177,17 @@ export class Updates {
     return { check: this.enabled, updating: Boolean(this.busy), progress: this.progress, ...(this.last ?? {}) };
   }
 
+  /** Restart without updating (About's Restart): the same restart an update ends with. */
+  restartNow({ restart = restartDetached } = {}) {
+    if (this.busy) throw err(409, 'An update is running; it restarts by itself when installed');
+    if (this.restarting) return { restarting: true };
+    this.restarting = true;
+    setTimeout(() => (this.restarting = false), 120_000).unref?.(); // the restart didn't happen: let it be asked again
+    this.log('restart: asked from the app');
+    setTimeout(restart, 200);
+    return { restarting: true };
+  }
+
   /**
    * Install the newest release, then restart onto it. Answers once it knows there is something to
    * install ({ started, from, to }); the install goes on in the background and status().progress

@@ -100,6 +100,13 @@ a:hover { text-decoration: underline; }
 .about-list dt { color: var(--muted); }
 .about-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .about-list .sep { grid-column: 1 / -1; border-top: 1px solid var(--border); margin: 4px 0; }
+.about-engines h3 { margin: 4px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.about-engines .eng-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.about-engines .eng-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.about-engines .eng-name { min-width: 92px; color: var(--muted); }
+.about-engines .warn { color: var(--yellow); }
+.about-engines .ok { color: var(--green); }
+.about-engines .eng-list button { margin-left: auto; }
 .conn.ok::before { content: '● '; color: var(--green); }
 .conn.bad::before { content: '● '; color: var(--red); }
 /* Below 1100px the title and connection text step aside for the view buttons: the logo and a dot stay. */

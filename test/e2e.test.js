@@ -631,6 +631,13 @@ test('ready worktrees: .worktreeinclude files, node_modules cloned, the setup co
   const set = (body, headers) => call('PATCH', '/projects/rdy', body, headers);
   assert.equal((await set({ setup: 'rm -rf /' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403, "an agent can't set what runs here");
   assert.equal((await set({ setup: 'a\nb' })).status, 400, 'one line');
+  const asAgentHdr = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  assert.equal((await call('POST', '/restart', {}, asAgentHdr)).status, 403, "an agent can't restart Agent Manager");
+  assert.equal((await call('POST', '/engines/claude/update', {}, asAgentHdr)).status, 403, "an agent can't update an engine");
+  assert.equal((await call('POST', '/engines/nosuch/update', {})).status, 404);
+  const versions = await call('GET', '/engines/versions');
+  assert.equal(versions.status, 200);
+  assert.ok(Array.isArray(versions.body) && !versions.body.some((r) => r.bin === process.execPath), 'engines run through Node itself are not listed as an engine to update');
   assert.equal((await set({ setup: 'echo ran >> setup-ran.txt' })).status, 200);
   const make = async (intent) => {
     const [a] = (await call('POST', '/agents', { intent, dir: mine, worktree: true, base: 'HEAD', start: false })).body;
