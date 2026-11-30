@@ -86,6 +86,7 @@ export function initSpend({ api, esc, toast, $ }) {
         ${kpi('of yours per merged PR', t.youPerMerged == null ? '—' : span(t.youPerMerged), `${t.merged} merged`)}
         ${kpi('agents needed you', span(t.needs), 'a prompt, a question, a limit or a crash')}
         ${kpi('agents idle', span(t.waiting), 'finished, or waiting for your next message')}
+        ${y.thinkingMs != null ? kpi('thinking', span(y.thinkingMs), 'focus blocks and the system design: time for what only you can do') : ''}
       </div>
       ${whyHtml(t.why)}
       ${days.length > 1 ? `<div class="yt-bars" title="Each day: agents working (green) and needing you (red)">${days.map((d) => `<span title="${esc(d.day)}: agents worked ${span(d.working)}, needed you ${span(d.needs)}; your time ${span(d.you)}, ${d.merged} merged">${bar(d.needs, 'needs')}${bar(d.working, 'working')}</span>`).join('')}</div>` : ''}

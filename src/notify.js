@@ -337,6 +337,8 @@ export class Notifier {
   send(kind, agent, what) {
     const n = loadNotify();
     if (!n.enabled || !n.events[kind]) return;
+    // A focus block (focus.js): only what needs your judgement goes out now; the rest waits for its end.
+    if (this.manager.focus?.hold(kind)) return void this.digest.push({ at: new Date().toISOString(), kind, agent: agent.name, agentId: agent.id, line: what });
     const judge = this.manager.judge;
     if (!judge?.enabled || !TRIAGE.has(kind)) return this.deliver(kind, agent, what, n);
     const recent = this.log.slice(0, 8).map((r) => ({ at: r.at, kind: r.kind, agent: r.agent, urgency: r.urgency }));

@@ -9666,3 +9666,106 @@ test('cloud runs: the workflow (valid, inputs never pasted into a script), setup
   again.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('system design: parts read from the page, a change turned into work, critique, versions', async () => {
+  const { SystemDesigns, TEMPLATE, designChanges, parseParts, plainProposals } = await import('../src/systemdesign.js');
+  const parts = parseParts(TEMPLATE('Shop'));
+  assert.deepEqual(parts.map((p) => [p.name, p.code, p.uses, p.never]), [['web', ['src/web/**'], ['api'], ['db']], ['api', ['src/api/**'], ['db'], []], ['db', ['src/db/**'], [], []]]);
+  assert.equal(parts[0].about, 'what the person sees');
+  const changes = designChanges('## Parts\n- **a**: x\n', '## Parts\n- **a**: x\n- **b**: y. Uses: a.\n## Constraints\n- p95 under 200 ms\n');
+  assert.deepEqual(changes, [{ section: 'Parts', line: '- **b**: y. Uses: a.' }, { section: 'Constraints', line: '- p95 under 200 ms' }]);
+  const plain = plainProposals(changes, 'Shop');
+  assert.deepEqual(plain.map((p) => p.title), ['Parts: b: y. Uses: a.', 'Constraints: p95 under 200 ms']);
+  assert.match(plain[1].intent, /system design of Shop changed \(Constraints\): "p95 under 200 ms"\. Make the code match it/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-sys-'));
+  const asked = [];
+  let answer = '{"items":[{"title":"Add a latency budget test","intent":"Measure p95 of the api and fail above 200 ms."}]}';
+  const sd = new SystemDesigns({ dir, ask: async (p) => (asked.push(p), answer) });
+  assert.equal(sd.view('k', 'Shop').markdown, null);
+  assert.match(sd.view('k', 'Shop').template, /^# Shop: system design/);
+  await assert.rejects(sd.save('k', 'Shop', '  '), /empty/);
+  let v = await sd.save('k', 'Shop', TEMPLATE('Shop'), { thinkingMs: 120_000 });
+  assert.equal(v.proposal, null, 'the first version proposes nothing');
+  assert.equal(v.thinkingMs, 120_000);
+  v = await sd.save('k', 'Shop', `${TEMPLATE('Shop')}\n- p95 under 200 ms\n`.replace('## Decisions', '## Constraints2'), {});
+  v = await sd.save('k', 'Shop', TEMPLATE('Shop').replace('## Constraints\n', '## Constraints\n- p95 under 200 ms\n'));
+  assert.equal(v.versions, 2);
+  await new Promise((r) => setTimeout(r, 30));
+  v = sd.view('k', 'Shop');
+  assert.deepEqual([v.proposal.by, v.proposal.pending, v.proposal.items[0].title], ['ai', false, 'Add a latency budget test']);
+  assert.match(asked.at(-1), /What changed \(section \| line\):\nConstraints \| - p95 under 200 ms/);
+  const taken = sd.takeProposal('k', [0]);
+  assert.equal(taken[0].intent, 'Measure p95 of the api and fail above 200 ms.');
+  assert.equal(sd.view('k', 'Shop').proposal, null);
+  assert.throws(() => sd.takeProposal('k', [0]), /Nothing proposed/);
+  answer = '## Risks\n- One database for everything.\n## Alternatives not considered\n- None.\n## Open questions\n- Who owns db?\n## Contradictions\n- None.';
+  const c = await sd.critique('k', 'Shop');
+  assert.match(c.markdown, /^## Risks/);
+  assert.match(asked.at(-1), /sparring partner.*Do not rewrite the design/s);
+  assert.equal(sd.versions('k').length, 2);
+  assert.match(sd.version('k', 0).markdown, /^# Shop/);
+  // Kept across restarts, in SYSTEM.md too.
+  const again = new SystemDesigns({ dir });
+  assert.equal(again.view('k', 'Shop').critique.markdown, c.markdown);
+  assert.ok(fs.readdirSync(dir).some((f) => fs.existsSync(path.join(dir, f, 'SYSTEM.md'))));
+  await assert.rejects(again.critique('k', 'Shop'), /needs a model/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('drift: imports from the files an agent changed, put in the design parts, against Uses and Never uses', async () => {
+  const { driftLine, driftOf, importsOf, partOf, resolveImport } = await import('../src/drift.js');
+  const { parseParts, TEMPLATE } = await import('../src/systemdesign.js');
+  assert.deepEqual(importsOf('a.ts', "import x from '../db/pool';\nconst y = require('./util');\nimport('lodash');\nimport type { T } from \"../api/types\";"), ['../db/pool', './util', 'lodash', '../api/types']);
+  assert.deepEqual(importsOf('a.py', 'from app.db import session\nimport os, app.api.routes\nfrom . import util\n'), ['app.db', 'os', 'app.api.routes', '.']);
+  assert.equal(resolveImport('src/web/page.ts', '../db/pool'), 'src/db/pool');
+  assert.equal(resolveImport('src/web/page.ts', 'lodash'), null);
+  assert.equal(resolveImport('app/web/views.py', 'app.db'), 'app/db');
+  assert.equal(resolveImport('app/web/views.py', '..db'), 'app/db');
+  const parts = parseParts(TEMPLATE('Shop'));
+  assert.equal(partOf('src/db/pool', parts).name, 'db');
+  assert.equal(partOf('README.md', parts), null);
+  const files = { 'src/web/page.ts': "import { q } from '../db/pool';\nimport { get } from '../api/client';\nimport { x } from '../db/other';", 'src/api/orders.ts': "import { pay } from '../web/pay';", 'src/db/pool.ts': '', 'docs/a.md': "import '../db'" };
+  const found = driftOf({ parts, files: Object.keys(files), read: (f) => files[f] });
+  assert.deepEqual(found.map((d) => [d.file, d.part, d.to, d.rule]), [['src/web/page.ts', 'web', 'db', 'never'], ['src/api/orders.ts', 'api', 'web', 'unlisted']], 'web may not use db (once per file); api lists only db');
+  assert.match(driftLine(found), /^1 against the system design: src\/web\/page\.ts \(web\) uses db; 1 not in the design's Uses: src\/api\/orders\.ts \(api\) uses web$/);
+  assert.equal(driftLine([]), null);
+  assert.deepEqual(driftOf({ parts: parseParts('## Parts\n- **a**: no paths\n'), files: ['x.js'], read: () => '' }), [], 'parts without Code paths: nothing to check');
+});
+
+test('focus: a block holds chores and alerts, keeps judgement, counts thinking time, and starts from a calendar event', async () => {
+  const { Focus, JUDGEMENT_ALERTS, needClass } = await import('../src/focus.js');
+  assert.equal(needClass('question'), 'judgement');
+  assert.equal(needClass('prompt'), 'chore');
+  assert.ok(JUDGEMENT_ALERTS.has('error'));
+  let t = Date.parse('2026-11-30T10:00:00Z');
+  const ended = [];
+  const store = { data: {}, save() {} };
+  const f = new Focus({ store, now: () => t, onEnd: (x) => ended.push(x) });
+  assert.equal(f.hold('stuck'), false, 'no block: nothing held');
+  const v = f.start({ minutes: 60, why: 'checkout design' });
+  assert.deepEqual([v.on, v.why, v.until], [true, 'checkout design', '2026-11-30T11:00:00.000Z']);
+  assert.equal(f.hold('stuck'), true);
+  assert.equal(f.hold('needsInput'), true, 'a permission prompt is a chore');
+  assert.equal(f.hold('question'), false, 'a question to you is not held');
+  assert.equal(f.view().held, 2);
+  f.addThinking(600_000);
+  t += 30 * 60_000;
+  assert.equal(f.view().minutesToday, 30, 'design time during a block is not counted twice');
+  t += 31 * 60_000;
+  f.tick([]);
+  assert.deepEqual(ended, [{ held: 2, why: 'its time was up' }]);
+  assert.equal(f.view().on, false);
+  assert.equal(f.view().minutesToday, 60);
+  f.addThinking(15 * 60_000);
+  assert.equal(f.thinkingMs(7), 75 * 60_000);
+  // A calendar event named for focus starts one, once.
+  const ev = [{ title: 'Deep work: pricing model', start: '2026-11-30T11:30:00Z', end: '2026-11-30T12:30:00Z' }, { title: 'Standup', start: '2026-11-30T11:00:00Z', end: '2026-11-30T12:00:00Z' }];
+  t = Date.parse('2026-11-30T11:40:00Z');
+  f.tick(ev);
+  assert.deepEqual([f.view().on, f.view().why, f.view().until], [true, 'Deep work: pricing model', '2026-11-30T12:30:00.000Z']);
+  f.stop();
+  f.tick(ev);
+  assert.equal(f.view().on, false, 'stopped by hand: not started again for the same event');
+  assert.throws(() => f.start({ until: '2026-11-30T09:00:00Z' }), /ends in the future/);
+});

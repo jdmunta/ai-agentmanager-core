@@ -37,6 +37,7 @@ import { initShare } from '/shareui.js';
 import { initTalk } from '/talk.js';
 import { initSlackbot } from '/slackui.js';
 import { initCloud } from '/cloudui.js';
+import { initDesign, initFocus, needClass } from '/thinking.js';
 import { initMenu } from '/menu.js';
 import { initScreen } from '/screen.js';
 import { initSupport } from '/support.js';
@@ -88,6 +89,9 @@ const $ = (sel) => document.querySelector(sel);
 const agents = new Map();
 let backlogState = { items: [], projects: [], autoRun: true, defaultLimit: 2 };
 let projectsState = [];
+// Set as their modules load (thinking.js, cloudui.js); read by the inbox from the start.
+let focusState = { on: false };
+let cloudRuns = [];
 let sideTab = 'agents';
 let showCompleted = false;
 const races = new Map(); // race id -> scoreboard
@@ -1726,7 +1730,12 @@ $('#vault-btn').onclick = () => vaultUi.open();
 // Cloud runs (cloud.js): the screen, and a card in the inbox when one finishes.
 const cloudUi = initCloud({ api, esc, ago, toast, projects: () => projectsState });
 $('#cloud-btn').onclick = () => cloudUi.open();
-const loadCloud = () => cloudUi.load().then(renderInbox, () => {});
+// Time for thinking (thinking.js): the system design, focus blocks, and judgement apart from chores.
+const designUi = initDesign({ api, esc, ago, toast, md, projects: () => projectsState });
+$('#design-btn').onclick = () => designUi.open();
+initFocus({ api, esc, toast, $, onChange: (s) => ((focusState = s), renderInbox()) });
+let inboxClass = 'all'; // all | judgement | chore
+const loadCloud = () => cloudUi.load().then((list) => ((cloudRuns = list), renderInbox()), () => {});
 loadCloud();
 setInterval(loadCloud, 60_000);
 const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5 };
@@ -1787,7 +1796,7 @@ function skillDriftNeeds() {
 }
 /** Cloud runs that finished and you haven't looked at (cloud.js). */
 function cloudNeeds() {
-  return cloudUi.runs().filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !r.seen).map((r) => ({ a: { id: `cloud-${r.id}`, name: `☁ ${r.slug}`, priority: 2 }, kind: 'cloud', key: `cloud:${r.id}`, r }));
+  return cloudRuns.filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !r.seen).map((r) => ({ a: { id: `cloud-${r.id}`, name: `☁ ${r.slug}`, priority: 2 }, kind: 'cloud', key: `cloud:${r.id}`, r }));
 }
 function inboxItems() {
   return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds()]
@@ -2090,9 +2099,14 @@ function inboxStep(step, count) {
 }
 
 function renderInbox() {
-  const items = inboxItems();
+  const every = inboxItems();
+  // In a focus block only judgement shows; otherwise the filter you picked.
+  const focusing = Boolean(focusState.on);
+  const showing = focusing ? 'judgement' : inboxClass;
+  const judgementCount = every.filter((i) => needClass(i.kind) === 'judgement').length;
+  const items = showing === 'all' ? every : every.filter((i) => needClass(i.kind) === showing);
   const urgent = items.filter((i) => i.kind === 'approval' || i.kind === 'prompt' || i.kind === 'question' || i.kind === 'waiting').length;
-  $('#inbox-count').textContent = items.length ? String(items.length) : '';
+  $('#inbox-count').textContent = (focusing ? items : every).length ? String((focusing ? items : every).length) : '';
   $('#inbox-count').className = `badge ${urgent ? 'attention' : ''}`;
   if (sideTab !== 'inbox') return;
   const view = $('#inbox-view');
@@ -2106,12 +2120,24 @@ function renderInbox() {
     view,
     inboxSwitches() +
       (items.length
-        ? `<div class="counts inbox-counts" data-inbox-cards="${cards.length}"><span>${items.length} waiting on you</span><span class="spacer"></span>${steps}<button class="link" data-inbox-one title="${inboxOne ? 'The whole list again' : 'One card at a time, the next when it is answered; swipe to step through them'}">${inboxOne ? 'Show all' : 'One at a time'}</button></div><div class="needs inbox${inboxOne ? ' one' : ''}">${cards.map(([, html], n) => (inboxOne && n === now ? html.replace('class="need ', 'class="need now ') : html)).join('')}</div>`
-        : `<div class="empty"><p>Nothing needs you right now.</p><p>Prompts waiting for an answer, questions agents ask, agents that seem stuck and agents editing the same files show up here.</p></div>`),
+        ? `${classSwitch(every.length, judgementCount, showing, focusing)}<div class="counts inbox-counts" data-inbox-cards="${cards.length}"><span>${items.length} waiting on you</span><span class="spacer"></span>${steps}<button class="link" data-inbox-one title="${inboxOne ? 'The whole list again' : 'One card at a time, the next when it is answered; swipe to step through them'}">${inboxOne ? 'Show all' : 'One at a time'}</button></div><div class="needs inbox${inboxOne ? ' one' : ''}">${cards.map(([, html], n) => (inboxOne && n === now ? html.replace('class="need ', 'class="need now ') : html)).join('')}</div>`
+        : every.length || focusing ? `${classSwitch(every.length, judgementCount, showing, focusing)}<div class="empty"><p>${showing === 'judgement' ? 'Nothing needs your judgement right now.' : 'No chores right now.'}</p></div>` : `<div class="empty"><p>Nothing needs you right now.</p><p>Prompts waiting for an answer, questions agents ask, agents that seem stuck and agents editing the same files show up here.</p></div>`),
   );
 }
 
+/** All · Needs your judgement · Chores, above the inbox; in a focus block, what is held. */
+function classSwitch(all, judgement, showing, focusing) {
+  if (focusing) return `<div class="inbox-class hint">◐ Focus: only what needs your judgement (${judgement}). ${all - judgement} chore${all - judgement === 1 ? '' : 's'} wait for the end.</div>`;
+  const b = (k, label, n) => `<button type="button" class="link${showing === k ? ' on' : ''}" data-inbox-class="${k}">${label} <span class="badge">${n}</span></button>`;
+  return `<div class="inbox-class">${b('all', 'All', all)}${b('judgement', 'Needs your judgement', judgement)}${b('chore', 'Chores', all - judgement)}</div>`;
+}
+
 async function onNeed(e) {
+  const cls = e.target.closest('[data-inbox-class]')?.dataset.inboxClass;
+  if (cls) {
+    inboxClass = cls;
+    return renderInbox();
+  }
   // A recommendation's own buttons (Decide draws them on plan and question cards).
   if (decideUi?.handle(e)) return e.preventDefault();
   if (e.target.closest('[data-inbox-settings]')) return $('#settings-btn').click();
@@ -2239,7 +2265,7 @@ async function onNeed(e) {
           agents.set(a.id, a);
         }
         await api('POST', `/cloud/runs/${rid}/seen`);
-        await cloudUi.load();
+        cloudRuns = await cloudUi.load();
         renderInbox();
       }, el.dataset.ib === 'cloud-continue' ? 'Continued here' : 'OK');
     }
@@ -2859,6 +2885,23 @@ function bugRow(a, b) {
   </li>`;
 }
 
+// The drift row on an agent's page (drift.js): asked when its changes change, shown when there is a design.
+const driftSeen = new Map(); // agent id → the change it was asked for
+async function fillDrift(a) {
+  const sig = `${a.id}|${Object.keys(a.changed ?? {}).length}|${a.lastChangeAt ?? ''}|${a.brief?.updatedAt ?? ''}`;
+  let d = driftSeen.get(a.id);
+  if (!d || d.sig !== sig) {
+    d = { sig, v: await api('GET', `/agents/${a.id}/drift`).catch(() => null) };
+    driftSeen.set(a.id, d);
+  }
+  const rows = document.querySelectorAll(`.drift-row[data-drift-for="${CSS.escape(a.id)}"]`);
+  if (!d.v?.design || rows.length < 2) return;
+  rows.forEach((r) => (r.hidden = false));
+  const never = d.v.found.filter((x) => x.rule === 'never').length;
+  rows[1].className = `drift-row${never ? ' bad' : ''}`;
+  rows[1].textContent = d.v.found.length ? d.v.line : 'Follows the system design (no imports against it)';
+}
+
 function renderDetail() {
   renderNeeds();
   const a = agents.get(selectedId);
@@ -2866,6 +2909,7 @@ function renderDetail() {
   const body = $('#detail-body');
   body.hidden = !a;
   if (!a) return;
+  setTimeout(() => fillDrift(a).catch(() => {}), 0); // once the page below is drawn
 
   // Keep whatever the user is typing across live re-renders.
   const active = document.activeElement;
@@ -3003,6 +3047,7 @@ function renderDetail() {
           <dt>Head</dt><dd>${a.git?.head ? `<code>${esc(a.git.head.sha)}</code> ${esc(a.git.head.subject)}` : '—'}</dd>
           ${a.baseRef ? `<dt>Branched from</dt><dd><code>${esc(a.baseRef)}</code></dd>` : ''}
           ${a.worktree ? `<dt>Worktree of</dt><dd><code>${esc(a.sourceDir)}</code></dd>` : ''}
+          <dt class="drift-row" data-drift-for="${esc(a.id)}" hidden title="Its change against the project's system design (☰ → System design), read from the imports of the files it changed">Design</dt><dd class="drift-row" data-drift-for="${esc(a.id)}" hidden></dd>
           ${a.ready?.summary ? `<dt title="What was in its worktree before it started: copied from your checkout, cloned, or set up by the project's setup command (⚙ on the project)">Ready</dt><dd${a.ready.setup && !a.ready.setup.ok ? ' class="bad"' : ''}>${esc(a.ready.summary)}${a.ready.setup?.log ? ` · <span class="muted" title="${esc(a.ready.setup.tail ?? '')}">log: <code>${esc(a.ready.setup.log)}</code></span>` : ''}</dd>` : ''}
           ${a.laneInfo ? `<dt title="Its own ports and name ending, in its environment and instructions, so what it starts doesn't collide with another agent's. What it listens on now is in OS">Lane</dt><dd>ports <code>${a.laneInfo.first}–${a.laneInfo.last}</code> · names end with <code>${esc(a.laneInfo.suffix)}</code></dd>` : ''}
           ${noRepo(a) ? '' : `<dt>Repo memory</dt><dd><button class="link" data-act="memory" title="What agents learned working in this repo; every agent here gets it">View and edit</button></dd>`}

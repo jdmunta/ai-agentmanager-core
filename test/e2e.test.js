@@ -793,6 +793,49 @@ test('secrets: an agent asks by name, the person gives it in the inbox, only tha
   await call('DELETE', `/agents/${b.id}`);
 });
 
+test('system design: yours to write, given to the agents, their changes checked against it, its change turned into backlog work; focus blocks', async () => {
+  const dir = path.join(fs.realpathSync(home), 'sysdesign');
+  fs.mkdirSync(path.join(dir, 'src', 'web'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'src', 'db'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'web', 'page.js'), "import { q } from '../db/pool.js';\n");
+  fs.writeFileSync(path.join(dir, 'src', 'db', 'pool.js'), 'export const q = 1;\n');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  assert.equal((await call('POST', '/projects', { shortcut: 'sd', dir })).status, 200);
+  const as = (id) => ({ 'x-agentmgr': '1', 'x-agentmgr-agent': id });
+  const empty = (await call('GET', '/systems/sd')).body;
+  assert.equal(empty.markdown, null);
+  assert.match(empty.template, /## Parts/);
+  const design = '# Shop\n## Parts\n- **web**: pages. Code: src/web/**. Never uses: db.\n- **db**: storage. Code: src/db/**.\n## Constraints\n- Fast.\n';
+  assert.equal((await call('PUT', '/systems/sd', { markdown: design }, as('x'))).status, 403, "the design is the person's to write");
+  const saved = (await call('PUT', '/systems/sd', { markdown: design, thinkingMs: 300_000 })).body;
+  assert.deepEqual(saved.parts.map((p) => p.name), ['web', 'db']);
+  // Its agents are given it.
+  const [a] = (await call('POST', '/agents', { intent: 'Show the stock', dir })).body;
+  const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId) && l.args.includes('--append-system-prompt')), 8000, 'launch');
+  assert.match(launch.args[launch.args.indexOf('--append-system-prompt') + 1], /system design for sysdesign[\s\S]*<system-design>[\s\S]*Never uses: db/);
+  // Its change, checked against the design.
+  const now = await agentNow(a.id);
+  manager.changeSets.set(a.id, { files: { 'src/web/page.js': {} } });
+  const drift = (await call('GET', `/agents/${a.id}/drift`)).body;
+  assert.equal(now.workdir, dir);
+  assert.deepEqual(drift.found.map((d) => [d.file, d.to, d.rule]), [['src/web/page.js', 'db', 'never']]);
+  assert.match(manager.driftOf(manager.store.get(a.id)), /1 against the system design: src\/web\/page\.js \(web\) uses db/);
+  // A change to the design: the work it asks for, to the backlog.
+  const changed = (await call('PUT', '/systems/sd', { markdown: design.replace('- Fast.', '- Fast.\n- Every page loads in under a second.') })).body;
+  assert.equal(changed.proposal.items.length >= 1, true);
+  assert.equal((await call('POST', '/systems/sd/proposal', { picks: [0] }, as(a.id))).status, 403);
+  const added = (await call('POST', '/systems/sd/proposal', { picks: [0] })).body;
+  assert.equal(added.length, 1);
+  assert.match(added[0].title ?? added[0].intent ?? '', /under a second/);
+  // Focus: yours to start; thinking time in Your time.
+  assert.equal((await call('POST', '/focus', { minutes: 30 }, as(a.id))).status, 403);
+  const f = (await call('POST', '/focus', { minutes: 30, why: 'pricing' })).body;
+  assert.deepEqual([f.on, f.why], [true, 'pricing']);
+  assert.ok((await call('GET', '/your-time')).body.thinkingMs >= 0);
+  assert.equal((await call('DELETE', '/focus')).body.on, false);
+  await call('DELETE', `/agents/${a.id}`);
+});
+
 test('task agents keep a brief and are told to follow skills and hooks; general sessions are not', async () => {
   const [a] = (await call('POST', '/agents', { intent: 'Brief me' })).body;
   const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 8000, 'launch');
@@ -2226,7 +2269,8 @@ test("test the tests: the agent's changed lines are broken one at a time with it
 test('production signal: an incident reported by a tool is linked to its merged pull request; an agent cannot report one', async () => {
   const url = 'https://github.com/acme/incident/pull/41';
   manager.store.data.quality ??= { items: {} };
-  manager.store.data.quality.items[url] = { url, number: 41, title: 'Faster totals', repo: 'acme/incident', mergedAt: new Date(Date.now() - 3_600_000).toISOString(), facts: { files: ['src/total.js'], mergeCommit: 'feedbeef1234' }, after: { fixes: [], checks: { state: 'passed' } }, agentId: 'gone' };
+  // Merged a minute ago: in this week's period, even just after midnight on a Monday.
+  manager.store.data.quality.items[url] = { url, number: 41, title: 'Faster totals', repo: 'acme/incident', mergedAt: new Date(Date.now() - 60_000).toISOString(), facts: { files: ['src/total.js'], mergeCommit: 'feedbeef1234' }, after: { fixes: [], checks: { state: 'passed' } }, agentId: 'gone' };
   const refused = await call('POST', '/quality/incident', { title: 'x', pr: url }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'someone' });
   assert.equal(refused.status, 403);
   assert.equal((await call('POST', '/quality/incident', { title: 'Boom', files: ['nowhere.js'] })).status, 404);
