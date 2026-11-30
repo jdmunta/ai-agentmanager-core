@@ -9357,30 +9357,37 @@ test('vault: names like environment variables, values in the store, read only wh
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('share links: a tunnel per port, the link once it is up, ended by time, by hand or on shutdown', async () => {
-  const { Shares, tunnelUrl } = await import('../src/share.js');
+test('share links: a tunnel per port to a gate, the link once it is up, ended by time, by hand or on shutdown', async () => {
+  const { Shares, tunnelUrl, funnelUrl } = await import('../src/share.js');
   const { EventEmitter } = await import('node:events');
   assert.equal(tunnelUrl('INF |  https://calm-river-12.trycloudflare.com  |'), 'https://calm-river-12.trycloudflare.com');
   assert.equal(tunnelUrl('https://example.com'), null);
+  assert.equal(funnelUrl('Available on the internet:\n\nhttps://mac.tail1.ts.net:10000/\n|-- proxy http://127.0.0.1:5'), 'https://mac.tail1.ts.net:10000');
   const procs = [];
-  const fake = (args) => {
-    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false, args });
-    p.kill = () => ((p.killed = true), p.emit('exit', 0));
+  const fake = (args, via) => {
+    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false, args, via });
+    p.kill = (sig = 'SIGTERM') => ((p.killed = sig), p.emit('exit', 0));
     procs.push(p);
-    setTimeout(() => p.stderr.emit('data', `INF Your quick Tunnel has been created! Visit it at:\nINF |  https://t${procs.length}.trycloudflare.com  |\n`), 20);
-    setTimeout(() => p.stderr.emit('data', 'INF Registered tunnel connection connIndex=0\n'), 40);
+    if (via === 'tailscale') setTimeout(() => p.stdout.emit('data', `Available on the internet:\n\nhttps://mac.tail1.ts.net:10000/\n|-- / proxy ${args.at(-1)}\n\nPress Ctrl+C to exit.\n`), 20);
+    else {
+      setTimeout(() => p.stderr.emit('data', `INF Your quick Tunnel has been created! Visit it at:\nINF |  https://t${procs.length}.trycloudflare.com  |\n`), 20);
+      setTimeout(() => p.stderr.emit('data', 'INF Registered tunnel connection connIndex=0\n'), 40);
+    }
     return p;
   };
   const logs = [];
-  const sh = new Shares({ spawnTunnel: fake, log: (m) => logs.push(m) });
+  const sh = new Shares({ spawnTunnel: fake, tailscaleState: async () => null, log: (m) => logs.push(m) });
   await assert.rejects(sh.create({ port: 'x' }), /Which port/);
   const s = await sh.create({ agentId: 'a1', agentName: 'cart', port: 3000, minutes: 30 });
-  assert.equal(s.url, 'https://t1.trycloudflare.com');
-  assert.deepEqual(procs[0].args, ['tunnel', '--no-autoupdate', '--url', 'http://localhost:3000', '--http-host-header', 'localhost:3000']);
+  assert.match(s.url, /^https:\/\/t1\.trycloudflare\.com\/\?k=[\w-]{24}$/);
+  assert.equal(s.via, 'cloudflared');
+  assert.deepEqual(procs[0].args.slice(0, 3), ['tunnel', '--no-autoupdate', '--url']);
+  assert.match(procs[0].args[3], /^http:\/\/127\.0\.0\.1:\d+$/, 'the tunnel reaches the gate, not the page');
   assert.equal(Date.parse(s.until) - Date.parse(s.at), 30 * 60_000);
   assert.equal((await sh.create({ port: 3000 })).id, s.id, 'one link per port');
-  assert.deepEqual(sh.list('a1').map((x) => x.url), ['https://t1.trycloudflare.com']);
-  assert.equal('proc' in sh.list()[0], false);
+  assert.deepEqual(sh.list('a1').map((x) => x.url), [s.url]);
+  assert.ok(!('proc' in sh.list()[0]) && !('key' in sh.list()[0]) && !('gate' in sh.list()[0]));
+  assert.ok(!logs.some((l) => l.includes('?k=')), 'the key is not logged');
   sh.stop(s.id);
   assert.ok(procs[0].killed);
   assert.deepEqual(sh.list(), []);
@@ -9391,8 +9398,108 @@ test('share links: a tunnel per port, the link once it is up, ended by time, by 
   sh.close();
   assert.ok(procs[2].killed);
   assert.ok(logs.some((l) => /stopped \(Agent Manager stopped\)/.test(l)));
-  const failing = new Shares({ spawnTunnel: () => { const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} }); setTimeout(() => (p.stderr.emit('data', 'ERR failed to request quick Tunnel'), p.emit('exit', 1)), 10); return p; } });
+  const failing = new Shares({ tailscaleState: async () => null, spawnTunnel: () => { const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} }); setTimeout(() => (p.stderr.emit('data', 'ERR failed to request quick Tunnel'), p.emit('exit', 1)), 10); return p; } });
   await assert.rejects(failing.create({ port: 3000 }), /cloudflared stopped \(exit 1\): ERR failed to request quick Tunnel/);
+
+  // Tailscale Funnel when it is ready, on port 10000; one link at a time there, the next by Cloudflare.
+  const ready = { status: { BackendState: 'Running', Self: { DNSName: 'mac.tail1.ts.net.', CapMap: { funnel: [], 'https://tailscale.com/cap/funnel-ports?ports=443,8443,10000': [] } } }, serve: { Web: { 'mac.tail1.ts.net:443': {} } } };
+  const ts = new Shares({ spawnTunnel: fake, tailscaleState: async () => ready });
+  const f = await ts.create({ port: 3000 });
+  assert.equal(f.via, 'tailscale');
+  assert.match(f.url, /^https:\/\/mac\.tail1\.ts\.net:10000\/\?k=/);
+  assert.deepEqual(procs.at(-1).args.slice(0, 2), ['funnel', '--https=10000']);
+  assert.equal((await ts.create({ port: 3001 })).via, 'cloudflared', 'Funnel is taken: Cloudflare');
+  ts.close();
+  assert.equal(procs.at(-2).killed, 'SIGINT', 'Funnel ends on Ctrl+C, which takes its address down');
+  assert.equal(procs.at(-1).killed, 'SIGTERM');
+  const only = new Shares({ config: { share: { via: 'tailscale' } }, spawnTunnel: fake, tailscaleState: async () => ({ ...ready, serve: { TCP: { 10000: {} } } }) });
+  await assert.rejects(only.create({ port: 3000 }), /Tailscale Funnel can't make the link: Tailscale already serves something on port 10000/);
+  const cf = new Shares({ config: { share: { via: 'cloudflared' } }, spawnTunnel: fake, tailscaleState: async () => ready });
+  assert.equal((await cf.create({ port: 3000 })).via, 'cloudflared');
+  cf.close();
+});
+
+test('share links: tunnels left by a run that was killed are ended at the next start; nothing else is', async () => {
+  const { Shares } = await import('../src/share.js');
+  const { spawn } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-share-'));
+  const pidFile = path.join(dir, 'share-tunnels.json');
+  const keep = 'process.on("SIGINT", () => process.exit(0)); setInterval(() => {}, 1000); console.log("ready")';
+  const started = (p) => new Promise((r) => p.stdout.once('data', r));
+  const left = spawn(process.execPath, ['-e', keep, 'funnel', '--https=10000', 'http://127.0.0.1:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const other = spawn(process.execPath, ['-e', keep, 'something-else'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  await Promise.all([started(left), started(other)]);
+  fs.writeFileSync(pidFile, JSON.stringify([{ pid: left.pid, via: 'tailscale' }, { pid: other.pid, via: 'tailscale' }]));
+  const gone = new Promise((r) => left.once('exit', (code, sig) => r(code ?? sig)));
+  const logs = [];
+  new Shares({ pidFile, log: (m) => logs.push(m) });
+  assert.equal(await Promise.race([gone, new Promise((r) => setTimeout(() => r('still running'), 5000))]), 0, 'ended with Ctrl+C');
+  assert.equal(other.exitCode, null, 'a process that is not our tunnel is left alone');
+  assert.match(logs.join('\n'), new RegExp(`ended a tailscale tunnel left from before \\(pid ${left.pid}\\)`));
+  assert.deepEqual(JSON.parse(fs.readFileSync(pidFile, 'utf8')), []);
+  other.kill();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('share links: Funnel is used only when it is on, allowed on the port and free', async () => {
+  const { funnelReady } = await import('../src/share.js');
+  const self = (caps) => ({ BackendState: 'Running', Self: { DNSName: 'mac.t.ts.net.', CapMap: Object.fromEntries(caps.map((c) => [c, []])) } });
+  assert.deepEqual(funnelReady(self(['funnel']), {}), { ok: true, host: 'mac.t.ts.net' });
+  assert.match(funnelReady({ BackendState: 'Stopped' }, {}).why, /not running/);
+  assert.match(funnelReady(self(['https']), {}).why, /Funnel is not turned on/);
+  assert.match(funnelReady(self(['funnel', 'https://tailscale.com/cap/funnel-ports?ports=443,8443']), {}).why, /does not allow port 10000/);
+  assert.match(funnelReady(self(['funnel']), { Web: { 'mac.t.ts.net:10000': {} } }).why, /already serves something on port 10000/);
+  assert.equal(funnelReady(self(['funnel']), { Web: { 'mac.t.ts.net:443': {} }, TCP: { 443: {} } }).ok, true, 'your other ports are yours');
+});
+
+test('share links: the gate lets in a browser with the key, passes it to the page and its WebSockets, and no one else', async () => {
+  const { openGate } = await import('../src/share.js');
+  const { WebSocketServer, default: WebSocket } = await import('ws');
+  const http = await import('node:http');
+  const seen = [];
+  const page = http.createServer((req, res) => {
+    seen.push({ url: req.url, host: req.headers.host, cookie: req.headers.cookie ?? null });
+    res.setHeader('set-cookie', ['a=1', 'b=2']);
+    res.end(`page ${req.url}`);
+  });
+  const wss = new WebSocketServer({ server: page });
+  wss.on('connection', (ws) => ws.on('message', (m) => ws.send(`echo ${m}`)));
+  await new Promise((r) => page.listen(0, 'localhost', r));
+  const port = page.address().port;
+  const gate = await openGate({ port, key: 'sekret-key', minutes: 30 });
+  const base = `http://127.0.0.1:${gate.address().port}`;
+  const get = (p, headers = {}) => fetch(base + p, { headers, redirect: 'manual' });
+
+  assert.equal((await get('/')).status, 404, 'no key: nothing');
+  assert.equal((await get('/?k=wrong')).status, 404);
+  assert.equal((await get('/', { cookie: 'agentmgr_share=wrong' })).status, 404);
+  const r = await get('/app?x=1&k=sekret-key');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), '/app?x=1', 'the key leaves the address');
+  assert.match(r.headers.get('set-cookie'), /^agentmgr_share=sekret-key; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=1800/);
+  assert.equal(seen.length, 0, 'the page saw none of it');
+  const ok = await get('/app?x=1', { cookie: 'theirs=1; agentmgr_share=sekret-key' });
+  assert.equal(await ok.text(), 'page /app?x=1');
+  assert.deepEqual(ok.headers.getSetCookie(), ['a=1', 'b=2'], "the page's own headers, as they were");
+  assert.deepEqual(seen.at(-1), { url: '/app?x=1', host: `localhost:${port}`, cookie: 'theirs=1' }, 'its own Host; the key is not passed on');
+
+  const ws = new WebSocket(`ws://127.0.0.1:${gate.address().port}/hmr`, { headers: { cookie: 'agentmgr_share=sekret-key' } });
+  const echo = await new Promise((resolve, reject) => {
+    ws.on('open', () => ws.send('hi'));
+    ws.on('message', (m) => resolve(String(m)));
+    ws.on('error', reject);
+  });
+  assert.equal(echo, 'echo hi', 'live reload gets through');
+  ws.close();
+  const refused = new WebSocket(`ws://127.0.0.1:${gate.address().port}/hmr`);
+  await new Promise((resolve) => refused.on('error', resolve).on('unexpected-response', resolve));
+
+  page.close();
+  page.closeAllConnections();
+  assert.equal((await get('/', { cookie: 'agentmgr_share=sekret-key' })).status, 502, 'the page stopped: said so');
+  gate.close();
+  gate.closeAllConnections();
+  wss.close();
 });
 
 test('talk: what a spoken line means, the status read aloud, and which choice is yes', async () => {
