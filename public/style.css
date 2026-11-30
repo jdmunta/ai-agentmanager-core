@@ -2532,3 +2532,24 @@ body.held .toast { bottom: 76px; }
 .cloud-runs li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
 .cloud-intent { margin: 2px 0; }
 .cloud-status { margin: 6px 0; }
+
+/* Time for thinking (thinking.js): the Focus button, its bar and menu; the inbox split; the design editor. */
+.focus-btn { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; cursor: pointer; }
+.focus-btn.on { color: var(--text, inherit); background: var(--accent-soft, rgba(120, 130, 250, 0.18)); border-color: var(--accent, #6c74f5); font-weight: 600; }
+.focus-menu[hidden] { display: none; }
+.focus-menu-fixed { position: fixed; top: 52px; right: 16px; }
+.focus-menu { position: absolute; z-index: 70; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2); }
+.focus-menu button { text-align: left; }
+.focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 16px; font-size: 13px; background: var(--accent-soft, rgba(120, 130, 250, 0.14)); border-bottom: 1px solid var(--border); }
+.focus-bar button { margin-left: auto; }
+.inbox-class { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0; font-size: 13px; }
+.inbox-class .on { font-weight: 600; text-decoration: underline; }
+.design-dialog { width: min(1100px, calc(100vw - 32px)); }
+.design-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; margin-top: 8px; }
+.design-edit textarea { width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; line-height: 1.45; min-height: 50vh; }
+.design-side { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.design-side section { margin-bottom: 14px; }
+.design-side ul { padding-left: 18px; }
+.design-proposal ul { list-style: none; padding: 0; }
+.design-parts li { margin: 3px 0; }
+@media (max-width: 760px) { .design-grid { grid-template-columns: minmax(0, 1fr); } .design-edit textarea { min-height: 40vh; } }

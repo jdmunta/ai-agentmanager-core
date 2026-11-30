@@ -157,6 +157,8 @@ import { deviceTools, devicePrompt, lookPrompt } from './look.js';
 import { checkName, secretPrompt } from './vault.js';
 import { statusSpeech, talkIntent, yesKey } from './talk.js';
 import { cleanNetwork, sandboxFor } from './netlimit.js';
+import { designPrompt } from './systemdesign.js';
+import { driftIn, driftLine } from './drift.js';
 import { findBrowser } from './livebrowser.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
@@ -2349,6 +2351,9 @@ export class AgentManager extends EventEmitter {
       const tools = deviceTools(this.config);
       if (tools.ios || tools.android) prompts.push(devicePrompt(tools));
     }
+    // The person's system design for its project (systemdesign.js): what it follows.
+    const system = task && !NO_REPO.has(agent.kind) ? this.systems?.read(projectOf(agent).key) : null;
+    if (system?.markdown) prompts.push(designPrompt(projectOf(agent).name, system.markdown));
     // Credentials it needs: asked for by name and given by the person (vault.js), never pasted in.
     if (task && this.vault && this.config.vault !== false) prompts.push(secretPrompt());
     // Appended system prompts last only for the process they're passed to, so they go on every launch.
@@ -4128,7 +4133,7 @@ export class AgentManager extends EventEmitter {
     const standards = (await this.standards?.assess(agent.id, data)) ?? null;
     const proof = this.proof?.forScore(cur0) ?? null;
     const breaks = this.mutate?.forScore(cur0, data.diffHash) ?? null;
-    const f = scoreFacts({ files: data.files, prs: Object.values(cur0.prs ?? {}), brief: cur0.brief, plan: doc('plan'), spec: doc('spec'), standards, agreed: cur0.acceptance?.status === 'agreed' ? cur0.acceptance.points : null, proof, breaks, looks: cur0.looks ?? null });
+    const f = scoreFacts({ files: data.files, prs: Object.values(cur0.prs ?? {}), brief: cur0.brief, plan: doc('plan'), spec: doc('spec'), standards, agreed: cur0.acceptance?.status === 'agreed' ? cur0.acceptance.points : null, proof, breaks, looks: cur0.looks ?? null, drift: this.driftOf(cur0) });
     const writer = this.writerFor(agent);
     const prompt = scorecardPrompt({ ...ctx, briefMarkdown: this.briefFile(agent.id).markdown ?? '', intentDoc: doc('intent'), specDoc: doc('spec'), planDoc: doc('plan'), proofDoc: proof?.entries?.length ? proofBlock(proof.entries) : '', hunks, facts: f, lessons: standards?.lessons ?? [] });
     const sc = combine(parseJsonReply(await this.oneShot(agent, prompt, writer)), f, hunks, { lessons: standards?.lessons ?? [], bar: standards?.bar ?? null });
@@ -4581,6 +4586,17 @@ export class AgentManager extends EventEmitter {
       project: agent.projectInfo?.name ?? null,
       status: agent.status,
     };
+  }
+
+  /** Where its change goes against the project's system design (drift.js): a line, or null. */
+  driftOf(agent) {
+    const d = this.systems?.read(projectOf(agent).key);
+    if (!d?.markdown || !agent.workdir) return null;
+    try {
+      return driftLine(driftIn(agent.workdir, this.systems.view(projectOf(agent).key, '').parts, Object.keys(this.changeSets.get(agent.id)?.files ?? {})));
+    } catch {
+      return null;
+    }
   }
 
   /** 🎙 Talk (talk.js): a spoken line to one agent, and what to say back. */

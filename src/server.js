@@ -82,6 +82,9 @@ import { Vault } from './vault.js';
 import { Shares } from './share.js';
 import { Slackbot } from './slackbot.js';
 import { Cloud } from './cloud.js';
+import { SystemDesigns } from './systemdesign.js';
+import { Focus } from './focus.js';
+import { driftIn, driftLine } from './drift.js';
 import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
 import { System } from './system.js';
@@ -533,6 +536,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     onChange: () => pushPlan(),
   });
   const calendar = new Calendar({ config });
+  // Focus blocks (focus.js): held alerts go out as one digest at the end; a calendar event can start one.
+  const focus = new Focus({ store, onEnd: () => notifier.flushDigest(true), log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.focus = focus;
+  const focusTick = setInterval(() => calendar.todayEvents().then((ev) => focus.tick(ev), () => focus.tick([])), 60_000);
+  focusTick.unref?.();
   const triggers = new Triggers({ manager, store, config, notifier });
   const budgets = new Budgets({ manager, store, config, notifier });
   const playbooks = new Playbooks({ manager, store });
@@ -911,6 +919,44 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return { value: manager.vault.read(req.params.name, a.id, projectOf(a).key) };
   }));
   api.post('/agents/:id/secrets/:name/answer', wrap((req) => (yoursOnly(req, 'Giving a secret'), manager.answerSecret(req.params.id, req.params.name, { value: req.body?.value || null, allow: req.body?.allow }))));
+  // The system design (systemdesign.js): the person writes it; AI critiques; changes become proposed work.
+  const designAsk = (prompt) => manager.oneShot(null, prompt, { engine: engineOf(config.explain?.engine ?? 'claude'), model: config.explain?.model ?? null, timeoutMs: 180_000 });
+  manager.systems = new SystemDesigns({ ask: config.design?.ai === false ? null : designAsk, log: (m) => console.log(`[agentmgr] ${m}`) });
+  const projectFor = (ref) => {
+    const p = manager.resolveProject(ref);
+    if (!p) throw fail(404, `No project "${ref}"`);
+    return p;
+  };
+  api.get('/systems/:project', wrap((req) => {
+    const p = projectFor(req.params.project);
+    return { ...manager.systems.view(p.key, p.name), shortcut: p.shortcut, history: manager.systems.versions(p.key) };
+  }));
+  api.put('/systems/:project', wrap(async (req) => {
+    yoursOnly(req, 'Writing the system design');
+    const p = projectFor(req.params.project);
+    const v = await manager.systems.save(p.key, p.name, req.body?.markdown, { thinkingMs: req.body?.thinkingMs });
+    focus.addThinking(req.body?.thinkingMs);
+    return { ...v, shortcut: p.shortcut };
+  }));
+  api.get('/systems/:project/versions/:i', wrap((req) => manager.systems.version(projectFor(req.params.project).key, req.params.i)));
+  api.post('/systems/:project/critique', wrap((req) => (yoursOnly(req, 'Asking for a critique'), manager.systems.critique(projectFor(req.params.project).key, projectFor(req.params.project).name))));
+  api.post('/systems/:project/proposal', wrap((req) => {
+    yoursOnly(req, 'Turning the design into work');
+    const p = projectFor(req.params.project);
+    const items = manager.systems.takeProposal(p.key, req.body?.picks);
+    return items.length ? backlog.add(items.map((i) => i.intent), { project: p.shortcut }) : [];
+  }));
+  api.get('/agents/:id/drift', wrap((req) => {
+    const a = manager.mustGet(req.params.id);
+    const d = manager.systems.read(projectOf(a).key);
+    if (!d?.markdown || !a.workdir) return { found: [], line: null, design: Boolean(d?.markdown) };
+    const found = driftIn(a.workdir, manager.systems.view(projectOf(a).key, '').parts, Object.keys(manager.changeSets.get(a.id)?.files ?? {}));
+    return { found, line: driftLine(found), design: true };
+  }));
+  // Focus blocks: only judgement reaches you; the rest waits.
+  api.get('/focus', wrap(() => focus.view()));
+  api.post('/focus', wrap((req) => (yoursOnly(req, 'Starting a focus block'), focus.start({ minutes: req.body?.minutes, why: req.body?.why }))));
+  api.delete('/focus', wrap((req) => (yoursOnly(req, 'Ending a focus block'), focus.stop())));
   // Cloud runs (cloud.js): set up, started and continued by the person.
   api.get('/cloud/runs', wrap(() => cloud.list()));
   api.get('/cloud/status/:project', wrap((req) => cloud.status(req.params.project)));
@@ -1587,7 +1633,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       res.download(file, name);
     });
   }
-  api.get('/your-time', wrap((req) => yourTime.view({ days: req.query.days === undefined ? 30 : Math.max(0, Math.min(365, Math.floor(Number(req.query.days)) || 0)) })));
+  api.get('/your-time', wrap((req) => {
+    const days = req.query.days === undefined ? 30 : Math.max(0, Math.min(365, Math.floor(Number(req.query.days)) || 0));
+    // Thinking: focus blocks and time in the design space (focus.js).
+    return { ...yourTime.view({ days }), thinkingMs: focus.thinkingMs(days || 1) };
+  }));
   api.get('/stats', wrap((req) => {
     const days = req.query.days === undefined ? 30 : Math.max(0, Math.min(3650, Math.floor(Number(req.query.days)) || 0));
     return stats(store.list(), { days, projectOf: (a) => manager.projectInfo(a)?.name ?? null });
@@ -2627,6 +2677,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     playbooks.close();
     updates.close();
     shares.close();
+    clearInterval(focusTick);
     slackbot.stop();
     cloud.close();
     mcp.close();

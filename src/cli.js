@@ -2025,6 +2025,36 @@ export async function main(argv) {
       console.log(dim(b.note));
     });
 
+  program
+    .command('design')
+    .description("A project's system design (yours to write): print it, set it from a file, or ask for a critique")
+    .argument('<shortcut>')
+    .option('--file <path>', 'set the design from this Markdown file')
+    .option('--critique', 'ask a sparring partner for risks, alternatives, open questions and contradictions')
+    .action(async (sc, o) => {
+      await daemon();
+      const at = `/systems/${encodeURIComponent(sc)}`;
+      if (o.file) {
+        const v = await api('PUT', at, { markdown: fs.readFileSync(o.file, 'utf8') });
+        console.log(`${green('✓')} saved; ${v.parts.length} parts${v.proposal ? `; ${v.proposal.items.length} pieces of work proposed (☰ → System design to add them to the backlog)` : ''}`);
+        return;
+      }
+      if (o.critique) return console.log((await api('POST', `${at}/critique`)).markdown);
+      const v = await api('GET', at);
+      console.log(v.markdown ?? dim(`No design yet. Start from this outline (agentmgr design ${sc} --file SYSTEM.md):\n\n${v.template}`));
+    });
+
+  program
+    .command('focus')
+    .description('A focus block: for a while only what needs your judgement reaches you; chores and alerts wait for the end')
+    .argument('[minutes]', 'how long (default 90), or off')
+    .option('--why <text>', 'what you are thinking about')
+    .action(async (min, o) => {
+      await daemon();
+      const s = min === 'off' ? await api('DELETE', '/focus') : min || o.why ? await api('POST', '/focus', { minutes: Number(min) || 90, why: o.why }) : await api('GET', '/focus');
+      console.log(s.on ? `◐ Focus until ${new Date(s.until).toLocaleTimeString()}${s.why ? ` (${s.why})` : ''}${s.held ? dim(` · ${s.held} held`) : ''}` : `Focus off${s.minutesToday ? dim(` · ${s.minutesToday} min of thinking today`) : ''}`);
+    });
+
   const cloudCmd = program.command('cloud').description('Cloud runs: agents on GitHub Actions, so work goes on while this computer is off');
   cloudCmd
     .command('setup')

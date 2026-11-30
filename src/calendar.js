@@ -370,6 +370,16 @@ export class Calendar {
   }
 
   /** Today planned around the meetings; { connected: false } when no calendar is set. */
+  /** Today's events from the calendars connected ([] when none), for focus blocks (focus.js). */
+  async todayEvents() {
+    const s = this.settings;
+    if (!s.ics.length) return [];
+    const now = this.now();
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const loaded = await Promise.all(s.ics.map((u) => this.load(u)));
+    return eventsBetween(loaded.flatMap((l) => l.events), dayStart, dayStart + DAY);
+  }
+
   async day({ items = [], agents = [] } = {}) {
     const s = this.settings;
     if (!s.ics.length) return { connected: false, workStart: s.workStart, workEnd: s.workEnd };

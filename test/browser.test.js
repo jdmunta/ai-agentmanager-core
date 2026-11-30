@@ -2631,6 +2631,27 @@ test('the new screens: a secret asked for in the inbox, Secrets, Cloud runs, Sha
   await js(`document.querySelector('#alerts-close').click()`);
   // Share and Talk on the terminal bar.
   assert.ok(await js(`Boolean(document.querySelector('#share-open') && document.querySelector('#talk-open'))`));
+  // Focus: the menu, the bar, only judgement in the inbox, and the end.
+  await js(`document.querySelector('#focus-menu-btn').click()`);
+  await js(`document.querySelector('.focus-menu [data-focus-min="30"]').click()`);
+  await until(`!document.querySelector('#focus-bar').hidden && /Only what needs your judgement shows/.test(document.querySelector('#focus-bar').textContent)`, 'the focus bar');
+  await js(`document.querySelector('[data-tab="inbox"]').click()`);
+  await until(`/◐ Focus: only what needs your judgement/.test(document.querySelector('#inbox-view').textContent)`, 'the inbox in focus');
+  await js(`document.querySelector('#focus-bar [data-focus="stop"]').click()`);
+  await until(`document.querySelector('#focus-bar').hidden && document.querySelector('#focus-btn').hidden`, 'focus ended');
+  // The system design editor: a project, its starting outline, saved.
+  await js(`document.querySelector('#design-btn').click()`);
+  await until(`document.querySelector('.design-dialog')?.open`, 'System design');
+  // The first project the page knows.
+  const sc = await js(`document.querySelector('.design-dialog [name=project]').options[1]?.value ?? null`);
+  if (sc) {
+    await js(`(() => { const s = document.querySelector('.design-dialog [name=project]'); s.value = ${JSON.stringify(sc)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(`/## Parts/.test(document.querySelector('.design-dialog [name=markdown]')?.value ?? '')`, 'the outline');
+    await js(`document.querySelector('.design-dialog [data-design="save"]').click()`);
+    await until(`/Saved/.test(document.querySelector('.design-dialog .design-edit .hint')?.textContent ?? '')`, 'saved');
+    assert.match((await api('GET', `/systems/${sc}`)).markdown, /## Parts/);
+  }
+  await js(`document.querySelector('.design-dialog [data-design="close"]').click()`);
   await api('DELETE', '/vault/PAY_KEY');
   await api('DELETE', `/agents/${a.id}`);
   assert.deepEqual(errors, [], 'no errors on the page');

@@ -609,6 +609,48 @@ For a change you'd see in a browser, "it works" is also the agent's word unless 
 - **Phone apps.** With Xcode's iOS Simulator or Android's `adb` on this computer, `agentmgr look --ios <bundle id or deep link>` and `agentmgr look --android <package or deep link>` open the app in the simulator or emulator that is running, save a screenshot and print the errors the system logged; agents changing an iOS or Android app are asked to use them, with `--before` and `--label` as for pages.
 - **Limits.** Only local addresses can be opened (`localhost`, `127.0.0.1`), and an agent can only look at its own pages. Screenshots are kept with the brief, outside the repository (the last 40). It needs Chrome, Chromium, Brave or Edge on this computer; without one, agents aren't asked. Agents in a container aren't asked either, because this computer's Chrome can't reach their ports. `"look": false` in `config.json` stops asking agents.
 
+## Time to think: you design, agents build
+
+Agent Manager is built so your time goes to what only you can do (deciding what the system should be) while agents do the tasks.
+
+### System design: yours to write
+
+**☰ → System design…** (or `agentmgr design <shortcut>`) holds each project's design, written by you, by voice too (the 🎤 works in it). It starts from an outline with four sections:
+- **Goals**
+- **Parts:** each with what it is for, where its code lives (`Code: src/web/**`), what it uses (`Uses: api`) and what it must not (`Never uses: db`).
+- **Constraints**
+- **Decisions**
+
+What it does:
+- **Agents follow it.** Every agent of the project gets it in its instructions. If a task can't be done without going against it, the agent says so in its brief, with what it would change in the design, instead of doing it.
+- **AI challenges it; it doesn't write it.** **Critique** (`agentmgr design <sc> --critique`) asks a sparring partner for the risks, the alternatives not considered, the open questions and the contradictions.
+- **A change becomes work.** When you save a change, the work it asks for is proposed: one item for each thing that would make the code match, worked out by AI from what you changed, or one per line you added without it. Tick the ones you want and **Add to the backlog**, in one go.
+- **Earlier versions** are kept (the last 30) and can be brought back.
+
+### Drift: where a change goes against the design
+
+For parts with `Code:` paths, the files an agent changed are put in their part, and so is everything they import. An import of a part the design says it **never uses** is drift. One of a part it doesn't list under **Uses** is noted.
+
+It shows as a **Design** row on the agent's page, and the review scorecard is told, as the app's own finding: going against the design counts as a defect unless the brief explains why the design should change. It's read from the files with no model call, for JavaScript, TypeScript and Python.
+
+### Focus blocks
+
+**☰ → ◐ Focus…** (30 minutes to 2 hours; while it's on, ◐ and the time it ends show in the top bar), `agentmgr focus 90 --why "pricing"`, or a calendar event called *Focus*, *Deep work* or *Thinking* (with your calendar connected in Today). During a block:
+- only what needs your judgement shows in the inbox;
+- alerts other than a question to you, a blocked agent or an error are held, and arrive as one digest when it ends;
+- a bar says until when, and how much is held.
+
+The minutes count as **thinking** in Results → Your time, together with the time spent writing a system design.
+
+### Judgement and chores
+
+The inbox has three views:
+- **All**
+- **Needs your judgement:** an agent's question or free-form ask, a plan or what done means to agree, a secret, an idea to keep private, a team waiting on you.
+- **Chores:** allowing a command, a reminder, an overlap, a finished cloud run, a limit and the like.
+
+Chores within the autonomy you set are already handled by it.
+
 ## Secrets: keys and tokens agents ask for
 
 An agent never asks you to paste a key into its chat, and never writes one into a file. Instead:

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.97.0 (2026-11-30)
+
+**Time to think: you design, agents build.**
+
+- **System design:** each project's design, written by you (**☰ → System design…**, `agentmgr design`): goals, parts with where their code lives and what each may and may not use, constraints and decisions.
+  - Every agent of the project follows it.
+  - **Critique** asks a sparring partner for risks, alternatives, open questions and contradictions; it doesn't write the design.
+  - A change you save becomes proposed work, added to the backlog in one go. Earlier versions are kept.
+- **Drift:** an agent's change is checked against the design. Imports of a part the design says it never uses are flagged on the agent's page and given to the review scorecard.
+- **◐ Focus** (☰ → ◐ Focus…): for a while, only what needs your judgement reaches you, and other alerts arrive as one digest at the end. It can start from a calendar event called Focus, Deep work or Thinking. Its minutes count as thinking time in Your time.
+- **Judgement and chores:** the inbox splits what needs your judgement from chores.
+
 ## 1.96.0 (2026-11-30)
 
 - **Secrets:** an agent asks for a key by name (`agentmgr secret request NAME`) instead of asking you to paste it into its chat.
