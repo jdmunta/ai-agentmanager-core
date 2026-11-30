@@ -5044,6 +5044,7 @@ $('#about-btn').onclick = async () => {
   else $('#about-list').innerHTML = '<dt>Loading…</dt><dd></dd>';
   aboutDialog.showModal();
   engineUi.load();
+  loadHistory();
   try {
     renderAbout(await loadAbout()); // fresh daemon details (uptime, pid) each time it opens
   } catch (err) {
@@ -5051,6 +5052,19 @@ $('#about-btn').onclick = async () => {
   }
 };
 $('#about-close').onclick = () => aboutDialog.close();
+// Restarts and updates with their times (src/history.js): the latest few, the rest on More.
+async function loadHistory(all = false) {
+  const box = $('#about-history');
+  let list = [];
+  try {
+    list = await api('GET', '/history');
+  } catch {} // an older daemon keeps none
+  const shown = all ? list : list.slice(0, 6);
+  box.innerHTML = list.length
+    ? `<h3>History</h3><ul class="eng-list">${shown.map((e) => `<li><span class="eng-name hist-at" title="${esc(ago(e.at))}">${esc(new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span> <span class="${e.ok === false ? 'warn' : ''}">${esc(e.text)}</span></li>`).join('')}</ul>${list.length > shown.length ? '<p class="hint"><button type="button" class="link" data-hist-all>All ' + list.length + '</button></p>' : ''}`
+    : '';
+}
+$('#about-history').addEventListener('click', (e) => e.target.closest('[data-hist-all]') && loadHistory(true));
 $('#about-check').onclick = async () => {
   const out = $('#about-update');
   out.hidden = false;

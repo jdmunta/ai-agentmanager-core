@@ -9108,3 +9108,58 @@ test('update right after a release: npm not listing it yet (ETARGET) is tried ag
   await assert.rejects(installUpdate({ info, install: async (c, a) => { calls.push(a); throw new Error('npm error code EACCES'); }, waits: [1, 1], log: () => {} }), /write access/);
   assert.equal(calls.length, 1);
 });
+
+test('history: why it started (restart from the app, a terminal, an update, a crash), updates, kept to 50', async () => {
+  const { describe, historyView, readHistory, record, recordStart } = await import('../src/history.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-hist-'));
+  const at = path.join(dir, 'history.json');
+  const pidFile = path.join(dir, 'daemon.pid');
+  recordStart({ version: '1.0.0', pidFile, at });
+  assert.equal(readHistory(at).at(-1).after, 'start', 'first start');
+  for (const [stop, after] of [[{ why: 'restart', by: 'app' }, 'restart:app'], [{ why: 'restart', by: 'update' }, 'restart:update'], [{ why: 'restart' }, 'restart:terminal'], [{ why: 'signal' }, 'signal'], [{ why: 'shutdown' }, 'shutdown']]) {
+    record({ kind: 'stop', ...stop }, at);
+    const e = recordStart({ version: '1.0.0', pidFile, at }).at(-1);
+    assert.equal(e.after, after);
+    assert.equal(typeof e.downMs, 'number');
+  }
+  // A pid file left by a process that is gone: it didn't stop cleanly.
+  const gone = spawnSyncPid();
+  fs.writeFileSync(pidFile, String(gone));
+  assert.equal(recordStart({ version: '1.0.1', pidFile, at }).at(-1).after, 'crash');
+  assert.match(describe(readHistory(at).at(-1)), /^1\.0\.1: started after it stopped unexpectedly/);
+  assert.equal(describe({ kind: 'start', version: '2.0.0', after: 'restart:app', downMs: 3200 }), '2.0.0: restarted from the app (back in 3 s)');
+  assert.equal(describe({ kind: 'update', ok: true, from: '1.0.0', to: '1.1.0', ms: 42_000 }), 'Updated 1.0.0 → 1.1.0 (installed in 42 s)');
+  assert.equal(describe({ kind: 'update', ok: false, from: '1.0.0', to: '1.1.0', error: 'ETARGET' }), 'Update 1.0.0 → 1.1.0 failed: ETARGET');
+  assert.equal(describe({ kind: 'engine', ok: true, label: 'Codex', from: '0.163.0', to: '0.172.0' }), 'Codex updated 0.163.0 → 0.172.0');
+  assert.equal(describe({ kind: 'stop', why: 'api' }), null, 'stops are not shown on their own');
+  const view = historyView(readHistory(at));
+  assert.ok(view.every((e) => e.text && e.kind !== 'stop'));
+  assert.ok(Date.parse(view[0].at) >= Date.parse(view.at(-1).at), 'newest first');
+  for (let i = 0; i < 60; i++) record({ kind: 'update', ok: true, from: '1', to: String(i) }, at);
+  assert.equal(readHistory(at).length, 50);
+  assert.equal(readHistory(at).at(-1).to, '59');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('history: updates and engine updates are recorded, with how long the install took', async () => {
+  const { Updates } = await import('../src/update.js');
+  const events = [];
+  const up = new Updates({ config: { updates: { check: false } }, log: () => {}, history: (e) => events.push(e) });
+  const info = { kind: 'npm', current: '1.0.0', latest: '1.2.0', newer: true, blocker: null };
+  let by = null;
+  await up.apply({ check: async () => info, install: async () => ({ from: '1.0.0', to: '1.2.0' }), restart: (b) => (by = b) });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.deepEqual([events[0].kind, events[0].ok, events[0].to, typeof events[0].ms, by], ['update', true, '1.2.0', 'number', 'update']);
+  await up.apply({ check: async () => info, install: async () => { throw new Error('ETARGET'); }, restart: () => {} });
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([events[1].ok, events[1].error], [false, 'ETARGET']);
+  const up2 = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  up2.restartNow({ restart: (b) => (by = b) });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(by, 'app', "the app's Restart says so");
+});
+
+function spawnSyncPid() {
+  // A pid that existed and has exited.
+  return Number(execFileSync(process.execPath, ['-e', 'console.log(process.pid)']).toString().trim());
+}
