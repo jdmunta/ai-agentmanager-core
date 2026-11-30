@@ -2581,6 +2581,14 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Daemon shutdown: close everything but remember which agents should come back. */
+  /** Agents of these engines whose session started before `before` (ms): still on an older engine. */
+  sessionsBefore(engines, before) {
+    return this.store.list().filter((a) => {
+      const rt = this.runtimes.get(a.id);
+      return rt?.pty && rt.startedAt < before && engines.includes(a.engine ?? 'claude');
+    }).map((a) => ({ id: a.id, name: a.name }));
+  }
+
   async stopAll({ final = false } = {}) {
     // On a real shutdown, a workspace that finishes preparing afterwards must not launch its agent.
     if (final) this.closing = true;

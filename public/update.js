@@ -51,6 +51,7 @@ export function initUpdate({ api, esc, toast, $ }) {
 
   function draw() {
     if (!run) return;
+    if (run.kind === 'restart') return drawRestart();
     const { phase, progress: p } = run;
     $('#update-title').textContent = phase === 'ask' ? `Update to ${run.to}?` : phase === 'failed' ? `Update to ${run.to} failed` : `Updating to ${run.to}`;
     const body = $('#update-body');
@@ -79,6 +80,51 @@ export function initUpdate({ api, esc, toast, $ }) {
       </ul>
       ${phase === 'late' ? '<p class="error">The daemon has not come back yet. Check <code>~/.agentmanager/daemon.log</code>, or run <code>agentmgr restart</code> in a terminal.</p>' : '<p class="hint">Keep this page open; it reloads by itself. Closing it does not stop the update.</p>'}`;
     actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Hide</button>';
+  }
+
+  // Restart without an update: asks, then waits for a new daemon and reloads.
+  function drawRestart() {
+    const body = $('#update-body');
+    const actions = $('#update-actions');
+    $('#update-title').textContent = run.phase === 'ask' ? 'Restart Agent Manager?' : run.phase === 'failed' ? "Couldn't restart" : 'Restarting';
+    if (run.phase === 'ask') {
+      body.innerHTML = `<p>The daemon saves everything, closes the running agents and starts again; they resume their sessions.</p>
+        <p class="hint">Use it after updating an engine or changing settings that need a restart. It usually takes under a minute, longer with many agents open.</p>`;
+      actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Cancel</button><button type="button" class="primary" data-up="restart-go">Restart</button>';
+      return;
+    }
+    if (run.phase === 'failed') {
+      body.innerHTML = `<p class="error">${esc(run.error)}</p><p class="hint">You can also run <code>agentmgr restart</code> in a terminal.</p>`;
+      actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Close</button>';
+      return;
+    }
+    body.innerHTML = `<div class="update-bar"><span></span></div>
+      <p>${esc(took(run.restartAt))} · closing agents, starting again, resuming them</p>
+      ${run.phase === 'late' ? '<p class="error">The daemon has not come back yet. Check <code>~/.agentmanager/daemon.log</code>, or run <code>agentmgr restart</code> in a terminal.</p>' : '<p class="hint">Keep this page open; it reloads by itself.</p>'}`;
+    actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Hide</button>';
+  }
+
+  function restart() {
+    if (run && run.phase !== 'ask' && run.phase !== 'failed') {
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    run = { kind: 'restart', phase: 'ask' };
+    draw();
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function startRestart() {
+    try {
+      const pid = (await api('GET', '/about')).daemon.pid;
+      await api('POST', '/restart');
+      Object.assign(run, { phase: 'restart', pid, restartAt: Date.now() });
+      draw();
+      follow();
+    } catch (err) {
+      Object.assign(run, { phase: 'failed', error: err.message });
+      draw();
+    }
   }
 
   /** Follow an update that is running on the daemon until this page reloads on the new version. */
@@ -138,7 +184,7 @@ export function initUpdate({ api, esc, toast, $ }) {
 
   function install() {
     if (!state?.newer) return;
-    if (!run || run.phase === 'ask' || run.phase === 'failed') run = { phase: 'ask', to: state.latest, from: state.current };
+    if (!run || run.kind === 'restart' || run.phase === 'ask' || run.phase === 'failed') run = { phase: 'ask', to: state.latest, from: state.current };
     draw();
     if (!dialog.open) dialog.showModal();
   }
@@ -147,6 +193,7 @@ export function initUpdate({ api, esc, toast, $ }) {
     const act = e.target.closest('[data-up]')?.dataset.up;
     if (act === 'cancel') dialog.close();
     else if (act === 'go') start();
+    else if (act === 'restart-go') startRestart();
   });
 
   /** "Check for updates" in About: the daemon's check, and whether it can update itself. */
@@ -160,6 +207,7 @@ export function initUpdate({ api, esc, toast, $ }) {
 
   $('#update-btn').onclick = install;
   $('#about-install').onclick = install;
+  $('#about-restart').onclick = restart;
   $('#about-auto').onchange = async (e) => {
     try {
       show(await api('PUT', '/update', { check: e.target.checked }));
@@ -170,5 +218,5 @@ export function initUpdate({ api, esc, toast, $ }) {
   load();
   // The daemon checks twice a day; look at what it found now and then.
   setInterval(load, 30 * 60_000);
-  return { load, check };
+  return { load, check, restart };
 }

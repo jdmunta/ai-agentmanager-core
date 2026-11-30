@@ -9020,3 +9020,69 @@ test('ready worktrees: the summary and what the agent is told', async () => {
   assert.ok(samePrint({ a: '1', b: '2' }, { b: '2', a: '1' }));
   assert.ok(!samePrint({ a: '1' }, { a: '2' }));
 });
+
+test('restart from the app: restarts once, not while an update installs', async () => {
+  const { Updates } = await import('../src/update.js');
+  const up = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  let restarted = 0;
+  assert.deepEqual(up.restartNow({ restart: () => restarted++ }), { restarting: true });
+  up.restartNow({ restart: () => restarted++ });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(restarted, 1, 'a second press while restarting does not restart again');
+  const busy = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  busy.busy = true;
+  assert.throws(() => busy.restartNow({ restart: () => restarted++ }), /update is running/);
+});
+
+test('engine versions: read from --version, told how each was installed, updated that way', async () => {
+  const { EngineUpdates, engineCommands, howInstalled, older, versionIn } = await import('../src/engineupdate.js');
+  assert.equal(versionIn('2.1.326 (Claude Code)'), '2.1.326');
+  assert.equal(versionIn('codex-cli 0.163.0'), '0.163.0');
+  assert.equal(versionIn('no digits'), null);
+  assert.ok(older('0.163.0', '0.172.0') && older('2.1.9', '2.1.10') && older('1.0.0-beta.1', '1.0.0'));
+  assert.ok(!older('2.1.326', '2.1.326') && !older('1.10.0', '1.9.9') && !older(null, '1.0.0'));
+
+  assert.deepEqual(howInstalled('claude', '/opt/homebrew/bin/claude', '/opt/homebrew/Caskroom/claude-code/2.1.3/claude').latestFrom, { cask: 'claude-code' });
+  assert.deepEqual(howInstalled('x', '/usr/local/bin/x', '/usr/local/Cellar/xtool/1.0/bin/x').cmd.slice(1), ['upgrade', 'xtool']);
+  assert.deepEqual(howInstalled('claude', '/h/.local/bin/claude', '/h/.local/share/claude/versions/2.1.3').cmd, ['/h/.local/bin/claude', 'update']);
+  const unknown = howInstalled('codex', '/h/bin/codex', '/h/src/codex/target/codex');
+  assert.equal(unknown.cmd, null, 'built by hand: no button');
+  assert.deepEqual(unknown.latestFrom, { npm: '@openai/codex' }, 'still told when a newer one is out');
+
+  // A fake npm prefix: its "npm install -g" moves the engine from 1.0.0 to 1.1.0.
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'am-eng-'));
+  const pkg = path.join(prefix, 'lib', 'node_modules', '@fake', 'eng');
+  fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(prefix, 'bin'));
+  const exe = path.join(pkg, 'bin', 'eng.js');
+  fs.writeFileSync(exe, '#!/bin/sh\necho "eng 1.0.0"\n', { mode: 0o755 });
+  fs.symlinkSync(exe, path.join(prefix, 'bin', 'eng'));
+  fs.symlinkSync(exe, path.join(prefix, 'bin', 'eng2'));
+  fs.writeFileSync(path.join(prefix, 'bin', 'npm'), `#!/bin/sh\n[ "$3" = "@fake/eng@latest" ] || exit 3\nprintf '#!/bin/sh\\necho "eng 1.1.0"\\n' > ${JSON.stringify(exe)}\necho "changed 1 package"\n`, { mode: 0o755 });
+  const engines = { a: { id: 'a', label: 'Eng', bin: () => path.join(prefix, 'bin', 'eng') }, b: { id: 'b', label: 'Eng too', bin: () => path.join(prefix, 'bin', 'eng2') }, gone: { id: 'gone', label: 'Gone', bin: () => path.join(prefix, 'bin', 'nope') } };
+  const cmds = engineCommands({}, engines);
+  assert.deepEqual(cmds.map((c) => [c.id, c.engines]), [['a', ['a', 'b']]], 'one row per command; missing ones left out');
+
+  const asked = [];
+  const ups = new EngineUpdates({ config: {}, engines, fetchJson: async (url) => (asked.push(url), { version: '1.1.0' }), sessions: (ids, before) => (ids.includes('b') && before > 0 ? [{ id: 'x', name: 'old one' }] : []) });
+  let [row] = await ups.list();
+  assert.deepEqual([row.current, row.latest, row.newer, row.via, row.command, row.canUpdate, row.stale], ['1.0.0', '1.1.0', true, 'npm', 'npm install -g @fake/eng@latest', true, []]);
+  assert.match(asked[0], /registry\.npmjs\.org\/@fake%2Feng\/latest$/);
+  await assert.rejects(ups.update('gone'), /No engine "gone"/);
+  const started = await ups.update('b'); // a local engine sharing the command updates that command
+  assert.deepEqual([started.id, started.from, started.command], ['a', '1.0.0', 'npm install -g @fake/eng@latest']);
+  await assert.rejects(ups.update('a'), /already being updated/);
+  for (let i = 0; i < 50 && ups.jobs.get('a').step === 'install'; i++) await new Promise((done) => setTimeout(done, 50));
+  [row] = await ups.list();
+  assert.deepEqual([row.job.step, row.job.from, row.job.to, row.current, row.newer], ['done', '1.0.0', '1.1.0', '1.1.0', false]);
+  assert.deepEqual(row.stale, [{ id: 'x', name: 'old one' }], 'running agents of the engine are still on the old version');
+
+  // An npm that fails: the error is kept, and Update can be pressed again.
+  fs.writeFileSync(path.join(prefix, 'bin', 'npm'), '#!/bin/sh\necho "npm error code EACCES" >&2\nexit 1\n', { mode: 0o755 });
+  await ups.update('a');
+  for (let i = 0; i < 50 && ups.jobs.get('a').step === 'install'; i++) await new Promise((done) => setTimeout(done, 50));
+  [row] = await ups.list();
+  assert.equal(row.job.step, 'failed');
+  assert.match(row.job.error, /EACCES/);
+  fs.rmSync(prefix, { recursive: true, force: true });
+});

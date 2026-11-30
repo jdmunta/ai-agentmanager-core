@@ -32,6 +32,7 @@ import { stats } from './stats.js';
 import { Playbooks } from './playbooks.js';
 import { Repeats } from './repeats.js';
 import { Updates } from './update.js';
+import { EngineUpdates } from './engineupdate.js';
 import { identity } from './identity.js';
 import { WorkLog, summaryMarkdown } from './worklog.js';
 import { YourTime, termReply } from './yourtime.js';
@@ -580,6 +581,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   };
   const memory = new Memory({ manager, config });
   const updates = new Updates({ config });
+  const engineUpdates = new EngineUpdates({ config, log: (m) => console.log(`[agentmgr] ${m}`), sessions: (ids, before) => manager.sessionsBefore(ids, before) });
   let remoteServer = null;
   let remotePort = null;
   // Live browser tabs: what a page does is saved on the agent's tab; popups become new tabs.
@@ -1182,6 +1184,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/update', wrap(() => updates.status()));
   api.post('/update/check', wrap(async () => (await updates.refresh(), updates.status())));
   api.post('/update', wrap(() => updates.apply()));
+  const personOnly = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
+  };
+  api.post('/restart', wrap((req) => (personOnly(req, 'Restarting Agent Manager'), updates.restartNow())));
+  // The engines' own versions (Claude Code, Codex…) and updating one the way it was installed.
+  api.get('/engines/versions', wrap((req) => engineUpdates.list({ fresh: req.query.fresh === '1' })));
+  api.post('/engines/:id/update', wrap((req) => (personOnly(req, 'Updating an engine'), engineUpdates.update(req.params.id))));
   api.put(
     '/update',
     wrap((req) => {
