@@ -83,7 +83,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
       const last = after ?? before;
       const bad = last.errors.length || last.failed.length || last.stepError || (last.status ?? 200) >= 400;
       return `<li>
-        <div class="proof-title">${esc(label)} <span class="tag ${bad ? 'proof-bad' : 'proof-ok'}">${bad ? 'Errors' : 'No errors'}</span> <span class="hint">${esc(last.title || '')} · ${esc(new URL(last.url).pathname)}${last.status ? ` · HTTP ${last.status}` : ''}</span></div>
+        <div class="proof-title">${esc(label)} <span class="tag ${bad ? 'proof-bad' : 'proof-ok'}">${bad ? 'Errors' : 'No errors'}</span> <span class="hint">${esc(last.title || '')} · ${esc(last.device ? `${last.device === 'ios' ? 'iOS Simulator' : 'Android'}${last.asked ? ` · ${last.asked}` : ''}` : (() => { try { return new URL(last.url).pathname; } catch { return last.url; } })())}${last.status ? ` · HTTP ${last.status}` : ''}</span></div>
         <div class="look-pair">${before ? img(before, 'Before') : ''}${after ? img(after, before ? 'After' : 'Now') : ''}</div>
         ${last.stepError ? `<p class="hint proof-warn">${esc(last.stepError)}</p>` : ''}
         ${last.errors.length ? `<pre class="proof-out bad">${esc(last.errors.map((e) => `[${e.type}] ${e.text}`).join('\n'))}</pre>` : ''}

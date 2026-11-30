@@ -2025,26 +2025,198 @@ export async function main(argv) {
       console.log(dim(b.note));
     });
 
+  const cloudCmd = program.command('cloud').description('Cloud runs: agents on GitHub Actions, so work goes on while this computer is off');
+  cloudCmd
+    .command('setup')
+    .description("Set a project up: the Claude token as a repository secret, and the workflow in a pull request to merge")
+    .argument('<shortcut>')
+    .action(async (sc) => {
+      await daemon();
+      const r = await api('POST', `/cloud/setup/${encodeURIComponent(sc)}`);
+      console.log(r.workflow ? `${green('✓')} ${r.slug} is ready for cloud runs (token secret set)` : `${green('✓')} token secret set on ${r.slug}; merge ${r.setupPr} to turn cloud runs on`);
+    });
+  cloudCmd
+    .command('status')
+    .argument('<shortcut>')
+    .action(async (sc) => {
+      await daemon();
+      const r = await api('GET', `/cloud/status/${encodeURIComponent(sc)}`);
+      console.log(`${r.slug}: ${r.ready ? green('ready') : yellow('not ready')}  ${dim(`workflow ${r.workflow ? 'on the default branch' : r.setupPr ? `in ${r.setupPr}` : 'missing'} · token secret ${r.secret === null ? 'unknown' : r.secret ? 'set' : 'missing'}`)}`);
+    });
+  cloudCmd
+    .command('run')
+    .description('Start an agent on GitHub Actions')
+    .argument('<shortcut>')
+    .argument('<request>')
+    .option('--base <branch>', 'start from this branch (default: the default branch)')
+    .action(async (sc, intent, o) => {
+      await daemon();
+      const r = await api('POST', '/cloud/runs', { project: sc, intent, base: o.base });
+      console.log(`${green('✓')} cloud run ${r.id} started in ${r.slug}; it pushes agentmgr/cloud-${r.id} and opens a pull request (agentmgr cloud ls)`);
+    });
+  cloudCmd
+    .command('ls')
+    .alias('list')
+    .action(async () => {
+      await daemon();
+      for (const r of await api('GET', '/cloud/runs')) console.log(`${r.id}  ${r.status.padEnd(11)} ${r.slug}  ${r.intent.slice(0, 60)}${r.pr ? `  ${r.pr}` : r.url ? dim(`  ${r.url}`) : ''}`);
+    });
+  cloudCmd
+    .command('continue')
+    .description("Start a local agent on a finished run's branch")
+    .argument('<id>')
+    .action(async (id) => {
+      await daemon();
+      const a = await api('POST', `/cloud/runs/${id}/continue`);
+      console.log(`${green('✓')} ${a.name} continues cloud run ${id} here`);
+    });
+
+  program
+    .command('slack')
+    .description('Start and talk to agents from Slack: mention the app with a request, reply in its thread (a Slack app in Socket Mode)')
+    .argument('[state]', 'on | off (omit to show)')
+    .option('--app-token <xapp>', 'the app-level token (xapp-…, with connections:write)')
+    .option('--bot-token <xoxb>', 'the bot token (xoxb-…: app_mentions:read, chat:write, channels:history, groups:history, im:history)')
+    .option('--users <ids>', 'Slack member IDs allowed to use it (U…, comma-separated)')
+    .option('--project <shortcut>', 'the project an agent starts in when the message names none')
+    .action(async (state, o) => {
+      await daemon();
+      if (state && !['on', 'off'].includes(state)) throw new Error('Use: agentmgr slack [on|off] [--app-token …] [--bot-token …] [--users U…] [--project sc]');
+      const body = { ...(o.appToken ? { appToken: o.appToken } : {}), ...(o.botToken ? { botToken: o.botToken } : {}), ...(o.users ? { users: o.users } : {}), ...(o.project !== undefined ? { project: o.project } : {}), ...(state ? { enabled: state === 'on' } : {}) };
+      const v = Object.keys(body).length ? await api('PUT', '/slackbot', body) : await api('GET', '/slackbot');
+      console.log(`Slack ${v.enabled ? green('on') : dim('off')}${v.connected ? `  connected to ${v.team}` : v.enabled ? yellow('  not connected') : ''}${v.error ? yellow(`  (${v.error})`) : ''}`);
+      console.log(dim(`app token ${v.appToken ?? '—'} · bot token ${v.botToken ?? '—'} · people ${v.users.join(', ') || '—'} · default project ${v.project ?? '—'} · ${v.threads} agent threads`));
+    });
+
+  program
+    .command('share')
+    .description("A public link to one of an agent's pages (Cloudflare quick tunnel), for a set time; list or stop links")
+    .argument('[agent]', 'the agent (omit to list the links)')
+    .argument('[port]', 'the port to share (default: the first its session or lane listens on)')
+    .option('--for <minutes>', '30, 120, 480 or 1440', '120')
+    .option('--stop <id>', 'stop a link')
+    .action(async (ref, port, o) => {
+      await daemon();
+      if (o.stop) return (await api('DELETE', `/shares/${o.stop}`), console.log(`${green('✓')} stopped`));
+      if (!ref) {
+        const list = await api('GET', '/shares');
+        if (!list.length) return console.log(dim('No links.'));
+        for (const l of list) console.log(`${l.id}  ${l.url}  ${dim(`port ${l.port}${l.agentName ? ` · ${l.agentName}` : ''} · until ${new Date(l.until).toLocaleString()}`)}`);
+        return;
+      }
+      const a = await resolveAgent(ref);
+      const p = port ?? (await api('GET', `/agents/${a.id}/preview`)).listening[0]?.port;
+      if (!p) throw new Error('Nothing of this agent listens on a port yet; give the port');
+      const s = await api('POST', `/agents/${a.id}/share`, { port: Number(p), minutes: Number(o.for) });
+      console.log(`${green('✓')} ${s.url}  ${dim(`→ localhost:${s.port} until ${new Date(s.until).toLocaleString()}; anyone with the link can open it (stop: agentmgr share --stop ${s.id})`)}`);
+    });
+
+  const secretCmd = program.command('secret').description('Secrets agents ask for by name and you give (kept in the keychain), never pasted into a chat');
+  const agentRef = (o) => o.agent ?? process.env.AGENTMGR_AGENT_ID;
+  secretCmd
+    .command('request')
+    .description('Ask the person for a secret (agents run this); it waits in the inbox')
+    .argument('<name>', 'like an environment variable: STRIPE_TEST_KEY')
+    .option('--why <text>', 'what it is for')
+    .option('-a, --agent <agent>', 'which agent (default: the agent this runs in)')
+    .action(async (name, o) => {
+      await daemon();
+      if (!agentRef(o)) throw new Error('Say which agent with --agent (outside an agent there is no default)');
+      const a = await resolveAgent(agentRef(o));
+      const r = await api('POST', `/agents/${a.id}/secrets/request`, { name, why: o.why });
+      console.log(r.status === 'allowed' ? `${green('✓')} ${r.name} is allowed: use $(agentmgr secret get ${r.name})` : `Asked for ${r.name}; you'll be told when the person allows it. Go on with what you can do without it.`);
+    });
+  secretCmd
+    .command('get')
+    .description('Print a secret allowed for this agent (agents use it inside a command: $(agentmgr secret get NAME))')
+    .argument('<name>')
+    .action(async (name) => {
+      await daemon();
+      const id = process.env.AGENTMGR_AGENT_ID;
+      if (!id) throw new Error('Only an agent reads secrets, from inside its own session');
+      process.stdout.write((await api('GET', `/agents/${id}/secrets/${encodeURIComponent(name)}`)).value);
+    });
+  secretCmd
+    .command('set')
+    .description('Give a secret its value (typed without showing, or piped in)')
+    .argument('<name>')
+    .action(async (name) => {
+      await daemon();
+      if (process.env.AGENTMGR_AGENT_ID) throw new Error("Setting a secret is the person's to do, not an agent's");
+      let value = '';
+      if (process.stdin.isTTY) {
+        process.stdout.write(`Value for ${name} (not shown): `);
+        process.stdin.setRawMode(true);
+        value = await new Promise((resolve) => {
+          let v = '';
+          process.stdin.on('data', (b) => {
+            for (const ch of b.toString()) {
+              if (ch === '\r' || ch === '\n') return (process.stdin.setRawMode(false), process.stdin.pause(), process.stdout.write('\n'), resolve(v));
+              if (ch === '\u0003') process.exit(130);
+              v = ch === '\u007f' ? v.slice(0, -1) : v + ch;
+            }
+          });
+        });
+      } else value = (await new Promise((resolve) => { let d = ''; process.stdin.on('data', (c) => (d += c)).on('end', () => resolve(d)); })).replace(/\n$/, '');
+      const r = await api('PUT', `/vault/${encodeURIComponent(name)}`, { value });
+      console.log(`${green('✓')} ${r.name} kept`);
+    });
+  secretCmd
+    .command('ls')
+    .alias('list')
+    .description('The secrets kept, and the agents and projects allowed to read each (never the values)')
+    .action(async () => {
+      await daemon();
+      const r = await api('GET', '/vault');
+      if (!r.secrets.length) return console.log(dim(`No secrets kept (they go in ${r.kept}).`));
+      for (const s of r.secrets) console.log(`${s.name.padEnd(28)} ${s.hasValue ? '' : yellow('no value ')}${dim(`agents: ${s.agents.join(', ') || '—'} · projects: ${s.projects.length || '—'}${s.usedAt ? ` · last read ${new Date(s.usedAt).toLocaleString()}` : ''}`)}`);
+    });
+  secretCmd
+    .command('allow')
+    .description("Allow a secret for an agent, or the agent's whole project")
+    .argument('<name>')
+    .argument('<agent>')
+    .option('--project', "for the agent's whole project")
+    .action(async (name, ref, o) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const r = await api('POST', `/agents/${a.id}/secrets/${encodeURIComponent(name)}/answer`, { allow: o.project ? 'project' : 'agent' });
+      console.log(`${green('✓')} ${r.name} allowed for ${r.for === 'project' ? 'the project' : a.name}`);
+    });
+  secretCmd
+    .command('rm')
+    .description('Remove a secret: its value and who may read it')
+    .argument('<name>')
+    .action(async (name) => {
+      await daemon();
+      await api('DELETE', `/vault/${encodeURIComponent(name)}`);
+      console.log(`${green('✓')} ${name} removed`);
+    });
+
   program
     .command('look')
     .description('Open one of your pages in a headless Chrome, follow some steps and save a screenshot (agents check their own UI with it)')
-    .argument('<url>', 'a local address, like http://localhost:3000/settings')
+    .argument('[url]', 'a local address, like http://localhost:3000/settings; with --ios or --android, the app (bundle id or package) or a link to open')
     .option('-s, --step <step>', 'in order, repeatable: click:<selector>, type:<selector>=<text>, key:<Enter|Tab|Escape…>, wait-for:<selector>, wait:<ms>', (v, all) => [...all, v], [])
     .option('-l, --label <label>', 'what this page is; the same label with --before makes a before/after pair')
     .option('--before', 'taken before the change')
     .option('--phone', 'a phone-sized screen (390 × 844)')
     .option('--full', 'the whole page, not just the first screen')
+    .option('--ios', 'the iOS Simulator that is running, instead of a web page')
+    .option('--android', 'the Android emulator or phone that is connected, instead of a web page')
     .option('-a, --agent <agent>', 'which agent (default: the agent this runs in)')
     .action(async (url, o) => {
       await daemon();
       const ref = o.agent ?? process.env.AGENTMGR_AGENT_ID;
       if (!ref) throw new Error('Say which agent with --agent (outside an agent there is no default)');
       const a = await resolveAgent(ref);
-      const r = await api('POST', `/agents/${a.id}/look`, { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full) });
+      const device = o.ios ? 'ios' : o.android ? 'android' : null;
+      if (!url && !device) throw new Error('Give the address to look at, like http://localhost:3000/');
+      const r = await api('POST', `/agents/${a.id}/look`, { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full), device });
       const bad = (r.status ?? 200) >= 400 || r.errors.length || r.failed.length || r.stepError;
-      console.log(`${bad ? yellow('!') : green('✓')} ${r.title || '(no title)'}  ${dim(`${r.url} · HTTP ${r.status ?? '?'} · ${(r.ms / 1000).toFixed(1)} s`)}`);
+      console.log(`${bad ? yellow('!') : green('✓')} ${r.title || '(no title)'}  ${dim(`${r.url}${device ? '' : ` · HTTP ${r.status ?? '?'}`} · ${(r.ms / 1000).toFixed(1)} s`)}`);
       if (r.stepError) console.log(yellow(`Step failed: ${r.stepError}`));
-      console.log(r.errors.length ? yellow(`Console errors (${r.errors.length}):`) : dim('Console errors: none'));
+      console.log(r.errors.length ? yellow(`${device ? 'Errors logged' : 'Console errors'} (${r.errors.length}):`) : dim(`${device ? 'Errors logged' : 'Console errors'}: none`));
       for (const e of r.errors.slice(0, 10)) console.log(`  [${e.type}] ${e.text}`);
       if (r.failed.length) {
         console.log(yellow(`Failed requests (${r.failed.length}):`));
@@ -3061,6 +3233,18 @@ export async function main(argv) {
       console.log(`${bold(p.shortcut)} setup: ${p.setup ?? dim('(none)')}`);
       console.log(`${bold(p.shortcut)} keep one ready: ${p.spare ? `on${p.ready ? dim(` (${p.ready.state})`) : ''}` : 'off'}`);
       console.log(dim('Files your checkout\'s .worktreeinclude names (.env, local config) are copied, and node_modules is cloned when the lockfile matches.'));
+    });
+  projCmd
+    .command('network')
+    .description("Network limits: the hosts a project's agents' commands may reach (Claude Code's sandbox); \"off\" for none")
+    .argument('<shortcut>')
+    .argument('[hosts]', 'comma-separated: github.com,registry.npmjs.org,*.pypi.org; or off')
+    .option('--strict', 'refuse any other host (otherwise the agent asks you)')
+    .action(async (sc, hosts, opts) => {
+      await daemon();
+      const p = hosts !== undefined ? await api('PATCH', `/projects/${encodeURIComponent(sc)}`, { network: hosts === 'off' ? null : { allow: hosts, strict: Boolean(opts.strict) } }) : (await api('GET', '/projects')).find((x) => x.shortcut === sc);
+      if (!p) throw new Error(`No project "${sc}"`);
+      console.log(p.network ? `${bold(p.shortcut)} network: ${p.network.allow.join(', ')}${p.network.strict ? ' (strict: anything else refused)' : ' (anything else: the agent asks you)'}` : `${bold(p.shortcut)} network: ${dim('no limits')}`);
     });
   projCmd
     .command('rm')

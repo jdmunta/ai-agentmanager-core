@@ -49,11 +49,13 @@ export default {
    * and, with lean output on, the hook that trims long command output before the agent reads it
    * (lean.js). Both are commands run with this daemon's Node.
    */
-  settingsArgs(config, { statusLine = null, lean = null } = {}) {
+  settingsArgs(config, { statusLine = null, lean = null, sandbox = null } = {}) {
     const run = (script) => `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`;
     const s = {};
     if (statusLine && config.usage?.enabled !== false) s.statusLine = { type: 'command', command: run(statusLine) };
     if (lean && config.lean?.enabled === true) s.hooks = { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: run(lean), timeout: 15 }] }] };
+    // The project's network limits (netlimit.js): its shell commands in Claude Code's sandbox.
+    if (sandbox) s.sandbox = sandbox;
     return Object.keys(s).length ? ['--settings', JSON.stringify(s)] : [];
   },
 

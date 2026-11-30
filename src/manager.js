@@ -153,7 +153,10 @@ import { CONTAINER_ENGINES, claudeToken, containerName, containerRunning, engine
 import { conflictMessage, featureFiles, findConflicts, findFeatureClashes, related, repoKey, summarize as summarizeConflicts } from './conflicts.js';
 import { answerMessage, loadQuestions, questionsPath, questionsPrompt } from './inbox.js';
 import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
-import { lookPrompt } from './look.js';
+import { deviceTools, devicePrompt, lookPrompt } from './look.js';
+import { checkName, secretPrompt } from './vault.js';
+import { statusSpeech, talkIntent, yesKey } from './talk.js';
+import { cleanNetwork, sandboxFor } from './netlimit.js';
 import { findBrowser } from './livebrowser.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
@@ -695,7 +698,7 @@ export class AgentManager extends EventEmitter {
     return this.store.data.projects[sc];
   }
 
-  updateProject(ref, { shortcut, base, setup, spare }) {
+  updateProject(ref, { shortcut, base, setup, spare, network }) {
     const entry = this.resolveProject(ref);
     if (!entry) throw Object.assign(new Error(`No project "${ref}"`), { status: 404 });
     const reg = this.store.data.projects;
@@ -718,6 +721,7 @@ export class AgentManager extends EventEmitter {
       entry.spare = spare === true || spare === 'on';
       if (!entry.spare) this.dropSparesOf(entry);
     }
+    if (network !== undefined) entry.network = cleanNetwork(network);
     entry.auto = false;
     entry.updatedAt = now();
     this.store.save();
@@ -2341,6 +2345,12 @@ export class AgentManager extends EventEmitter {
     // Checking its own pages in a real browser (look.js): the daemon's Chrome reaches this computer's
     // ports, not a container's.
     if (task && !NO_REPO.has(agent.kind) && agent.isolation !== 'container' && this.config.look !== false && findBrowser(this.config)) prompts.push(lookPrompt());
+    if (task && !NO_REPO.has(agent.kind) && agent.isolation !== 'container' && this.config.look !== false) {
+      const tools = deviceTools(this.config);
+      if (tools.ios || tools.android) prompts.push(devicePrompt(tools));
+    }
+    // Credentials it needs: asked for by name and given by the person (vault.js), never pasted in.
+    if (task && this.vault && this.config.vault !== false) prompts.push(secretPrompt());
     // Appended system prompts last only for the process they're passed to, so they go on every launch.
     // Files attached for it (at creation or in its terminal): readable without a permission prompt.
     const uploads = path.join(paths.uploads, agent.id);
@@ -2367,7 +2377,8 @@ export class AgentManager extends EventEmitter {
         }
       }
     }
-    return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript() }) : [])], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
+    const sandbox = own ? sandboxFor(this.projectEntry(agent)?.network, { port: PORT, lane: this.laneFor(agent) }) : null;
+    return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript(), sandbox }) : [])], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
   }
 
   /** Spawn the agent's engine in a PTY, reusing its terminal clients and scrollback. */
@@ -2741,7 +2752,9 @@ export class AgentManager extends EventEmitter {
   childEnv(agent) {
     // An engine's own variables (a local model's Codex home, say).
     const own = agent && Object.hasOwn(ENGINES, agent.engine ?? '') ? ENGINES[agent.engine].env?.(this.config) : null;
-    const env = { ...process.env, ...own, ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), laneSettings(this.config)) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
+    // Secrets the person allowed for it or its project (vault.js).
+    const allowed = agent && this.vault ? this.vault.envFor(agent.id, projectOf(agent).key) : {};
+    const env = { ...process.env, ...own, ...allowed, ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), laneSettings(this.config)) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
     for (const key of STRIP_ENV) delete env[key];
     return env;
   }
@@ -4570,6 +4583,57 @@ export class AgentManager extends EventEmitter {
     };
   }
 
+  /** 🎙 Talk (talk.js): a spoken line to one agent, and what to say back. */
+  talk(ref, text) {
+    const agent = this.mustGet(ref);
+    const v = this.view(agent);
+    const intent = talkIntent(text, { waiting: Boolean(v.runtime.attention), busy: Boolean(v.runtime.busy) });
+    let say;
+    if (intent === 'yes') {
+      this.answerPrompt(agent.id, yesKey(v.runtime.prompt));
+      say = `Answered yes. ${agent.name} goes on.`;
+    } else if (intent === 'no') {
+      this.answerPrompt(agent.id, 'esc');
+      say = `Answered no. Tell ${agent.name} what to do instead.`;
+    } else if (intent === 'stop') {
+      this.write(agent.id, '\x1b');
+      say = `Stopped ${agent.name}. Say what it should do next.`;
+    } else if (intent === 'status') say = statusSpeech(v);
+    else if (intent === 'tell') {
+      this.tell(agent.id, text, { source: 'voice' });
+      say = `Sent to ${agent.name}.`;
+    } else say = "I didn't catch that.";
+    return { intent, say };
+  }
+
+  /** An agent asks for a secret by name (vault.js): already allowed, or waiting in the inbox. */
+  askSecret(ref, name, why = '') {
+    const agent = this.mustGet(ref);
+    const n = checkName(name);
+    if (this.vault.allowed(n, agent.id, projectOf(agent).key)) return { name: n, status: 'allowed' };
+    const asks = (agent.secretAsks ?? []).filter((s) => s.name !== n);
+    this.patch(agent.id, { secretAsks: [...asks, { name: n, why: String(why ?? '').trim().slice(0, 300), at: now() }] });
+    return { name: n, status: 'asked' };
+  }
+
+  /** The person's answer: `value` (when not kept yet), then allow it for the agent or its project, or say no. */
+  answerSecret(ref, name, { value = null, allow = 'agent' } = {}) {
+    const agent = this.mustGet(ref);
+    const n = checkName(name);
+    const left = (agent.secretAsks ?? []).filter((s) => s.name !== n);
+    if (allow === 'no') {
+      this.patch(agent.id, { secretAsks: left });
+      this.tell(agent.id, `The person did not give you the secret ${n}. Go on without it, and say in your brief what could not be done because of that.`, { source: 'app' });
+      return { name: n, status: 'declined' };
+    }
+    if (value) this.vault.set(n, value);
+    const project = projectOf(agent).key;
+    this.vault.grant(n, allow === 'project' ? { project } : { agent: agent.id });
+    this.patch(agent.id, { secretAsks: left });
+    this.tell(agent.id, `The secret ${n} is allowed for you${allow === 'project' ? ' (and for this project)' : ''}. Use it inside a command as $(agentmgr secret get ${n}); never print it or write it into a file.`, { source: 'app' });
+    return { name: n, status: 'allowed', for: allow === 'project' ? 'project' : 'agent' };
+  }
+
   tell(ref, text, { source = 'user' } = {}) {
     const agent = this.mustGet(ref);
     text = String(text ?? '').trim();
@@ -5126,6 +5190,10 @@ export class AgentManager extends EventEmitter {
         if (g.mergeFirst === agent.id) continue;
         items.push({ ...base, kind: 'conflict', key: `conflict:${agent.id}:${g.agent.id}`, title: `Overlaps with ${g.agent.name}`, conflict: g });
       }
+    }
+    // Secrets agents asked for (vault.js): the person gives them, or says no.
+    for (const agent of this.store.list()) {
+      for (const s of agent.secretAsks ?? []) items.push({ kind: 'secret', key: `secret:${agent.id}:${s.name}`, agentId: agent.id, agentName: agent.name, project: projectOf(agent).name ?? null, priority: agent.priority ?? 2, title: `Asks for the secret ${s.name}: ${s.why || 'no reason given'}`, secret: { ...s, hasValue: Boolean(this.vault?.list().find((x) => x.name === s.name)?.hasValue) }, at: s.at });
     }
     // Commands you keep allowing in a repo: offer to always allow them there.
     for (const r of this.rules.view().suggestions) items.push({ kind: 'rule', key: `rule:${r.repo}:${r.rule}`, title: `Always allow ${r.label}${r.everywhere ? ' in every repo' : ''}?`, priority: 2, ...r });

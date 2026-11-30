@@ -32,6 +32,11 @@ import { initPlaybooks } from '/playbooks.js';
 import { initSetup } from '/setup.js';
 import { initUpdate } from '/update.js';
 import { initEngineUpdates } from '/engineup.js';
+import { initVault } from '/vaultui.js';
+import { initShare } from '/shareui.js';
+import { initTalk } from '/talk.js';
+import { initSlackbot } from '/slackui.js';
+import { initCloud } from '/cloudui.js';
 import { initMenu } from '/menu.js';
 import { initScreen } from '/screen.js';
 import { initSupport } from '/support.js';
@@ -1703,7 +1708,28 @@ function loadLimitEngines() {
     })
     .catch(() => (limitEngines = null));
 }
-const NEED_ORDER = { approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5 };
+// Secrets kept (vault.js): names and who may read them, never values; for the inbox's secret asks.
+let vaultState = [];
+let vaultKept = 'the keychain';
+async function loadVault() {
+  try {
+    const r = await api('GET', '/vault');
+    vaultState = r.secrets;
+    vaultKept = r.kept;
+  } catch {}
+}
+loadVault();
+const shareUi = initShare({ api, esc, toast });
+const talkUi = initTalk({ api, esc, toast, nameOf: (id) => agents.get(id)?.name ?? 'Agent' });
+const vaultUi = initVault({ api, esc, ago, toast, onChange: () => loadVault().then(renderInbox) });
+$('#vault-btn').onclick = () => vaultUi.open();
+// Cloud runs (cloud.js): the screen, and a card in the inbox when one finishes.
+const cloudUi = initCloud({ api, esc, ago, toast, projects: () => projectsState });
+$('#cloud-btn').onclick = () => cloudUi.open();
+const loadCloud = () => cloudUi.load().then(renderInbox, () => {});
+loadCloud();
+setInterval(loadCloud, 60_000);
+const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5 };
 /** What an agent needs from the user. `both`: overlaps on both agents (detail), else only the one that should rebase (inbox). */
 function needsFor(a, { both = false } = {}) {
   const items = [];
@@ -1724,6 +1750,8 @@ function needsFor(a, { both = false } = {}) {
   for (const g of a.conflicts ?? []) if (both || g.mergeFirst !== a.id) items.push({ a, kind: 'conflict', key: `conflict:${a.id}:${g.agent.id}`, g });
   // A procedure it proposes keeping as a skill, not decided yet (skills.js).
   if (a.skillProposal && !a.skillProposal.decided) items.push({ a, kind: 'skill', key: `skill:${a.id}:${a.skillProposal.sig}`, p: a.skillProposal });
+  // A secret it asked for by name (vault.js): you give it, or say no.
+  for (const s of a.secretAsks ?? []) items.push({ a, kind: 'secret', key: `secret:${a.id}:${s.name}`, s });
   return items;
 }
 /** Teams waiting on you (approved, or stuck on a disagreement), shown on the lead or the implementer. */
@@ -1757,12 +1785,16 @@ function repeatNeeds() {
 function skillDriftNeeds() {
   return skillDriftState.map((d) => ({ a: { id: 'skills', name: d.placeLabel, priority: 3 }, kind: 'skilldrift', key: `skilldrift:${d.id}`, d }));
 }
+/** Cloud runs that finished and you haven't looked at (cloud.js). */
+function cloudNeeds() {
+  return cloudUi.runs().filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !r.seen).map((r) => ({ a: { id: `cloud-${r.id}`, name: `☁ ${r.slug}`, priority: 2 }, kind: 'cloud', key: `cloud:${r.id}`, r }));
+}
 function inboxItems() {
-  return [...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds()]
+  return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds()]
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', skilldrift: 'Skill out of date', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', skilldrift: 'Skill out of date', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -1812,6 +1844,19 @@ function needCard(it, { inDetail = false } = {}) {
       <ul class="need-files">${r.examples.map((x) => `<li>${esc(x.length > 140 ? `${x.slice(0, 140)}…` : x)}</li>`).join('')}</ul>
       <p class="hint">Save it as a playbook to run it again in one click, or on a schedule.</p>
       <div class="need-actions"><button class="small primary" data-ib="repeat-save">Save as playbook…</button><button class="small" data-ib="repeat-dismiss">Not now</button></div>`;
+  } else if (it.kind === 'cloud') {
+    const r = it.r;
+    body = `<p class="need-title">${r.status === 'completed' ? 'Finished in the cloud' : r.status === 'cancelled' ? 'Cancelled in the cloud' : 'Failed in the cloud'}${r.outcome ? ` (${esc(r.outcome)})` : ''}: ${esc(r.intent.length > 140 ? `${r.intent.slice(0, 140)}…` : r.intent)}</p>
+      <p class="hint">${r.pr ? `<a href="${esc(r.pr)}" target="_blank" rel="noopener">Its pull request</a>` : esc(r.result ?? 'No pull request')}${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">The run</a>` : ''}</p>
+      <div class="need-actions">${['completed', 'failed'].includes(r.status) && !r.continuedBy ? '<button class="small primary" data-ib="cloud-continue">Continue here</button>' : ''}<button class="small" data-ib="cloud-seen">OK</button></div>`;
+  } else if (it.kind === 'secret') {
+    const s = it.s;
+    const kept = vaultState.find((x) => x.name === s.name)?.hasValue;
+    const project = a.projectInfo?.name;
+    body = `<p class="need-title">Asks for the secret <code>${esc(s.name)}</code></p>
+      <p class="hint">${s.why ? `For: ${esc(s.why)}. ` : ''}It reads it inside its commands as <code>$(agentmgr secret get ${esc(s.name)})</code>, on this computer only; it is kept in ${esc(vaultKept)}, never in the repository or the chat.</p>
+      ${kept ? `<p class="hint">You already keep ${esc(s.name)}.</p>` : `<label class="secret-value">Value <input type="password" data-secret-value data-draft="${esc(it.key)}:value" value="${draft('value')}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste or type it"></label>`}
+      <div class="need-actions"><button class="small primary" data-ib="secret-agent">Allow for this agent</button>${project ? `<button class="small" data-ib="secret-project" title="Every agent in ${esc(project)}, now and later">Allow for ${esc(project)}</button>` : ''}<button class="small" data-ib="secret-no">No</button></div>`;
   } else if (it.kind === 'skill') {
     const p = it.p;
     const c = p.check ?? {};
@@ -2184,6 +2229,34 @@ async function onNeed(e) {
       const note = prompt('What still needs doing? (sent to the same agent)', '');
       if (note === null) return;
       return act(() => api('POST', `/backlog/${key.split(':')[1]}/reopen`, { note }), 'Sent back');
+    }
+    case 'cloud-continue':
+    case 'cloud-seen': {
+      const rid = key.split(':')[1];
+      return act(async () => {
+        if (el.dataset.ib === 'cloud-continue') {
+          const a = await api('POST', `/cloud/runs/${rid}/continue`);
+          agents.set(a.id, a);
+        }
+        await api('POST', `/cloud/runs/${rid}/seen`);
+        await cloudUi.load();
+        renderInbox();
+      }, el.dataset.ib === 'cloud-continue' ? 'Continued here' : 'OK');
+    }
+    case 'secret-agent':
+    case 'secret-project':
+    case 'secret-no': {
+      const name = key.split(':').slice(2).join(':');
+      const allow = { 'secret-agent': 'agent', 'secret-project': 'project', 'secret-no': 'no' }[el.dataset.ib];
+      const input = card.querySelector('[data-secret-value]');
+      const value = input?.value ?? '';
+      if (allow !== 'no' && input && !value) return toast(`Type the value of ${name} first`, 4000);
+      return act(async () => {
+        await api('POST', `/agents/${id}/secrets/${encodeURIComponent(name)}/answer`, { allow, value: value || undefined });
+        needDrafts.delete(`${key}:value`); // kept in memory only while typed; gone once given
+        if (input) input.value = '';
+        await loadVault();
+      }, allow === 'no' ? 'Told it no' : `${name} allowed${allow === 'project' ? ' for the project' : ''}; the agent was told`);
     }
     case 'rule-accept':
     case 'rule-dismiss': {
@@ -3260,7 +3333,7 @@ const term = {
     for (const tab of document.querySelectorAll('.term-tab[data-kind]')) tab.classList.toggle('active', tab.dataset.kind === this.kind);
     $('#browser-new').classList.toggle('active', this.kind === 'browser:new');
     $('#shell-new').disabled = !a?.workdir || a.status === 'preparing';
-    $('#preview-open').disabled = !a?.workdir || a.status === 'preparing';
+    $('#preview-open').disabled = $('#share-open').disabled = !a?.workdir || a.status === 'preparing';
     if (isBrowser(this.kind) && this.kind !== 'browser:new' && !a?.browsers?.some((t) => `browser:${t.n}` === this.kind)) {
       // Closed on another device, or a popup that closed itself: back to the page that opened it.
       const back = liveView.opener && a?.browsers?.find((t) => t.n === liveView.opener);
@@ -3598,6 +3671,8 @@ $('.term-tabs').addEventListener('click', async (e) => {
   }
   if (e.target.closest('#browser-new')) return term.open(id, 'browser:new');
   if (e.target.closest('#preview-open')) return openPreview(id);
+  if (e.target.closest('#share-open')) return shareUi.open(id);
+  if (e.target.closest('#talk-open')) return talkUi.start(id);
   const close = e.target.closest('[data-close]');
   if (close) {
     e.stopPropagation();
@@ -5756,8 +5831,10 @@ async function loadAlerts() {
   $('#alerts-error').hidden = true;
 }
 
+const slackbotUi = initSlackbot({ api, esc, toast, box: $('#slackbot-box') });
 $('#alerts-btn').onclick = async () => {
   $('#alerts-dialog').showModal();
+  slackbotUi.load();
   await loadAlerts().catch((err) => toast(err.message));
 };
 $('#alerts-close').onclick = () => $('#alerts-dialog').close();

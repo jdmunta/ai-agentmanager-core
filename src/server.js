@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { ensureHome, HOST, loadConfig, paths, PORT, saveConfig } from './config.js';
@@ -78,6 +78,10 @@ import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
 import { Standards, runCheck } from './standards.js';
 import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
+import { Vault } from './vault.js';
+import { Shares } from './share.js';
+import { Slackbot } from './slackbot.js';
+import { Cloud } from './cloud.js';
 import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
 import { System } from './system.js';
@@ -272,6 +276,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const autonomy = new Autonomy({ manager, store, config, review, landing, backlog });
   manager.proof = new Proof({ manager, store, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.vault = new Vault({ log: (m) => console.log(`[agentmgr] ${m}`) });
+  const shares = new Shares({ config, log: (m) => console.log(`[agentmgr] ${m}`) });
+  const slackbot = new Slackbot({ manager, log: (m) => console.log(`[agentmgr] ${m}`) });
+  // Cloud runs (cloud.js): gh with what it needs on stdin (the token), never on a command line.
+  const runIn = (cmd, args, { cwd, input, timeout = 120_000 } = {}) =>
+    new Promise((resolve, reject) => {
+      const c = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 << 20, env: process.env }, (e, out, errOut) => (e ? reject(new Error(`${path.basename(cmd)} ${args.slice(0, 3).join(' ')}: ${String(errOut || e.message).trim().split('\n').pop()}`)) : resolve(out)));
+      if (input != null) c.stdin.end(input);
+    });
+  const cloudToken = () => {
+    try {
+      return manager.vault.store.get('CLAUDE_CODE_OAUTH_TOKEN') || claudeToken();
+    } catch {
+      return claudeToken();
+    }
+  };
+  const cloud = new Cloud({ manager, run: runIn, gh: ghBin(), token: cloudToken, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate = new Mutate({ manager, store, run: runCheck, changes: (id) => review.get(id), config: config.testTheTests ?? {}, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate.recover();
   // Read as possibly patentable by Insights: the agent is told once to keep it inside the repository (private.js).
@@ -855,8 +876,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const by = req.headers['x-agentmgr-agent'];
     const a = manager.mustGet(req.params.id);
     if (by && by !== a.id) throw fail(403, "An agent looks at its own pages, not another agent's");
-    const { url, steps, label, before, phone, full } = req.body ?? {};
-    return manager.looks.look(a.id, { url, steps, label, before, phone, full });
+    const { url, steps, label, before, phone, full, device } = req.body ?? {};
+    return manager.looks.look(a.id, { url, steps, label, before, phone, full, device });
   }));
   api.get('/agents/:id/looks', wrap((req) => {
     const a = manager.mustGet(req.params.id);
@@ -873,6 +894,38 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'What goes on the pull request is the person\'s call, not an agent\'s');
     return manager.looks.toPr(req.params.id, { run: git.run, gh: ghBin() });
   }));
+  // The vault (vault.js): secrets agents ask for by name and the person gives. A value is read
+  // only by the agent it is allowed for, on this computer; giving, allowing and removing is the person's.
+  const yoursOnly = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
+  };
+  api.post('/agents/:id/secrets/request', wrap((req) => {
+    const a = manager.mustGet(req.params.id);
+    const by = req.headers['x-agentmgr-agent'];
+    if (by && by !== a.id) throw fail(403, 'An agent asks for its own secrets');
+    return manager.askSecret(a.id, req.body?.name, req.body?.why);
+  }));
+  api.get('/agents/:id/secrets/:name', wrap((req) => {
+    const a = manager.mustGet(req.params.id);
+    if (req.headers['x-agentmgr-agent'] !== a.id || req.remote) throw fail(403, 'A secret is read only by the agent it is allowed for, on this computer');
+    return { value: manager.vault.read(req.params.name, a.id, projectOf(a).key) };
+  }));
+  api.post('/agents/:id/secrets/:name/answer', wrap((req) => (yoursOnly(req, 'Giving a secret'), manager.answerSecret(req.params.id, req.params.name, { value: req.body?.value || null, allow: req.body?.allow }))));
+  // Cloud runs (cloud.js): set up, started and continued by the person.
+  api.get('/cloud/runs', wrap(() => cloud.list()));
+  api.get('/cloud/status/:project', wrap((req) => cloud.status(req.params.project)));
+  api.post('/cloud/setup/:project', wrap((req) => (yoursOnly(req, 'Setting up cloud runs'), cloud.setup(req.params.project))));
+  api.post('/cloud/runs', wrap((req) => (yoursOnly(req, 'Starting a cloud run'), cloud.start(req.body?.project, req.body?.intent, { base: req.body?.base ?? '' }))));
+  api.post('/cloud/runs/:id/continue', wrap((req) => (yoursOnly(req, 'Continuing a cloud run'), cloud.continueHere(req.params.id))));
+  api.post('/cloud/runs/:id/seen', wrap((req) => cloud.seen(req.params.id)));
+  // Agents from Slack (slackbot.js): the tokens, the people allowed and the default project.
+  api.get('/slackbot', wrap(() => slackbot.view()));
+  api.put('/slackbot', wrap((req) => (yoursOnly(req, 'Setting up Slack'), slackbot.change(req.body ?? {}))));
+  api.post('/agents/:id/talk', wrap((req) => (yoursOnly(req, 'Talking to an agent'), manager.talk(req.params.id, req.body?.text))));
+  api.get('/vault', wrap(() => ({ secrets: manager.vault.list(), kept: manager.vault.store.kind })));
+  api.put('/vault/:name', wrap((req) => (yoursOnly(req, 'Setting a secret'), manager.vault.set(req.params.name, req.body?.value))));
+  api.delete('/vault/:name', wrap((req) => (yoursOnly(req, 'Removing a secret'), manager.vault.remove(req.params.name))));
+  api.post('/vault/:name/revoke', wrap((req) => (yoursOnly(req, 'Taking back a secret'), manager.vault.revoke(req.params.name, { agent: req.body?.agent ?? null, project: req.body?.project ?? null }))));
   // Requirement trace (trace.js): each point of what done means, followed to the scorecard's finding and the recorded checks.
   api.get('/agents/:id/trace', wrap((req) => {
     const a = manager.mustGet(req.params.id);
@@ -1071,6 +1124,18 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const seen = manager.localUrls(a.id).filter((u) => !ports.some((p) => u.replace(/\/$/, '') === p.url));
     return { listening: ports, seen };
   }));
+  // Share links (share.js): public addresses to an agent's pages, made and stopped by the person only.
+  api.get('/shares', wrap((req) => shares.list(req.query.agent ? String(req.query.agent) : null)));
+  api.post('/agents/:id/share', wrap(async (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is made by the person, not by an agent');
+    const a = manager.mustGet(req.params.id);
+    if ([port, remotePort].includes(Number(req.body?.port))) throw fail(400, "That is Agent Manager's own port: it is never shared");
+    return shares.create({ agentId: a.id, agentName: a.name, port: req.body?.port, minutes: req.body?.minutes });
+  }));
+  api.delete('/shares/:id', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is stopped by the person, not by an agent');
+    return shares.stop(req.params.id);
+  }));
   // A CLI's sign-in link: opened in a real browser window; its callback finished on this machine.
   api.post('/agents/:id/signin', wrap((req) => manager.addSignIn(req.params.id, req.body?.url)));
   api.post('/agents/:id/signin/finish', wrap((req) => manager.finishSignIn(req.params.id, req.body?.url)));
@@ -1152,7 +1217,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/projects', wrap((req) => manager.addProject(req.body ?? {})));
   api.patch('/projects/:ref', wrap((req) => {
     // A setup command runs on this computer by itself: only the person sets it.
-    if (req.headers['x-agentmgr-agent'] && ('setup' in (req.body ?? {}) || 'spare' in (req.body ?? {}))) throw fail(403, "A project's setup is the person's to set, not an agent's");
+    if (req.headers['x-agentmgr-agent'] && ['setup', 'spare', 'network'].some((k) => k in (req.body ?? {}))) throw fail(403, "A project's setup and network limits are the person's to set, not an agent's");
     return manager.updateProject(req.params.ref, req.body ?? {});
   }));
   api.delete('/projects/:ref', wrap((req) => manager.removeProject(req.params.ref)));
@@ -2561,6 +2626,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     budgets.close();
     playbooks.close();
     updates.close();
+    shares.close();
+    slackbot.stop();
+    cloud.close();
     mcp.close();
     assistant.close();
     screen.closeAll('AI Agent Manager is shutting down');

@@ -37,6 +37,7 @@ process.env.CLAUDE_CONFIG_DIR = path.join(home, 'claude');
 process.env.AGENTMGR_CLAUDE_DESKTOP_DIR = path.join(home, 'claude-desktop'); // never the real desktop app's
 process.env.FAKE_CLAUDE_LOG = claudeLog;
 process.env.AGENTMGR_NO_GH = '1';
+process.env.AGENTMGR_SECRETS_FILE = path.join(home, 'secret-values.json'); // never the real keychain
 process.env.AGENTMGR_REMOTE = '0'; // the remote-access test turns it on explicitly
 process.env.CODEX_HOME = path.join(home, 'codex');
 process.env.FAKE_CODEX_LOG = path.join(home, 'fake-codex.log');
@@ -756,6 +757,40 @@ test('agents branch from the fresh default branch, or from a requested base', as
   const [u] = (await call('POST', '/agents', { intent: 'URL base', repo: `file://${origin}`, base: 'release-1', start: false })).body;
   const viaUrl = await waitFor(async () => (['stopped', 'error'].includes((await agentNow(u.id)).status) ? agentNow(u.id) : null), 15000);
   assert.match(viaUrl.baseRef ?? viaUrl.error, /^origin\/release-1 @ /);
+});
+
+test('secrets: an agent asks by name, the person gives it in the inbox, only that agent reads it, and later launches get it', async () => {
+  const [a] = (await call('POST', '/agents', { intent: 'Needs a key', start: false })).body;
+  const [b] = (await call('POST', '/agents', { intent: 'Another one', start: false })).body;
+  const as = (id) => ({ 'x-agentmgr': '1', 'x-agentmgr-agent': id });
+  assert.equal((await call('POST', `/agents/${a.id}/secrets/request`, { name: 'PAY_KEY', why: 'the payment tests' }, as(b.id))).status, 403, 'not for another agent');
+  assert.equal((await call('POST', `/agents/${a.id}/secrets/request`, { name: 'pay key' }, as(a.id))).status, 400);
+  assert.deepEqual((await call('POST', `/agents/${a.id}/secrets/request`, { name: 'PAY_KEY', why: 'the payment tests' }, as(a.id))).body, { name: 'PAY_KEY', status: 'asked' });
+  const item = (await call('GET', '/inbox')).body.find((i) => i.key === `secret:${a.id}:PAY_KEY`);
+  assert.equal(item.title, 'Asks for the secret PAY_KEY: the payment tests');
+  assert.equal(item.secret.hasValue, false);
+  assert.equal((await call('GET', `/agents/${a.id}/secrets/PAY_KEY`, undefined, as(a.id))).status, 403, 'not allowed yet');
+  assert.equal((await call('POST', `/agents/${a.id}/secrets/PAY_KEY/answer`, { value: 'pk_test_1', allow: 'agent' }, as(a.id))).status, 403, "giving it is the person's");
+  assert.deepEqual((await call('POST', `/agents/${a.id}/secrets/PAY_KEY/answer`, { value: 'pk_test_1', allow: 'agent' })).body, { name: 'PAY_KEY', status: 'allowed', for: 'agent' });
+  assert.ok(!(await call('GET', '/inbox')).body.some((i) => i.key === `secret:${a.id}:PAY_KEY`), 'answered: gone from the inbox');
+  assert.equal((await call('GET', `/agents/${a.id}/secrets/PAY_KEY`, undefined, as(a.id))).body.value, 'pk_test_1');
+  assert.equal((await call('GET', `/agents/${a.id}/secrets/PAY_KEY`)).status, 403, 'not to the person through the API either');
+  assert.equal((await call('GET', `/agents/${b.id}/secrets/PAY_KEY`, undefined, as(b.id))).status, 403, 'not to another agent');
+  assert.match(manager.outbox.get(a.id).at(-1).text, /PAY_KEY is allowed for you.*\$\(agentmgr secret get PAY_KEY\)/);
+  assert.equal(manager.childEnv(manager.store.get(a.id)).PAY_KEY, 'pk_test_1', 'in its environment when it starts');
+  assert.equal(manager.childEnv(manager.store.get(b.id)).PAY_KEY, undefined);
+  const vault = (await call('GET', '/vault')).body;
+  assert.ok(vault.secrets.some((s) => s.name === 'PAY_KEY' && s.agents.includes(a.id)) && !JSON.stringify(vault).includes('pk_test_1'), 'listed without the value');
+  // Asking again once allowed: allowed at once. Saying no: the agent is told.
+  assert.equal((await call('POST', `/agents/${a.id}/secrets/request`, { name: 'PAY_KEY' }, as(a.id))).body.status, 'allowed');
+  await call('POST', `/agents/${b.id}/secrets/request`, { name: 'OTHER_KEY' }, as(b.id));
+  assert.equal((await call('POST', `/agents/${b.id}/secrets/OTHER_KEY/answer`, { allow: 'no' })).body.status, 'declined');
+  assert.match(manager.outbox.get(b.id).at(-1).text, /did not give you the secret OTHER_KEY/);
+  assert.equal((await call('DELETE', '/vault/PAY_KEY', undefined, as(a.id))).status, 403);
+  assert.equal((await call('DELETE', '/vault/PAY_KEY')).status, 200);
+  assert.equal((await call('GET', `/agents/${a.id}/secrets/PAY_KEY`, undefined, as(a.id))).status, 403);
+  await call('DELETE', `/agents/${a.id}`);
+  await call('DELETE', `/agents/${b.id}`);
 });
 
 test('task agents keep a brief and are told to follow skills and hooks; general sessions are not', async () => {
@@ -7497,3 +7532,4 @@ test('review rounds: critics on two models read finished changes, the agent fixe
     }
   }
 });
+
