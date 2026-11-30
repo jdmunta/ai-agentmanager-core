@@ -258,8 +258,9 @@
             <button data-key="4">4</button>
           </div>
           <form class="compose" id="compose" autocomplete="off">
+            <button type="button" id="keys-toggle" class="keys-toggle" aria-pressed="true" title="Show or hide the keys (Copy, Paste, Esc, arrows…)" aria-label="Show or hide the keys">Keys</button>
             <textarea id="compose-text" rows="1" placeholder="Reply to the agent…" enterkeyhint="send"></textarea>
-            <button class="primary">Send</button>
+            <button class="primary" id="compose-send">Send</button>
           </form>
           <div id="term-overlay" class="term-overlay" hidden>
             <p id="term-overlay-msg">This agent's session is closed.</p>
