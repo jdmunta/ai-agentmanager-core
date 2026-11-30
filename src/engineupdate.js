@@ -107,8 +107,9 @@ export function engineCommands(config, engines = ENGINES) {
 
 /** The daemon's side: versions (cached a while), and one update at a time per engine. */
 export class EngineUpdates {
-  constructor({ config, log = () => {}, fetchJson = getJson, sessions = () => [], engines = ENGINES } = {}) {
+  constructor({ config, log = () => {}, fetchJson = getJson, sessions = () => [], engines = ENGINES, history = () => {} } = {}) {
     this.config = config;
+    this.history = history;
     this.engines = engines;
     this.log = log;
     this.fetchJson = fetchJson;
@@ -157,10 +158,12 @@ export class EngineUpdates {
         job.to = await run(c.bin, ['--version']).then(versionIn, () => null);
         Object.assign(job, { step: 'done', at: new Date().toISOString() });
         this.log(`engine update: ${c.label} ${from} → ${job.to}`);
+        this.history({ kind: 'engine', ok: true, id: c.id, label: c.label, from, to: job.to });
       })
       .catch((e) => {
         Object.assign(job, { step: 'failed', error: e.message.slice(0, 400) });
         this.log(`engine update: ${c.label} failed: ${e.message}`);
+        this.history({ kind: 'engine', ok: false, id: c.id, label: c.label, from, error: job.error });
       })
       .finally(() => (this.cache = null));
     return { started: true, id: c.id, from, command };

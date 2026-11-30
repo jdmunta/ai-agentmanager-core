@@ -2587,6 +2587,7 @@ test('About: Restart asks first, and the engines are listed with their versions'
   assert.equal((await api('GET', '/about')).daemon.pid, pid, 'nothing restarted');
   const rows = await api('GET', '/engines/versions');
   if (rows.length) await until(`document.querySelectorAll('#about-engines .eng-list li').length === ${rows.length}`, 'one line per engine');
+  await until(`/started/.test(document.querySelector('#about-history')?.textContent ?? '')`, 'the history: when this daemon started');
   await js(`document.querySelector('#about-close').click()`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });
@@ -2607,6 +2608,8 @@ test('a terminal connects again by itself after the daemon restarts', { skip }, 
   // The hello redraws the screen: the note goes, the session is back.
   await until(`!${rows}.includes('connection lost') && ${rows}.includes('fake-claude ready')`, 'the terminal back', 30_000, rows);
   await until(`document.querySelector('#conn').classList.contains('ok')`, 'the events stream back too');
+  const [last] = await api('GET', '/history');
+  assert.deepEqual([last.kind, last.after], ['start', 'signal'], 'the history says the system stopped it and it started again');
   assert.equal(await js(`document.querySelector('#bg-chip').hidden`), true, 'nothing wrong in the background: no chip');
   assert.deepEqual(errors, [], 'no errors on the page');
 });

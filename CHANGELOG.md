@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.94.0 (2026-11-30)
+
+- **History in About:** when Agent Manager started and why, with the time, newest first.
+  - Why it started: restarted from the app, with `agentmgr restart` or by an update (with how long it was down), after `agentmgr shutdown`, after the system stopped it, or after it stopped unexpectedly (a crash, a forced quit, power loss).
+  - Updates, with how long the install took; engine updates with their versions; failures with their error.
+  - The last 50 are kept across restarts. `agentmgr about` prints the latest, and `--history` prints all of them.
+- **Times in the daemon log:** each line of `daemon.log` starts with its time.
+
 ## 1.93.1 (2026-11-30)
 
 - **Updating right after a release:** an update started in the first minutes after a release could fail with "No matching version found" (ETARGET). That happened because npm already named the new version while its version list, or this computer's npm cache, didn't have it yet.

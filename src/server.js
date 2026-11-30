@@ -33,6 +33,7 @@ import { Playbooks } from './playbooks.js';
 import { Repeats } from './repeats.js';
 import { Updates } from './update.js';
 import { EngineUpdates } from './engineupdate.js';
+import { historyView, record as recordHistory, recordStart } from './history.js';
 import { identity } from './identity.js';
 import { WorkLog, summaryMarkdown } from './worklog.js';
 import { YourTime, termReply } from './yourtime.js';
@@ -580,8 +581,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return check;
   };
   const memory = new Memory({ manager, config });
-  const updates = new Updates({ config });
-  const engineUpdates = new EngineUpdates({ config, log: (m) => console.log(`[agentmgr] ${m}`), sessions: (ids, before) => manager.sessionsBefore(ids, before) });
+  const updates = new Updates({ config, history: recordHistory });
+  const engineUpdates = new EngineUpdates({ config, log: (m) => console.log(`[agentmgr] ${m}`), sessions: (ids, before) => manager.sessionsBefore(ids, before), history: recordHistory });
   let remoteServer = null;
   let remotePort = null;
   // Live browser tabs: what a page does is saved on the agent's tab; popups become new tabs.
@@ -1179,6 +1180,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/review/ack', wrap((req) => manager.ackReview(req.params.id, req.body?.action)));
   api.get('/about', wrap(() => about({ port, config: { home: paths.home, claudeBin: config.claudeBin } })));
   api.get('/about/latest', wrap(() => latestRelease()));
+  api.get('/history', wrap(() => historyView()));
   api.get('/me', wrap(async (req) => ({ ...(await identity()), remote: Boolean(req.remote) })));
   // Updating runs npm or git here and restarts the daemon, so only from this computer.
   api.get('/update', wrap(() => updates.status()));
@@ -2063,8 +2065,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/backlog/:id/ship', wrap((req) => autopilot.shipNow(req.params.id)));
   api.post(
     '/shutdown',
-    wrap(() => {
-      setTimeout(() => shutdown('api'), 50);
+    wrap((req) => {
+      // Why, for the history: "restart" (with who asked), "shutdown" or "service" from the CLI.
+      const why = ['restart', 'shutdown', 'service'].includes(req.body?.why) ? req.body.why : 'api';
+      const by = ['app', 'update', 'terminal'].includes(req.body?.by) ? req.body.by : null;
+      setTimeout(() => shutdown(why, by), 50);
       return { ok: true };
     }),
   );
@@ -2495,9 +2500,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }
 
   let closing = false;
-  async function shutdown(reason) {
+  async function shutdown(reason, by = null) {
     if (closing) return;
     closing = true;
+    recordHistory({ kind: 'stop', why: reason.startsWith('SIG') ? 'signal' : reason, ...(by ? { by } : {}) });
     cleanup.close();
     landing.close();
     standup.close();
@@ -2553,6 +2559,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     server.once('error', reject);
     server.listen(port, host, resolve);
   });
+  recordStart({ version: about({ port }).version }); // before the pid file: a leftover one means the last one crashed
   fs.writeFileSync(paths.pid, String(process.pid));
   // The log kept to about 10 MB (and the one before it).
   trimLog(paths.log);

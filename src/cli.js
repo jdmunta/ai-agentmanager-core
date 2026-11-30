@@ -299,6 +299,11 @@ export async function main(argv) {
         console.log(`[agentmgr] waiting for the previous daemon (pid ${h.pid}) to finish shutting down`);
         if (!(await waitForExit(h.pid))) return console.log(`[agentmgr] the previous daemon (pid ${h.pid}) is still shutting down; not starting`);
       }
+      // Each line of the daemon's log says when.
+      for (const k of ['log', 'warn', 'error']) {
+        const orig = console[k].bind(console);
+        console[k] = (...a) => orig(new Date().toISOString(), ...a);
+      }
       const { startServer } = await import('./server.js');
       const { url } = await startServer();
       console.log(`[agentmgr] listening on ${url}`);
@@ -3302,6 +3307,7 @@ export async function main(argv) {
     .command('about')
     .description('Version, release date, author, license and links; the running daemon, if any')
     .option('--check', 'also ask the npm registry for the newest version')
+    .option('--history', 'all of the history kept (the last 50 restarts and updates), not just the latest')
     .action(async (opts) => {
       // An older daemon has no /about; this install's own details still apply.
       const a = (await isRunning()) ? await api('GET', '/about').catch(() => about()) : about();
@@ -3318,6 +3324,13 @@ export async function main(argv) {
       if (opts.check) {
         const r = await latestRelease();
         row('Latest', r.newer ? yellow(`${r.latest} is available: npm install -g ${a.package}@latest`) : `${r.latest} (up to date)`);
+      }
+      // Restarts and updates, newest first (history.js); read from the file when no daemon runs.
+      const hist = (await isRunning()) ? await api('GET', '/history').catch(() => null) : null;
+      const shown = (hist ?? (await import('./history.js')).historyView()).slice(0, opts.history ? 50 : 8);
+      if (shown.length) {
+        console.log(`\n${dim('History')}`);
+        for (const e of shown) console.log(`${dim(new Date(e.at).toLocaleString().padEnd(24))} ${e.ok === false ? yellow(e.text) : e.text}`);
       }
     });
 
@@ -3802,7 +3815,7 @@ export async function main(argv) {
       const h = await health();
       if (h) {
         // Hand over to the service-managed daemon; running agents are resumed by it.
-        if (!h.closing) await api('POST', '/shutdown');
+        if (!h.closing) await api('POST', '/shutdown', { why: 'service' });
         await waitForExit(h.pid, { onWait: (s) => console.log(dim(`closing agents… (${s}s)`)) });
       }
       const res = await svc.install();
@@ -4069,7 +4082,7 @@ export async function main(argv) {
           if (!/HTTP 404/.test(err.message)) throw err;
           console.log(dim('running daemon is an older version (no flush); restarting it to upgrade'));
         }
-        await api('POST', '/shutdown');
+        await api('POST', '/shutdown', { why: 'restart', by: process.env.AGENTMGR_RESTART_BY || 'terminal' });
       }
       // Wait for the old process itself to exit: it answers until every agent is closed.
       if (before?.pid) {
@@ -4117,7 +4130,7 @@ export async function main(argv) {
       outliveTerminal();
       // The new version's own restart, not the copy of it loaded in this process.
       const { spawnSync } = await import('node:child_process');
-      const res = spawnSync(process.execPath, [process.argv[1], 'restart'], { stdio: 'inherit' });
+      const res = spawnSync(process.execPath, [process.argv[1], 'restart'], { stdio: 'inherit', env: { ...process.env, AGENTMGR_RESTART_BY: 'update' } });
       if (res.status !== 0) process.exitCode = res.status ?? 1;
     });
 
@@ -4127,7 +4140,7 @@ export async function main(argv) {
     .action(async () => {
       const h = await health();
       if (!h) return console.log('Daemon is not running');
-      if (!h.closing) await api('POST', '/shutdown');
+      if (!h.closing) await api('POST', '/shutdown', { why: 'shutdown' });
       // It closes every agent before it exits; say stopped only once it has.
       const gone = await waitForExit(h.pid, { onWait: (s) => console.log(dim(`closing agents… (${s}s)`)) });
       console.log(gone ? 'Daemon stopped' : yellow(`The daemon (pid ${h.pid}) is still shutting down; check the log`));

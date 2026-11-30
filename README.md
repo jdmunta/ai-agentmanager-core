@@ -156,6 +156,8 @@ npm link
 
 **Restart and engines from the app.** **About → Restart** restarts the daemon without updating (the same as `agentmgr restart`): it asks first, running agents resume, and the page reloads when it's back, from the phone too. About also lists each agent engine on this computer (Claude Code, Codex, Gemini CLI…) with its version and whether a newer one is out. **Update** runs that engine's own update the way it was installed, read from where its command lives: `brew upgrade` for Homebrew, `npm install -g …@latest` for npm, or `claude update` for Claude Code's own installer; anything else shows its version and no button. New agents start on the new version; running ones keep theirs until they or Agent Manager restart, and About names them with a **Restart Agent Manager** button. Only you can restart or update; agents are refused.
 
+**History.** About lists when Agent Manager started and why, newest first, with the time: restarted from the app, with `agentmgr restart` or by an update (and how long it was down), after `agentmgr shutdown`, after the system stopped it, or after it stopped unexpectedly (a crash, a forced quit, power loss). Updates are listed with how long the install took, engine updates with their versions, and failures with their error. The last 50 are kept in `~/.agentmanager/history.json`; `agentmgr about` prints the latest (`--history` for all). Each line of `daemon.log` now starts with its time.
+
 | Installed with | Update |
 | --- | --- |
 | npm | `npm install -g ai-agentmanager@latest` |

@@ -138,16 +138,18 @@ export async function installUpdate({ dir = root, log = () => {}, onLine = () =>
 }
 
 /** Restart the daemon from a separate process, so it outlives this one (`agentmgr restart`). */
-export function restartDetached() {
+export function restartDetached(by = 'app') {
   const out = fs.openSync(paths.log, 'a');
-  const child = spawn(process.execPath, [BIN, 'restart'], { detached: true, stdio: ['ignore', out, out], env: process.env });
+  // Who asked, for the history (history.js): the app's Restart, or an update.
+  const child = spawn(process.execPath, [BIN, 'restart'], { detached: true, stdio: ['ignore', out, out], env: { ...process.env, AGENTMGR_RESTART_BY: by } });
   child.unref();
 }
 
 /** The daemon's side: a check twice a day (config "updates": { "check": false } turns it off). */
 export class Updates {
-  constructor({ config = {}, log = (m) => console.log(`[agentmgr] ${m}`), check = checkUpdate } = {}) {
+  constructor({ config = {}, log = (m) => console.log(`[agentmgr] ${m}`), check = checkUpdate, history = () => {} } = {}) {
     this.config = config;
+    this.history = history;
     this.log = log;
     this.check = check;
     this.last = null;
@@ -202,7 +204,7 @@ export class Updates {
     this.restarting = true;
     setTimeout(() => (this.restarting = false), 120_000).unref?.(); // the restart didn't happen: let it be asked again
     this.log('restart: asked from the app');
-    setTimeout(restart, 200);
+    setTimeout(() => restart('app'), 200);
     return { restarting: true };
   }
 
@@ -245,9 +247,11 @@ export class Updates {
         this.log(`update: ${r.from} → ${r.to} installed; restarting`);
         this.last = { ...(this.last ?? {}), current: r.to, newer: false };
         Object.assign(p, { step: 'restart', detail: '', installedAt: new Date().toISOString() });
-        setTimeout(restart, 200);
+        this.history({ kind: 'update', ok: true, from: r.from, to: r.to, ms: Date.parse(p.installedAt) - Date.parse(p.startedAt) });
+        setTimeout(() => restart('update'), 200);
       })
       .catch((e) => {
+        this.history({ kind: 'update', ok: false, from: info.current, to: info.latest, error: e.message.slice(0, 300) });
         this.log(`update: failed: ${e.message}`);
         Object.assign(p, { step: 'failed', error: e.message, manual: info.kind === 'npm' ? `npm install -g ${pkg().name}@${info.latest} --prefer-online && agentmgr restart` : null });
       })
