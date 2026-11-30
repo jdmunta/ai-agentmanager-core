@@ -64,7 +64,7 @@ export function howInstalled(id, bin, real) {
   m = real.match(/^(.*)\/lib\/node_modules\/((?:@[^/]+\/)?[^/]+)\//);
   if (m) {
     const npm = path.join(m[1], 'bin', 'npm');
-    return { kind: 'npm', name: m[2], cmd: [fs.existsSync(npm) ? npm : 'npm', 'install', '-g', `${m[2]}@latest`], latestFrom: { npm: m[2] } };
+    return { kind: 'npm', name: m[2], cmd: [fs.existsSync(npm) ? npm : 'npm', 'install', '-g', `${m[2]}@latest`, '--prefer-online'], latestFrom: { npm: m[2] } };
   }
   if (id === 'claude' && /\/claude\/versions\//.test(real)) return { kind: "Claude Code's installer", name: 'claude', cmd: [bin, 'update'], latestFrom: { npm: NPM_OF.claude } };
   return { kind: null, name: null, cmd: null, latestFrom: NPM_OF[id] ? { npm: NPM_OF[id] } : null };

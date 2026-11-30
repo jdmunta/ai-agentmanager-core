@@ -95,7 +95,12 @@ export async function checkUpdate({ dir = root, fetchTags = true } = {}) {
  * Put the newest release in place (no restart). Returns { from, to } or { upToDate }. `info`: a
  * check made just now, to skip making another; `onLine`: the installer's output as it comes.
  */
-export async function installUpdate({ dir = root, log = () => {}, onLine = () => {}, info = null } = {}) {
+// Right after a release is published, npm's /latest can name it while the version list npm install
+// reads (from npm's CDN or its own cache) doesn't have it yet: ETARGET. It shows up within minutes.
+const NOT_LISTED_YET = /ETARGET|notarget|No matching version/i;
+const RETRY_WAITS_MS = [15_000, 30_000, 60_000];
+
+export async function installUpdate({ dir = root, log = () => {}, onLine = () => {}, info = null, install = runLines, waits = RETRY_WAITS_MS } = {}) {
   info ??= await checkUpdate({ dir });
   if (!info.newer) return { upToDate: true, current: info.current };
   if (info.blocker) throw err(409, info.blocker);
@@ -112,9 +117,22 @@ export async function installUpdate({ dir = root, log = () => {}, onLine = () =>
     const name = pkg(dir).name;
     log(`npm install -g ${name}@${info.latest}`);
     // --loglevel=http: a line per package fetched, so a long install shows that it is moving.
-    await runLines('npm', ['install', '-g', `${name}@${info.latest}`, '--no-audit', '--no-fund', '--loglevel=http'], { timeoutMs: 600_000, onLine }).catch((e) => {
-      throw err(500, `${e.message}${/EACCES|permission/i.test(e.message) ? ' (npm needs write access to its global folder)' : ''}`);
-    });
+    // --prefer-online: ask npm for the version list instead of its cache, which can predate the release.
+    const args = ['install', '-g', `${name}@${info.latest}`, '--prefer-online', '--no-audit', '--no-fund', '--loglevel=http'];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await install('npm', args, { timeoutMs: 600_000, onLine });
+        break;
+      } catch (e) {
+        if (NOT_LISTED_YET.test(e.message) && attempt < waits.length) {
+          log(`npm doesn't list ${info.latest} yet (just published); trying again in ${waits[attempt] / 1000} s`);
+          await new Promise((r) => setTimeout(r, waits[attempt]));
+          continue;
+        }
+        const why = /EACCES|permission/i.test(e.message) ? ' (npm needs write access to its global folder)' : NOT_LISTED_YET.test(e.message) ? ` (npm doesn't list ${info.latest} yet; try again in a few minutes)` : '';
+        throw err(500, `${e.message}${why}`);
+      }
+    }
   }
   return { from: info.current, to: info.latest, kind: info.kind };
 }
@@ -231,7 +249,7 @@ export class Updates {
       })
       .catch((e) => {
         this.log(`update: failed: ${e.message}`);
-        Object.assign(p, { step: 'failed', error: e.message, manual: info.kind === 'npm' ? `npm install -g ${pkg().name}@${info.latest} && agentmgr restart` : null });
+        Object.assign(p, { step: 'failed', error: e.message, manual: info.kind === 'npm' ? `npm install -g ${pkg().name}@${info.latest} --prefer-online && agentmgr restart` : null });
       })
       .finally(() => (this.busy = null));
     return { started: true, from: info.current, to: info.latest };

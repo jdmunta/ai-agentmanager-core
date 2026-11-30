@@ -4662,7 +4662,7 @@ test('update from the app: answers at once, then reports each step; a failure ke
   s = up.status();
   assert.deepEqual([s.updating, s.progress.step, restarted], [false, 'failed', 1]);
   assert.match(s.progress.error, /EACCES/);
-  assert.match(s.progress.manual, /^npm install -g [\w-]+@1\.2\.0 && agentmgr restart$/);
+  assert.match(s.progress.manual, /^npm install -g [\w-]+@1\.2\.0 --prefer-online && agentmgr restart$/);
 
   // Nothing newer, or a checkout that can't move: answered without starting anything.
   assert.deepEqual(await up.apply({ check: async () => ({ ...info, newer: false, latest: '1.0.0' }), install }), { upToDate: true, current: '1.0.0' });
@@ -9066,11 +9066,11 @@ test('engine versions: read from --version, told how each was installed, updated
   const asked = [];
   const ups = new EngineUpdates({ config: {}, engines, fetchJson: async (url) => (asked.push(url), { version: '1.1.0' }), sessions: (ids, before) => (ids.includes('b') && before > 0 ? [{ id: 'x', name: 'old one' }] : []) });
   let [row] = await ups.list();
-  assert.deepEqual([row.current, row.latest, row.newer, row.via, row.command, row.canUpdate, row.stale], ['1.0.0', '1.1.0', true, 'npm', 'npm install -g @fake/eng@latest', true, []]);
+  assert.deepEqual([row.current, row.latest, row.newer, row.via, row.command, row.canUpdate, row.stale], ['1.0.0', '1.1.0', true, 'npm', 'npm install -g @fake/eng@latest --prefer-online', true, []]);
   assert.match(asked[0], /registry\.npmjs\.org\/@fake%2Feng\/latest$/);
   await assert.rejects(ups.update('gone'), /No engine "gone"/);
   const started = await ups.update('b'); // a local engine sharing the command updates that command
-  assert.deepEqual([started.id, started.from, started.command], ['a', '1.0.0', 'npm install -g @fake/eng@latest']);
+  assert.deepEqual([started.id, started.from, started.command], ['a', '1.0.0', 'npm install -g @fake/eng@latest --prefer-online']);
   await assert.rejects(ups.update('a'), /already being updated/);
   for (let i = 0; i < 50 && ups.jobs.get('a').step === 'install'; i++) await new Promise((done) => setTimeout(done, 50));
   [row] = await ups.list();
@@ -9085,4 +9085,26 @@ test('engine versions: read from --version, told how each was installed, updated
   assert.equal(row.job.step, 'failed');
   assert.match(row.job.error, /EACCES/);
   fs.rmSync(prefix, { recursive: true, force: true });
+});
+
+test('update right after a release: npm not listing it yet (ETARGET) is tried again, asking npm rather than its cache', async () => {
+  const info = { kind: 'npm', current: '1.0.0', latest: '1.2.0', newer: true, blocker: null };
+  const calls = [];
+  const logs = [];
+  let left = 2;
+  const install = async (cmd, args) => {
+    calls.push(args);
+    if (left-- > 0) throw new Error('npm install -g x@1.2.0: npm error code ETARGET; npm error notarget No matching version found for x@1.2.0.');
+  };
+  const r = await installUpdate({ info, install, waits: [1, 1, 1], log: (m) => logs.push(m) });
+  assert.deepEqual([r.from, r.to, calls.length], ['1.0.0', '1.2.0', 3]);
+  assert.ok(calls[0].includes('--prefer-online'));
+  assert.equal(logs.filter((m) => /doesn't list 1\.2\.0 yet/.test(m)).length, 2);
+
+  // Still not listed after the retries: said so; other errors are not retried.
+  left = 9;
+  await assert.rejects(installUpdate({ info, install, waits: [1], log: () => {} }), /try again in a few minutes/);
+  calls.length = 0;
+  await assert.rejects(installUpdate({ info, install: async (c, a) => { calls.push(a); throw new Error('npm error code EACCES'); }, waits: [1, 1], log: () => {} }), /write access/);
+  assert.equal(calls.length, 1);
 });

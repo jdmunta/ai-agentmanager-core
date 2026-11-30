@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.93.1 (2026-11-30)
+
+- **Updating right after a release:** an update started in the first minutes after a release could fail with "No matching version found" (ETARGET). That happened because npm already named the new version while its version list, or this computer's npm cache, didn't have it yet.
+  - The install now asks npm for the version list instead of its cache.
+  - If the new version still isn't listed, it waits and tries again three times over about two minutes, and the update window says so.
+  - Engine updates through npm also ask npm instead of its cache.
+
 ## 1.93.0 (2026-11-29)
 
 - **Restart from the app:** **About → Restart** restarts the daemon without an update, from the phone too. It asks first, running agents resume, and the page reloads when it's back.
