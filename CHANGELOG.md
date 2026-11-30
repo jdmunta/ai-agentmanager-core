@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.100.2 (2026-11-30)
+
+- **Keys to show or hide:** on a phone, **Keys** at the left of the reply box puts the key bar (Copy, Paste, Esc, arrows…) away for more of the session, and brings it back. The choice is kept on that device.
+
 ## 1.100.1 (2026-11-30)
 
 - **Replying from a phone:** the reply box under an agent's terminal works as in Claude's app. Return starts a new line and **Send** sends (Cmd or Ctrl+Enter with a keyboard attached). While you type, the key bar and tabs step aside, the box grows to a few lines, and the panel stays above the keyboard. Its text is 16px, so iOS no longer zooms the page in when you tap it. The key bar takes two rows instead of three.

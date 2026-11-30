@@ -650,7 +650,9 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
   .compose textarea { font-size: 16px; padding: 8px 10px; border-radius: 10px; min-height: 40px; }
   .compose button { min-height: 40px; padding: 0 16px; border-radius: 10px; }
   /* While you type: the keys and tabs step aside for the terminal and a taller box. */
-  .term-wrap.typing .keybar, .term-wrap.typing .term-bar > .term-tabs { display: none; }
+  .term-wrap.typing .keybar, .term-wrap.typing .term-bar > .term-tabs, .term-wrap.keys-hidden .keybar { display: none; }
+  .keys-toggle { flex: none; min-height: 40px; min-width: 40px; padding: 0 10px; font-size: 14px; color: #8b93a7; background: #262c38; border-color: #30363d; border-radius: 10px; touch-action: manipulation; }
+  .keys-toggle[aria-pressed="true"] { color: #e5e8ef; }
   .term-wrap.typing .compose { padding-bottom: 6px; }
   .term-wrap.typing .compose textarea { min-height: 64px; }
 }

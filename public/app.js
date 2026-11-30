@@ -5516,7 +5516,25 @@ $('#compose-text').addEventListener('blur', () => {
   growCompose();
 });
 // Tapping Send keeps the keyboard up (the box keeps focus), so the layout doesn't move under the tap.
-$('#compose button').addEventListener('mousedown', (e) => e.preventDefault());
+$('#compose-send').addEventListener('mousedown', (e) => e.preventDefault());
+
+// The keys under the terminal (Copy, Paste, Esc, arrows…) can be put away for more of the
+// session, and back with Keys; the choice is kept on this device.
+function showKeys(on) {
+  $('#term-wrap').classList.toggle('keys-hidden', !on);
+  $('#keys-toggle').setAttribute('aria-pressed', String(on));
+}
+try {
+  showKeys(localStorage.getItem('agentmgr.keys') !== 'hidden');
+} catch {}
+$('#keys-toggle').addEventListener('mousedown', (e) => e.preventDefault());
+$('#keys-toggle').addEventListener('click', () => {
+  const on = $('#term-wrap').classList.contains('keys-hidden');
+  showKeys(on);
+  try {
+    localStorage.setItem('agentmgr.keys', on ? 'shown' : 'hidden');
+  } catch {}
+});
 
 $('#compose').addEventListener('submit', (e) => {
   e.preventDefault();

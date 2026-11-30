@@ -506,6 +506,16 @@ test("the reply box keeps each agent's unsent text: a reply started for one neve
   assert.equal(await js(box), 'Half a reply for A', "A's text is back");
   await js(`(() => { const t = document.querySelector('#compose-text'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
   assert.equal(await js(`localStorage.getItem('agentmgr.draft.${a.id}.claude')`), null, 'cleared once empty');
+
+  // Keys puts the keys away and brings them back, remembered on this device.
+  const hidden = `document.querySelector('#term-wrap').classList.contains('keys-hidden')`;
+  assert.equal(await js(hidden), false, 'the keys are shown at first');
+  await js(`document.querySelector('#keys-toggle').click()`);
+  assert.equal(await js(hidden), true, 'hidden');
+  assert.equal(await js(`localStorage.getItem('agentmgr.keys')`), 'hidden');
+  await js(`document.querySelector('#keys-toggle').click()`);
+  assert.equal(await js(hidden), false, 'shown again');
+  assert.equal(await js(`document.querySelector('#keys-toggle').getAttribute('aria-pressed')`), 'true');
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
