@@ -1855,8 +1855,8 @@ function needCard(it, { inDetail = false } = {}) {
     const p = a.runtime.prompt;
     body = `${p?.tool ? `<p class="need-title">${toolLine(p.tool)}</p><p class="hint">${esc(p.question || a.runtime.attention)}</p>` : `<p class="need-title">${esc(p?.question || a.runtime.attention)}</p>`}
       <div class="need-actions">
-        ${(p?.choices ?? []).map((c) => `<button class="small ${c.key === '1' ? 'primary' : ''}" data-ib="key" data-key="${c.key}"${c.hint ? ` title="${esc(c.hint)}"` : ''}>${c.key}. ${esc(c.label)}</button>`).join('')}
-        <button class="small" data-ib="key" data-key="esc" title="Escape">Esc</button>
+        ${(p?.choices ?? []).map((c) => `<button class="small ${c.key === '1' || c.key === 'trust' ? 'primary' : ''}" data-ib="key" data-key="${esc(c.key)}"${c.hint ? ` title="${esc(c.hint)}"` : ''}>${/^\d$/.test(c.key) ? `${c.key}. ` : ''}${esc(c.label)}</button>`).join('')}
+        ${(p?.choices ?? []).some((c) => c.key === 'esc') ? '' : '<button class="small" data-ib="key" data-key="esc" title="Escape">Esc</button>'}
         <button class="small ghost" data-ib="terminal">Open terminal</button>
       </div>`;
   } else if (it.kind === 'limit') {

@@ -764,6 +764,7 @@ test('task agents keep a brief and are told to follow skills and hooks; general 
   const dir = fs.realpathSync(path.join(home, 'briefs', a.id));
   assert.equal(launch.args[launch.args.indexOf('--add-dir') + 1], dir);
   assert.ok(launch.args.includes(`Write(/${dir}/**)`) && launch.args.includes(`Edit(/${dir}/**)`));
+  assert.ok(isTrusted(dir), "its brief folder is trusted like its own, so Claude Code doesn't stop to ask about it");
   const sys = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
   assert.match(sys, /## Problem[\s\S]*## Solution[\s\S]*## Diagram[\s\S]*## Checks/);
   assert.match(sys, /CLAUDE\.md[\s\S]*skills[\s\S]*hooks/);

@@ -1956,9 +1956,11 @@ Agents closed before clean up was turned on count as closed from the first check
 
 ## Folder trust
 
-Before launching Claude in a folder, agentmgr marks that folder as trusted in Claude Code's config (`~/.claude.json`, `projects[<path>].hasTrustDialogAccepted`). That is the same record Claude writes when you choose "Yes, I trust this folder". It only does this for the folders agents run in: workspaces, the planning folder, general sessions and folders you pass with `-d`.
+Before launching Claude in a folder, agentmgr marks that folder as trusted in Claude Code's config (`~/.claude.json`, `projects[<path>].hasTrustDialogAccepted`). That is the same record Claude writes when you choose "Yes, I trust this folder". It only does this for the folders agents run in (workspaces, the planning folder, general sessions and folders you pass with `-d`) and the folders Agent Manager gives them besides (their brief, uploads and the like, passed with `--add-dir`), which newer Claude Code also asks about.
 
 The first change keeps a backup at `~/.claude.json.agentmgr-backup`. Trusting a folder lets Claude load that repo's project settings and hooks without asking, so set `"trustAgentFolders": false` if you'd rather review repos first.
+
+When Claude Code does ask (with `"trustAgentFolders": false`, or a folder it wasn't told about), the agent shows as needing you, in the inbox and on the phone, with the folder named and **Yes, I trust this folder** (or **Yes, add it**) and **No, exit** to press.
 
 ## Tokens and cost
 

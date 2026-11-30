@@ -9287,3 +9287,30 @@ test('look: the screenshots reach the origin as a ref of their own, with real gi
   assert.ok(args.includes(`https://github.com/o/r/blob/${sha}/1-home-before.png?raw=true`));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test("Claude Code's trust questions (its folder, and one given with --add-dir): need you, with Yes and No, exit", async () => {
+  const { default: claudeEngine, trustChoices } = await import('../src/engines/claude.js');
+  const fixture = (f) => fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', f), 'utf8');
+  const ANSI = /\x1b(\[[0-9;?<>=]*[ -\/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-B]|[=>78c])/g;
+  for (const [file, dir, yes] of [['claude-add-dir-trust.txt', '/Users/me/.agentmanager/briefs/e66b7c', 'Yes, add it'], ['claude-folder-trust.txt', '/Users/me/.agentmanager/workspaces/cart-a1b2c3/src/app', 'Yes, I trust this folder']]) {
+    const screen = fixture(file);
+    const flat = screen.slice(-1500).replace(ANSI, '').replace(/\s+/g, '');
+    assert.equal(claudeEngine.attention.find(([re]) => re.test(flat))?.[1], 'Folder trust prompt', file);
+    const p = claudeEngine.promptChoices(screen, 'Folder trust prompt');
+    assert.equal(p.question, `Trust ${dir} for this agent?`, file);
+    assert.deepEqual(p.choices, [{ key: 'trust', label: yes }, { key: 'esc', label: 'No, exit' }], file);
+  }
+  assert.equal(trustChoices('Do you want to proceed? ❯ 1. Yes 2. No Esc to cancel'), null, 'other prompts keep their own choices');
+});
+
+test('answering a trust question: one down from No, then Enter', async () => {
+  const writes = [];
+  const m = Object.create(AgentManager.prototype);
+  m.mustGet = () => ({ id: 'x', engine: 'claude' });
+  m.runtimes = new Map();
+  m.write = (id, d) => writes.push(d);
+  assert.deepEqual(m.answerPrompt('x', 'trust'), { ok: true });
+  assert.deepEqual(writes, ['\x1b[B']);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(writes, ['\x1b[B', '\r']);
+});

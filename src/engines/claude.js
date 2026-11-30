@@ -7,6 +7,25 @@ import { scanActivity } from '../stuck.js';
 import { recentSessionFiles, scanTranscript, sessionDigest, subagentTranscripts, transcriptPath } from '../tracker.js';
 import { trustFolder } from '../trust.js';
 
+// Claude Code's trust questions, menus without numbers whose highlighted choice is "No, exit":
+// a folder it starts in ("Accessing workspace: <path> … Is this a project you created or one you
+// trust?") and one given with --add-dir ("Adding a new directory: <path> … Is this a directory you
+// created or one you trust?"). Yes is one down from No.
+const TRUST_SCREENS = [
+  { ask: 'Is this a directory you created or one you trust', head: 'Adding a new directory:', yes: 'Yes, add it' },
+  { ask: 'Is this a project you created or one you trust', head: 'Accessing workspace:', yes: 'Yes, I trust this folder' },
+];
+export function trustChoices(screen) {
+  const flat = String(screen ?? '').replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, ' ');
+  const found = TRUST_SCREENS.map((t) => ({ ...t, at: flat.lastIndexOf(t.ask) })).filter((t) => t.at >= 0).sort((a, b) => b.at - a.at)[0];
+  if (!found) return null;
+  const before = flat.slice(Math.max(0, found.at - 600), found.at);
+  const from = before.lastIndexOf(found.head);
+  // The path is drawn bold and wrapped at the screen's edge: the words up to the next sentence, joined.
+  const dir = from < 0 ? '' : /^\s*(\S[^]*?)\s+(?:This session|Quick safety check)/.exec(before.slice(from + found.head.length))?.[1]?.replace(/\s+/g, '') ?? '';
+  return { question: `Trust ${dir || 'this folder'} for this agent?`, choices: [{ key: 'trust', label: found.yes }, { key: 'esc', label: 'No, exit' }] };
+}
+
 export default {
   id: 'claude',
   label: 'Claude Code',
@@ -106,6 +125,8 @@ export default {
   /** Screens that need the user (whitespace removed before matching). */
   attention: [
     [/trustthisfolder/i, 'Folder trust prompt'],
+    // A folder given with --add-dir that Claude Code hasn't been trusted with yet.
+    [/Isthisadirectoryyoucreatedoroneyoutrust/i, 'Folder trust prompt'],
     [/Doyouwantto(proceed|make|create|allow|run|overwrite)/i, 'Permission prompt'],
     // The same prompt when a redraw dropped letters of its question ("Do you want to pro eed?"): its
     // choices and footer, Yes first, No last, then "Esc to cancel" (a question menu ends "Enter to select").
@@ -113,7 +134,7 @@ export default {
     // The agent's own question, as a menu: a message typed now would pick the highlighted option.
     [/Entertoselect.{0,40}Esctocancel/i, 'Question'],
   ],
-  promptChoices: (screen, attention) => (attention === 'Question' && questionMenu(screen)) || promptChoices(screen),
+  promptChoices: (screen, attention) => (attention === 'Folder trust prompt' && trustChoices(screen)) || (attention === 'Question' && questionMenu(screen)) || promptChoices(screen),
 
   /** Lines of Claude Code's own frame (input box, mode and status bar): never a question to the person. */
   screenChrome: [

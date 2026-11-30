@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.95.1 (2026-11-30)
+
+- **No more silent stop at Claude Code's trust question:** newer Claude Code also asks about the extra folders an agent is given (its brief, uploads). Agent Manager now trusts those by default too, like the agent's own folder, so agents start without stopping. `"trustAgentFolders": false` turns this off.
+- **When Claude Code does ask, it's in the inbox:** the folder is named, with **Yes, I trust this folder** or **Yes, add it**, and **No, exit**, from the phone too.
+  - Before, the extra-folder question wasn't noticed at all, and the main one showed no buttons because newer Claude Code draws it without numbers.
+
 ## 1.95.0 (2026-11-30)
 
 - **Agents check their own pages in a browser:** `agentmgr look <url>` opens one of the agent's local pages in a headless Chrome of the daemon's own.
