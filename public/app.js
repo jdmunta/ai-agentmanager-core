@@ -3273,6 +3273,7 @@ const term = {
     this.disconnect();
     this.agentId = id;
     this.kind = kind;
+    loadDraft();
     this.shellExited = false;
     ownFont(this);
     this.xterm.reset();
@@ -5461,6 +5462,62 @@ $('#keybar').addEventListener('click', (e) => {
 // Keep the on-screen keyboard from popping up when tapping keybar buttons.
 $('#keybar').addEventListener('mousedown', (e) => e.preventDefault());
 
+// On a phone the reply box is where you write, as in Claude's app: Return starts a new line and
+// Send sends; while you type, the keys and tabs step aside, the box grows, and the panel is the
+// part of the screen above the keyboard. What you haven't sent is kept per agent and session, so a
+// reply started for one agent never goes to another.
+const touchScreen = matchMedia('(pointer: coarse)').matches;
+if (touchScreen) $('#compose-text').setAttribute('enterkeyhint', 'enter');
+const draftKey = () => (term.agentId ? `agentmgr.draft.${term.agentId}.${term.kind}` : null);
+function saveDraft() {
+  const k = draftKey();
+  try {
+    if (k && $('#compose-text').value) localStorage.setItem(k, $('#compose-text').value);
+    else if (k) localStorage.removeItem(k);
+  } catch {}
+}
+function loadDraft() {
+  let text = '';
+  try {
+    text = (draftKey() && localStorage.getItem(draftKey())) || '';
+  } catch {}
+  $('#compose-text').value = text;
+  growCompose();
+}
+function growCompose() {
+  const box = $('#compose-text');
+  const vv = window.visualViewport;
+  // Up to about 40% of what's visible while typing (the keyboard takes the rest), else 140px.
+  const max = $('#term-wrap').classList.contains('typing') ? Math.max(120, Math.round((vv?.height ?? innerHeight) * 0.4)) : 140;
+  box.style.height = '';
+  if (box.value) box.style.height = `${Math.min(box.scrollHeight + 2, max)}px`;
+  box.style.maxHeight = `${max}px`;
+}
+// The phone's keyboard covers the lower part of the screen, and the terminal panel is fixed to the
+// whole of it: while it is up, the panel is the part above it, so the box stays in view.
+function aboveKeyboard() {
+  const wrap = $('#term-wrap');
+  const vv = window.visualViewport;
+  const up = vv && getComputedStyle(wrap).position === 'fixed' && innerHeight - vv.height > 120 && wrap.classList.contains('typing');
+  wrap.style.height = up ? `${Math.round(vv.height)}px` : '';
+  wrap.style.top = up ? `${Math.round(vv.offsetTop)}px` : '';
+  wrap.style.bottom = up ? 'auto' : '';
+}
+window.visualViewport?.addEventListener('resize', () => (aboveKeyboard(), growCompose()));
+window.visualViewport?.addEventListener('scroll', aboveKeyboard);
+$('#compose-text').addEventListener('focus', () => {
+  $('#term-wrap').classList.add('typing');
+  aboveKeyboard();
+  growCompose();
+});
+$('#compose-text').addEventListener('blur', () => {
+  $('#term-wrap').classList.remove('typing');
+  aboveKeyboard();
+  growCompose();
+});
+// Tapping Send keeps the keyboard up (the box keeps focus), so the layout doesn't move under the tap.
+$('#compose button').addEventListener('mousedown', (e) => e.preventDefault());
+
 $('#compose').addEventListener('submit', (e) => {
   e.preventDefault();
   const box = $('#compose-text');
@@ -5470,22 +5527,30 @@ $('#compose').addEventListener('submit', (e) => {
   // The daemon types it and presses Enter once the program has taken it in, and again if it is
   // still in the input box (manager.typeIn): sent from here as two keystrokes, the Enter could
   // arrive too early and a long message stayed unsent.
+  const id = term.agentId;
+  const kind = term.kind;
   box.value = '';
-  box.style.height = '';
-  api('POST', `/agents/${term.agentId}/term/send`, { text, kind: term.kind }).catch((err) => {
-    box.value ||= text;
+  saveDraft();
+  growCompose();
+  api('POST', `/agents/${id}/term/send`, { text, kind }).catch((err) => {
+    if (term.agentId === id && term.kind === kind) {
+      box.value ||= text;
+      saveDraft();
+      growCompose();
+    }
     toast(`Not sent: ${err.message}`, 6000);
   });
 });
 $('#compose-text').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  // A keyboard attached to a tablet still sends with Cmd or Ctrl+Enter.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (!touchScreen || e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     $('#compose').requestSubmit();
   }
 });
-$('#compose-text').addEventListener('input', (e) => {
-  e.target.style.height = '';
-  e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+$('#compose-text').addEventListener('input', () => {
+  saveDraft();
+  growCompose();
 });
 
 // ------------------------------------------------------------------ remote access (from this computer)

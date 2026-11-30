@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.100.1 (2026-11-30)
+
+- **Replying from a phone:** the reply box under an agent's terminal works as in Claude's app. Return starts a new line and **Send** sends (Cmd or Ctrl+Enter with a keyboard attached). While you type, the key bar and tabs step aside, the box grows to a few lines, and the panel stays above the keyboard. Its text is 16px, so iOS no longer zooms the page in when you tap it. The key bar takes two rows instead of three.
+- **Unsent text kept for each agent:** what you've typed and not sent stays with that agent. Before, it stayed in the box when you opened another agent and could be sent to the wrong one.
+
 ## 1.100.0 (2026-11-30)
 
 - **Post a preview on the pull request:** when a 🔗 Share link is live and the agent has an open pull request, **Post on the PR** (or `agentmgr share <agent> --pr`) posts the link as a comment so reviewers can try the change. It's posted only when you press it, once per pull request. When the link ends, the comment is edited to say the preview has ended.

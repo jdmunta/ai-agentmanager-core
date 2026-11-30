@@ -1441,6 +1441,7 @@ Or use **Remote access** in the header of the UI on this computer.
 1. **Scan the QR code** with the phone camera. It opens the address and signs the phone in. The token rides in the `#fragment`, so it never reaches the server's logs, and the page removes it from the address bar.
 2. **Accept the certificate warning** on the first visit. The certificate is self-signed and generated with macOS's built-in `/usr/bin/openssl`. Check the SHA-256 fingerprint shown by `agentmgr remote status`, then use *Show Details → visit this website* in Safari or *Advanced → Proceed* in Chrome.
 3. **Use it.** On the phone, the terminal goes full screen with a key bar (Esc, Tab, ⇧Tab, arrows, Enter, ^C, 1–4 for Claude's menus) and a reply box. Agents that need input sort to the top, and the page title shows how many are waiting.
+   - **Writing a reply.** The reply box works as in Claude's app: Return starts a new line and **Send** sends (Cmd or Ctrl+Enter with a keyboard attached). While you type, the key bar and tabs step aside, the box grows to a few lines, and the panel stays above the keyboard. Text you haven't sent is kept for each agent, so switching agents never sends it to the wrong one.
 
 **Reachability.** Nothing extra is installed and no relay or tunnel is used, so the phone must be able to reach this computer directly:
 
