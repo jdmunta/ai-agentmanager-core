@@ -641,11 +641,18 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 .keybar, .compose { display: none; }
 .keybar { gap: 4px; padding: 6px 8px; background: #161a22; flex-wrap: wrap; }
 /* Every key within thumb reach: two rows on a phone instead of a sideways-scrolling strip. */
-.keybar button { flex: 1 0 44px; min-width: 44px; min-height: 40px; padding: 6px 4px; color: #e5e8ef; background: #262c38; border-color: #30363d; font-size: 14px; touch-action: manipulation; }
+.keybar button { flex: 1 0 40px; min-width: 40px; min-height: 40px; padding: 6px 4px; color: #e5e8ef; background: #262c38; border-color: #30363d; font-size: 14px; touch-action: manipulation; }
 .compose { gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: #161a22; align-items: flex-end; }
 .compose textarea { flex: 1; resize: none; font: 15px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; background: #0f1117; color: #e5e8ef; border-color: #30363d; max-height: 140px; }
 @media (pointer: coarse), (max-width: 800px) {
   .keybar, .compose { display: flex; }
+  /* 16px or more, or iOS zooms the page in when the box is tapped. */
+  .compose textarea { font-size: 16px; padding: 8px 10px; border-radius: 10px; min-height: 40px; }
+  .compose button { min-height: 40px; padding: 0 16px; border-radius: 10px; }
+  /* While you type: the keys and tabs step aside for the terminal and a taller box. */
+  .term-wrap.typing .keybar, .term-wrap.typing .term-bar > .term-tabs { display: none; }
+  .term-wrap.typing .compose { padding-bottom: 6px; }
+  .term-wrap.typing .compose textarea { min-height: 64px; }
 }
 body.remote .local-only { display: none; }
 

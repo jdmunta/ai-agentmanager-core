@@ -488,6 +488,27 @@ test("expanded, the terminal bar names the agent whose session it is; it follows
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test("the reply box keeps each agent's unsent text: a reply started for one never goes to another", { skip }, async () => {
+  const [a, b] = await api('GET', '/agents');
+  assert.ok(b, 'two agents');
+  const open = async (x) => {
+    await js(`document.querySelector('#agent-list li[data-id="${x.id}"]').click()`);
+    await until(`[...document.querySelectorAll('#detail-body button')].some((e) => /^(Open terminal|Resume & open terminal)$/.test(e.textContent.trim()))`, `Open terminal of ${x.name}`);
+    await js(`[...document.querySelectorAll('#detail-body button')].find((e) => /^(Open terminal|Resume & open terminal)$/.test(e.textContent.trim())).click()`);
+    await until(`!document.querySelector('#term-wrap').hidden && location.hash.startsWith('#${x.id}/')`, `the terminal of ${x.name}`);
+  };
+  const box = `document.querySelector('#compose-text').value`;
+  await open(a);
+  await js(`(() => { const t = document.querySelector('#compose-text'); t.value = 'Half a reply for A'; t.dispatchEvent(new Event('input')); })()`);
+  await open(b);
+  assert.equal(await js(box), '', "B's box is empty");
+  await open(a);
+  assert.equal(await js(box), 'Half a reply for A', "A's text is back");
+  await js(`(() => { const t = document.querySelector('#compose-text'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  assert.equal(await js(`localStorage.getItem('agentmgr.draft.${a.id}.claude')`), null, 'cleared once empty');
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('Actions: the Due tab lists what is due and not done, soonest first, overdue in red', { skip }, async () => {
   const days = (n) => new Date(Date.now() + n * 86_400_000).toISOString();
   const late = await api('POST', '/actions', { text: 'Send the numbers', due: 'today', when: days(-3) });
