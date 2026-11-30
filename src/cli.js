@@ -1162,6 +1162,77 @@ export async function main(argv) {
     });
 
   program
+    .command('feedback')
+    .description("What the people who use it report, grouped; one said by two or more is proposed for the backlog (no model call)")
+    .argument('<project>', 'the project')
+    .argument('[file]', 'add reports from a file (text, CSV or JSON export); - reads them from stdin')
+    .option('--from <source>', 'where they came from (support, App Store…)')
+    .option('--github', "bring in the open GitHub issues with the feedback label")
+    .option('--add <n>', 'add proposal n to the backlog')
+    .option('--json', 'print JSON')
+    .action(async (ref, file, opts) => {
+      await daemon();
+      const enc = encodeURIComponent(ref);
+      if (file) {
+        const text = file === '-' ? await new Promise((res) => { let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => res(t)); }) : fs.readFileSync(file, 'utf8');
+        const r = await api('POST', `/feedback/${enc}`, { text, name: file === '-' ? '' : path.basename(file), source: opts.from ?? '' });
+        console.log(`${green('✓')} ${r.added} added${r.skipped ? dim(`, ${r.skipped} already there`) : ''}`);
+      }
+      if (opts.github) {
+        const r = await api('POST', `/feedback/${enc}/github`, {});
+        console.log(`${green('✓')} ${r.found} open issues labelled "${r.label}", ${r.added} new`);
+      }
+      const v = await api('GET', '/feedback');
+      const r = String(ref).replace(/^@/, '').toLowerCase();
+      const p = v.projects.find((x) => x.shortcut === r || x.name.toLowerCase() === r || x.key === ref);
+      if (!p) throw new Error(`No project matches "${ref}"`);
+      if (opts.add) {
+        const g = p.proposed[Number(opts.add) - 1];
+        if (!g) throw new Error(`No proposal ${opts.add}: there are ${p.proposed.length}`);
+        await api('POST', `/feedback/${enc}/queue`, { key: g.key });
+        return console.log(`${green('✓')} in the backlog: ${g.title}`);
+      }
+      if (opts.json) return console.log(JSON.stringify(p, null, 2));
+      console.log(`\n${bold(p.name)} ${dim(`${p.reports} reports · proposed when ${v.minReports} or more say it`)}`);
+      p.proposed.forEach((g, i) => {
+        console.log(`  ${String(i + 1).padStart(2)}. ${bold(`${g.count}×`)} ${dim(`[${g.kind}]`)} ${g.title}`);
+        for (const it of g.items.slice(0, 3)) console.log(dim(`        "${it.text.slice(0, 110)}${it.text.length > 110 ? '…' : ''}"`));
+      });
+      if (!p.proposed.length) console.log(dim('  Nothing proposed yet.'));
+      if (p.once.length) console.log(dim(`  ${p.once.length} said once`));
+      if (p.proposed.length) console.log(dim(`\n  Add one to the backlog: agentmgr feedback ${p.shortcut} --add <n>`));
+    });
+
+  program
+    .command('trend')
+    .description('Where each codebase is heading, week by week: what held up, test strength, drift from the design, where agents struggle, files that change together (no model call)')
+    .argument('[project]', 'only this project')
+    .option('--json', 'print JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const v = await api('GET', '/trend');
+      const r = String(ref ?? '').replace(/^@/, '').toLowerCase();
+      const list = v.projects.filter((p) => !r || p.shortcut === r || p.name.toLowerCase() === r);
+      if (opts.json) return console.log(JSON.stringify(list, null, 2));
+      if (!list.length) return console.log(dim('No merged work of agents in these weeks yet.'));
+      const cell = (x) => String(x).padStart(7);
+      const share = (x) => (x == null ? '·' : `${Math.round(x * 100)}%`);
+      for (const p of list) {
+        console.log(`\n${bold(p.name)} ${dim(`${p.merged} merged in ${v.weeks} weeks`)}`);
+        for (const s of p.says) console.log(`  ${s}`);
+        console.log(dim(`  ${''.padEnd(22)}${p.weeks.map((w) => cell(w.label)).join('')}`));
+        const row = (label, f) => console.log(`  ${label.padEnd(22)}${p.weeks.map((w) => cell(f(w))).join('')}`);
+        row('Merged', (w) => w.merged || '·');
+        row('Held up', (w) => (w.settled ? share(w.heldShare) : '·'));
+        row('Tests caught breaks', (w) => (w.tried ? share(w.caughtShare) : '·'));
+        row('Pass without change', (w) => (w.withoutTried ? `${w.withoutMissed}/${w.withoutTried}` : '·'));
+        row('Against the design', (w) => (w.driftChecked ? `${w.drift}/${w.driftChecked}` : '·'));
+        for (const x of p.struggles) console.log(`  ${yellow('struggle')} ${x.part}: ${dim(x.why)}`);
+        for (const c of p.coupled) console.log(`  ${yellow('together')} ${c.a} ↔ ${c.b}: ${dim(`${c.together} times; ${c.why}`)}`);
+      }
+    });
+
+  program
     .command('skills [action] [arg] [names...]')
     .description("Claude Code's Agent Skills here: ls (default), show <id>, look <repo>, add <repo> <names...>, check <id>, update <id>, rm <id>, drift, fix <id>, check-all, accept <agent>, dismiss <agent>, history [n], policy")
     .option('--to <place>', 'where to add: personal (default) or project:<shortcut>; for accept, its project unless given', 'personal')
@@ -2125,6 +2196,7 @@ export async function main(argv) {
     .argument('[port]', 'the port to share (default: the first its session or lane listens on)')
     .option('--for <minutes>', '30, 120, 480 or 1440', '120')
     .option('--stop <id>', 'stop a link')
+    .option('--pr', "also post the link on the agent's open pull request (edited to say it ended when it does)")
     .action(async (ref, port, o) => {
       await daemon();
       if (o.stop) return (await api('DELETE', `/shares/${o.stop}`), console.log(`${green('✓')} stopped`));
@@ -2139,6 +2211,10 @@ export async function main(argv) {
       if (!p) throw new Error('Nothing of this agent listens on a port yet; give the port');
       const s = await api('POST', `/agents/${a.id}/share`, { port: Number(p), minutes: Number(o.for) });
       console.log(`${green('✓')} ${s.url}  ${dim(`→ localhost:${s.port} until ${new Date(s.until).toLocaleString()}; anyone with the link can open it (stop: agentmgr share --stop ${s.id})`)}`);
+      if (o.pr) {
+        const p2 = await api('POST', `/shares/${s.id}/post`, {});
+        console.log(`${green('✓')} posted on ${p2.posted.at(-1)}`);
+      }
     });
 
   const secretCmd = program.command('secret').description('Secrets agents ask for by name and you give (kept in the keychain), never pasted into a chat');

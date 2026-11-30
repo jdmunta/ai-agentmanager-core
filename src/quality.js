@@ -297,7 +297,7 @@ export class Quality {
         };
         if (!cur) {
           // What is said about the work as it merges (record.js): compared later with what held.
-          st.items[p.url] = { ...fields, facts: null, after: null, said: saidOf(a), addedAt: new Date(t).toISOString() };
+          st.items[p.url] = { ...fields, facts: null, after: null, said: { ...saidOf(a), drift: this.manager.driftCount?.(a) ?? null }, addedAt: new Date(t).toISOString() };
           added++;
         } else {
           Object.assign(cur, fields);

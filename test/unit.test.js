@@ -2622,8 +2622,8 @@ test('track record: what was said at the merge against what held, and the level 
 
   // What is said about an agent's work as it merges.
   const agent = { id: 'a1', name: 'cache', kind: 'task', engine: 'claude', model: 'opus', autonomy: { level: 'pr' }, brief: { results: { confidence: { percent: 85 }, notDone: ['docs'] } }, docs: { scorecard: { data: { overall: 82, recommendation: 'ready' } } }, breaks: { baseline: { ok: true }, breaks: [{ status: 'caught' }, { status: 'missed' }, { status: 'skipped' }] } };
-  assert.deepEqual(rec.saidOf(agent), { confidence: 85, score: 82, recommendation: 'ready', breaks: { caught: 1, tried: 2 }, notDone: 1, engine: 'claude', model: 'opus', level: 'pr', cost: null, kind: 'feature' });
-  assert.deepEqual(rec.saidOf({ id: 'a2' }), { confidence: null, score: null, recommendation: null, breaks: null, notDone: 0, engine: 'claude', model: null, level: 'ask', cost: null, kind: 'feature' });
+  assert.deepEqual(rec.saidOf(agent), { confidence: 85, score: 82, recommendation: 'ready', breaks: { caught: 1, tried: 2 }, without: null, notDone: 1, engine: 'claude', model: 'opus', level: 'pr', cost: null, kind: 'feature' });
+  assert.deepEqual(rec.saidOf({ id: 'a2' }), { confidence: null, score: null, recommendation: null, breaks: null, without: null, notDone: 0, engine: 'claude', model: null, level: 'ask', cost: null, kind: 'feature' });
   assert.equal(rec.saidOf({ breaks: { baseline: { ok: false }, breaks: [] } }).breaks, null);
 
   // Items as Quality keeps them: settled ones count, watched ones do not.
@@ -5033,6 +5033,122 @@ test('tech debt: hot spots from git history and the files themselves, and a real
   v = debt.dismiss('cc', 'src/importer.js');
   assert.deepEqual([v.projects.find((p) => p.shortcut === 'cc').spots.length, v.projects.find((p) => p.shortcut === 'cc').dismissed], [0, 1]);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('feedback: reports read from text, CSV and JSON, grouped however they are worded, and proposed for the backlog', async () => {
+  const { parseFeedback, csvRows, groupFeedback, kindOf, stem, feedbackTask, issueItems, Feedback } = await import('../src/feedback.js');
+  assert.deepEqual(['crashes', 'crashed', 'crashing', 'pictures', 'photos', 'theme', 'mode', 'saving', 'save'].map(stem), ['crash', 'crash', 'crash', 'photo', 'photo', 'mod', 'mod', 'sav', 'sav']);
+  assert.deepEqual(['It crashes on start', 'Please add dark mode', 'Where is the settings page?'].map(kindOf), ['problem', 'idea', 'other']);
+  assert.deepEqual(csvRows('a,b\n"x, ""y""",2\r\n"multi\nline",3\n'), [['a', 'b'], ['x, "y"', '2'], ['multi\nline', '3']]);
+  // Plain text: one per paragraph, or per line; bullets and too-short ones dropped.
+  assert.deepEqual(parseFeedback('- The app crashes on the login screen\n- ok\n2) Want a dark mode for night use').map((r) => r.text), ['The app crashes on the login screen', 'Want a dark mode for night use']);
+  assert.deepEqual(parseFeedback('Export to PDF loses the table borders\nand the fonts\n\nSearch is slow with many projects').map((r) => r.text), ['Export to PDF loses the table borders and the fonts', 'Search is slow with many projects']);
+  const csv = parseFeedback('id,Rating,Review Text,Date\n1,2,"Crashes when uploading a photo, please fix",2026-11-01\n2,5,"Love it, but I want dark mode",2026-11-02\n', { name: 'reviews.csv' });
+  assert.deepEqual(csv.map((r) => [r.text, r.rating, r.at.slice(0, 10)]), [['Crashes when uploading a photo, please fix', 2, '2026-11-01'], ['Love it, but I want dark mode', 5, '2026-11-02']]);
+  assert.throws(() => parseFeedback('id,when\n1,today\n', { name: 'x.csv' }), /No column of the CSV holds the reports/);
+  const json = parseFeedback('{"tickets":[{"subject":"Dark mode","description":"Night theme please, the white screen hurts","created_at":"2026-11-03T10:00:00Z"},"Upload of pictures crashes the app"]}');
+  assert.deepEqual(json.map((r) => r.text), ['Dark mode: Night theme please, the white screen hurts', 'Upload of pictures crashes the app']);
+  assert.deepEqual(issueItems([{ number: 7, title: 'Crash on upload', body: 'Every photo', url: 'https://github.com/a/b/issues/7', createdAt: '2026-11-04T00:00:00Z' }])[0], { text: 'Crash on upload: Every photo', at: '2026-11-04T00:00:00Z', url: 'https://github.com/a/b/issues/7', ref: '#7' });
+
+  const said = [
+    'The app crashes when I upload a photo from my camera roll',
+    'Uploading pictures makes it crash every time on iPhone',
+    'Please add dark mode, my eyes hurt at night',
+    'Would love a dark theme for night use',
+    'Checkout is slow when the cart has many items',
+    'Photo upload crashed the app again, lost my post',
+  ];
+  const groups = groupFeedback(said.map((text, i) => ({ id: `i${i}`, text, source: 'support' })));
+  assert.deepEqual(groups.map((g) => [g.count, g.kind]), [[3, 'problem'], [2, 'idea'], [1, 'problem']]);
+  assert.equal(groups[0].title, 'Photo upload crashed the app again, lost my post', 'the shortest says it');
+  assert.match(feedbackTask(groups[0]), /^From user feedback \(3 reports, from support\): Photo upload crashed .* What they said: ".*" ".*" ".*"\. Find the cause, reproduce it with a test that fails/);
+
+  const store = { data: {}, save() {} };
+  const queued = [];
+  let t = Date.parse('2026-11-30T10:00:00Z');
+  const fb = new Feedback({ store, now: () => t, projects: () => [{ key: 'k1', shortcut: 'shop', name: 'Shop' }], queue: (p, title) => (queued.push([p.shortcut, title]), { id: 'b1' }), issues: async (p, label) => [{ number: 9, title: 'Dark mode please', body: 'The night theme would help my eyes', url: 'https://github.com/a/b/issues/9', createdAt: '2026-11-20T00:00:00Z', label }] });
+  assert.throws(() => fb.add('shop', { text: 'ok' }), /No reports found/);
+  assert.deepEqual(fb.add('shop', { text: said.join('\n'), source: 'support' }), { added: 6, skipped: 0 });
+  assert.deepEqual(fb.add('shop', { text: said[0] }), { added: 0, skipped: 1 }, 'the same report once');
+  let v = fb.view().projects[0];
+  assert.deepEqual([v.reports, v.proposed.map((g) => g.count), v.once.length], [6, [3, 2], 1]);
+  const r = await fb.fromGitHub('shop');
+  assert.deepEqual([r.found, r.added, r.label], [1, 1, 'feedback']);
+  v = fb.view().projects[0];
+  assert.deepEqual(v.proposed.map((g) => g.count), [3, 3], 'the issue joined the dark mode group');
+  const crash = v.proposed.find((g) => g.kind === 'problem');
+  v = fb.queueGroup('shop', crash.key).projects[0];
+  assert.match(queued[0][1], /^From user feedback \(3 reports, from support\)/);
+  assert.deepEqual([v.proposed.length, v.handled.length], [1, 1]);
+  v = fb.dismiss('shop', v.proposed[0].key).projects[0];
+  assert.deepEqual([v.proposed.length, v.handled.length], [0, 2]);
+  t += 3600_000;
+  fb.add('shop', { text: 'Photo uploads crash the whole app for me', source: 'App Store' });
+  v = fb.view().projects[0];
+  assert.deepEqual([v.proposed.length, v.proposed[0].count, v.proposed[0].sources], [1, 4, ['support', 'App Store']], 'back once more people say it');
+  v = fb.removeItem('shop', v.once[0].items[0].id).projects[0];
+  assert.equal(v.once.length, 0);
+});
+
+test('trend: merged work by week, test strength and drift as they merged, where agents struggle, files that change together', async () => {
+  const { weekOf, weekly, struggles, trendSays, coupledWhy, Trend } = await import('../src/trend.js');
+  const { coupledFiles, areaOf } = await import('../src/debt.js');
+  const { saidOf } = await import('../src/record.js');
+  assert.equal(new Date(weekOf(new Date(2026, 10, 29, 15).getTime())).getDay(), 1, 'weeks start on Monday');
+  assert.equal(saidOf({ breaks: { baseline: { ok: true }, breaks: [], without: { status: 'missed' } } }).without, 'missed');
+  assert.equal(saidOf({}).without, null);
+  assert.deepEqual(['src/cart/total.js', 'lib/x.js', 'web/app.js', 'README.md'].map(areaOf), ['src/cart', 'lib', 'web', '.']);
+
+  const c = (...files) => ({ subject: 'x', files });
+  const commits = [
+    ...Array.from({ length: 5 }, () => c('src/cart/total.js', 'src/billing/invoice.js')),
+    c('src/cart/total.js'),
+    ...Array.from({ length: 6 }, () => c('src/cart/total.js', 'src/cart/items.js')), // same folder: expected
+    ...Array.from({ length: 5 }, () => c('src/a/x.js', 'src/b/y.js', 'test/a.test.js')),
+    ...Array.from({ length: 4 }, () => c(...Array.from({ length: 25 }, (_, i) => `src/m${i}/f.js`))), // a mass change
+  ];
+  const tied = coupledFiles(commits);
+  assert.deepEqual(tied.map((x) => [x.a, x.b, x.together]), [['src/a/x.js', 'src/b/y.js', 5], ['src/billing/invoice.js', 'src/cart/total.js', 5]]);
+  assert.equal(tied[1].share, 1, 'invoice changed only with total');
+  assert.deepEqual(coupledFiles(commits, { area: () => 'one part' }), [], 'in the same part: expected');
+  assert.match(coupledWhy(tied[1]), /^100% of the times one changed, the other did too, across src\/billing and src\/cart/);
+
+  const t = new Date(2026, 10, 30, 12).getTime();
+  const day = 86_400_000;
+  const it = (daysAgo, v, said = {}, files = ['src/pay/charge.js']) => ({ url: `u${daysAgo}${v}`, mergedAt: new Date(t - daysAgo * day).toISOString(), v, said, facts: { files, changesRequested: v === 'fixed' ? 1 : 0 } });
+  const items = [
+    it(47, 'clean', { breaks: { caught: 4, tried: 5 }, without: 'caught', drift: { never: 0 } }),
+    it(45, 'clean', { breaks: { caught: 5, tried: 5 }, without: 'caught', drift: { never: 0 } }),
+    it(40, 'clean', { breaks: { caught: 4, tried: 4 }, without: 'caught', drift: { never: 0 } }),
+    it(12, 'fixed', { breaks: { caught: 1, tried: 5 }, without: 'missed', drift: { never: 1 } }),
+    it(9, 'reverted', { breaks: { caught: 1, tried: 4 }, without: 'missed', drift: { never: 1 } }),
+    it(5, 'clean', { breaks: { caught: 2, tried: 4 }, without: 'caught', drift: { never: 0 } }, ['docs/a.md']),
+    it(0.1, 'watching'),
+    it(80, 'clean'), // before the weeks shown
+  ];
+  const verdict = (x) => x.v;
+  const weeks = weekly(items, verdict, { t });
+  assert.equal(weeks.length, 8);
+  assert.equal(weeks.reduce((n, w) => n + w.merged, 0), 7);
+  const last = weeks.at(-1);
+  assert.deepEqual([last.merged, last.settled], [1, 0], 'still being watched: not settled');
+  const says = trendSays({ weeks, struggles: struggles(items, verdict), coupled: tied });
+  assert.ok(says.some((x) => /^Merged work that held up went down: 100% in the first 4 weeks, 33% since, worth a look\.$/.test(x)), says.join('\n'));
+  assert.ok(says.some((x) => /^Breaks its tests caught went down: 93% .* 31% since, worth a look\.$/.test(x)), says.join('\n'));
+  assert.ok(says.some((x) => /^Changes whose tests passed without them went up: 0% .* 67% since, worth a look\.$/.test(x)), says.join('\n'));
+  assert.ok(says.some((x) => /^Changes against the system design went up/.test(x)));
+  const hard = struggles(items, verdict, { parts: [{ name: 'Payments', code: ['src/pay/'] }] });
+  assert.deepEqual(hard.map((x) => [x.part, x.merged, x.problems, x.asked]), [['Payments', 6, 2, 1]]);
+  assert.match(hard[0].why, /^2 of 6 merged changes there were reverted, fixed soon after or broke checks; reviewers asked for changes on 1$/);
+  assert.ok(says.some((x) => /^src\/pay is where agents' work most often needed fixing \(2 of 6\)/.test(x)));
+  assert.ok(says.some((x) => /^src\/a\/x\.js and src\/b\/y\.js changed together 5 times/.test(x)));
+
+  const quality = { settings: { watchDays: 14 }, state: { items: Object.fromEntries(items.map((x) => [x.url, { ...x, agentId: 'a1', after: x.v === 'watching' ? null : { reverted: x.v === 'reverted', fixes: x.v === 'fixed' ? [{}] : [] } }])) } };
+  const debt = { state: { projects: { k1: { at: 'x', coupled: tied } } } };
+  const tr = new Trend({ quality, debt, now: () => t, projects: () => [{ key: 'k1', shortcut: 'pay', name: 'Pay' }, { key: 'k2', shortcut: 'e', name: 'Empty' }], projectKeyOf: (x) => (x.agentId === 'a1' ? 'k1' : null), partsOf: () => [{ name: 'Payments', code: ['src/pay/'] }] });
+  const v = tr.view();
+  assert.deepEqual(v.projects.map((p) => [p.name, p.merged, p.coupled.length, p.struggles[0]?.part]), [['Pay', 7, 2, 'Payments']], 'a project with nothing to show is left out');
+  assert.equal(v.projects[0].weeks.at(-1).merged, 1);
 });
 
 test('calendar: iCal events with zones and repeats, the day planned around the meetings, and what a meeting is about', async () => {
@@ -9512,6 +9628,47 @@ test('share links: a tunnel per port to a gate, the link once it is up, ended by
   const cf = new Shares({ config: { share: { via: 'cloudflared' } }, spawnTunnel: fake, tailscaleState: async () => ready });
   assert.equal((await cf.create({ port: 3000 })).via, 'cloudflared');
   cf.close();
+});
+
+test('share links on a pull request: posted once by the person, the comment edited to say it ended, waited for at shutdown', async () => {
+  const { Shares, prParts, commentId } = await import('../src/share.js');
+  const { EventEmitter } = await import('node:events');
+  assert.deepEqual(prParts('https://github.com/acme/shop/pull/12'), { host: 'github.com', slug: 'acme/shop', number: 12 });
+  assert.equal(prParts('https://github.com/acme/shop/issues/12'), null);
+  assert.equal(commentId('https://github.com/acme/shop/pull/12#issuecomment-987\n'), 987);
+  const fake = (args) => {
+    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => p.emit('exit', 0) });
+    setTimeout(() => (p.stderr.emit('data', 'INF |  https://t9.trycloudflare.com  |\n'), p.stderr.emit('data', 'INF Registered tunnel connection\n')), 10);
+    return p;
+  };
+  const calls = [];
+  let edited;
+  const gh = async (args) => {
+    calls.push(args);
+    if (args[0] === 'pr') return 'https://ghe.acme.io/acme/shop/pull/12#issuecomment-55\n';
+    await new Promise((r) => (edited = r));
+    return '{}';
+  };
+  const sh = new Shares({ spawnTunnel: fake, tailscaleState: async () => null, gh });
+  const s = await sh.create({ agentId: 'a1', agentName: 'cart', port: 3000 });
+  await assert.rejects(sh.post(s.id, 'https://ghe.acme.io/acme/shop/issues/3'), /Not a pull request link/);
+  const v = await sh.post(s.id, 'https://ghe.acme.io/acme/shop/pull/12');
+  assert.deepEqual(v.posted, ['https://ghe.acme.io/acme/shop/pull/12']);
+  assert.deepEqual(calls[0].slice(0, 3), ['pr', 'comment', 'https://ghe.acme.io/acme/shop/pull/12']);
+  assert.ok(calls[0][4].includes(s.url) && /in cart, until .* UTC/.test(calls[0][4]));
+  await sh.post(s.id, 'https://ghe.acme.io/acme/shop/pull/12');
+  assert.equal(calls.length, 1, 'posted once per pull request');
+  let closed = false;
+  const closing = sh.close().then(() => (closed = true));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(calls[1].slice(0, 6), ['api', '--hostname', 'ghe.acme.io', '-X', 'PATCH', 'repos/acme/shop/issues/comments/55']);
+  assert.match(calls[1][7], /^body=~~Live preview of this change~~: it ended/);
+  assert.ok(!calls[1][7].includes('?k='), 'the ended comment no longer carries the key');
+  assert.equal(closed, false, 'shutdown waits for the edit');
+  edited();
+  await closing;
+  assert.equal(closed, true);
+  await assert.rejects(sh.post(s.id, 'https://ghe.acme.io/acme/shop/pull/12'), /No such link/);
 });
 
 test('share links: tunnels left by a run that was killed are ended at the next start; nothing else is', async () => {

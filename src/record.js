@@ -42,6 +42,8 @@ export function saidOf(agent, { engine = null } = {}) {
     score: Number.isFinite(sc?.overall) ? sc.overall : null,
     recommendation: sc?.recommendation ?? null,
     breaks: b && n('caught') + n('missed') ? { caught: n('caught'), tried: n('caught') + n('missed') } : null,
+    // Its tests run with its change undone (mutate.js): 'caught' (they failed) or 'missed' (they passed).
+    without: ['caught', 'missed'].includes(agent.breaks?.without?.status) ? agent.breaks.without.status : null,
     notDone: agent.brief?.results?.notDone?.length ?? 0,
     engine: engine ?? agent.engine ?? 'claude',
     model: agent.model ?? null,
