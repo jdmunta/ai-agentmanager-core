@@ -2026,6 +2026,35 @@ export async function main(argv) {
     });
 
   program
+    .command('look')
+    .description('Open one of your pages in a headless Chrome, follow some steps and save a screenshot (agents check their own UI with it)')
+    .argument('<url>', 'a local address, like http://localhost:3000/settings')
+    .option('-s, --step <step>', 'in order, repeatable: click:<selector>, type:<selector>=<text>, key:<Enter|Tab|Escape…>, wait-for:<selector>, wait:<ms>', (v, all) => [...all, v], [])
+    .option('-l, --label <label>', 'what this page is; the same label with --before makes a before/after pair')
+    .option('--before', 'taken before the change')
+    .option('--phone', 'a phone-sized screen (390 × 844)')
+    .option('--full', 'the whole page, not just the first screen')
+    .option('-a, --agent <agent>', 'which agent (default: the agent this runs in)')
+    .action(async (url, o) => {
+      await daemon();
+      const ref = o.agent ?? process.env.AGENTMGR_AGENT_ID;
+      if (!ref) throw new Error('Say which agent with --agent (outside an agent there is no default)');
+      const a = await resolveAgent(ref);
+      const r = await api('POST', `/agents/${a.id}/look`, { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full) });
+      const bad = (r.status ?? 200) >= 400 || r.errors.length || r.failed.length || r.stepError;
+      console.log(`${bad ? yellow('!') : green('✓')} ${r.title || '(no title)'}  ${dim(`${r.url} · HTTP ${r.status ?? '?'} · ${(r.ms / 1000).toFixed(1)} s`)}`);
+      if (r.stepError) console.log(yellow(`Step failed: ${r.stepError}`));
+      console.log(r.errors.length ? yellow(`Console errors (${r.errors.length}):`) : dim('Console errors: none'));
+      for (const e of r.errors.slice(0, 10)) console.log(`  [${e.type}] ${e.text}`);
+      if (r.failed.length) {
+        console.log(yellow(`Failed requests (${r.failed.length}):`));
+        for (const f of r.failed.slice(0, 10)) console.log(`  ${f.status} ${f.url}`);
+      }
+      if (r.text) console.log(`${dim('Text:')} ${r.text.replace(/\s+/g, ' ').slice(0, 400)}`);
+      console.log(`Screenshot: ${r.path}  ${dim('(open it to see the page)')}`);
+    });
+
+  program
     .command('learn')
     .description("Add one line to the shared memory of an agent's repo (agents run this themselves)")
     .argument('<text>', 'the learning, one short line')

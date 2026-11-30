@@ -33,7 +33,7 @@ export function findBrowser(config = {}) {
 }
 
 /** Minimal Chrome DevTools Protocol client over one WebSocket (flattened sessions). */
-class Cdp extends EventEmitter {
+export class Cdp extends EventEmitter {
   constructor(url) {
     super();
     this.ws = new WebSocket(url, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });

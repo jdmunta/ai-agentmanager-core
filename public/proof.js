@@ -41,7 +41,12 @@ export function proofRows(a, esc) {
     : finished && !doc?.entries
       ? '<p class="hint proof-row">Do its tests notice a mistake? <button class="small" data-act="proof-open">Test its tests</button></p>'
       : '';
-  return notDone + riskRows(a, esc, finished) + proof + tested;
+  // Its pages, looked at in a real browser (look.js): screenshots the app took.
+  const lk = a.looks;
+  const looked = lk
+    ? `<p class="proof-row"><b>In a browser</b> <span class="hint">${lk.count} screenshot${lk.count === 1 ? '' : 's'} of ${lk.pages} page${lk.pages === 1 ? '' : 's'}${lk.pairs ? `, ${lk.pairs} before and after` : ''}</span> <span class="tag ${lk.errors ? 'proof-bad' : 'proof-ok'}" title="The latest screenshot of each page: console errors, failed requests or a step that failed">${lk.errors ? `${lk.errors} with errors` : 'no errors'}</span>${doc?.entries || b ? '' : ' <button class="small" data-act="proof-open">Open</button>'}</p>`
+    : '';
+  return notDone + riskRows(a, esc, finished) + proof + looked + tested;
 }
 
 /** The pre-mortem: the risks the agent named before starting, and how each ended. */
@@ -61,7 +66,36 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   let breaks = null; // Test the tests: the view of /breaks
   let trace = null; // Requirement trace: each point of what done means, followed to what shows it
   let command = ''; // the test command typed here, kept over redraws
-  const stampOf = (a) => `${a.proofDoc?.updatedAt ?? ''}|${a.proof?.at ?? ''}|${a.breaks?.at ?? ''}|${a.breaks?.sentAt ?? ''}`;
+  let looks = null; // its pages in a browser: { list, summary, pr, canPr }
+  const stampOf = (a) => `${a.proofDoc?.updatedAt ?? ''}|${a.proof?.at ?? ''}|${a.breaks?.at ?? ''}|${a.breaks?.sentAt ?? ''}|${a.looks?.at ?? ''}|${a.looksPr?.at ?? ''}`;
+
+  /** Its pages in a browser: each page's latest screenshot, beside its before, with what it showed. */
+  function looksHtml() {
+    const v = looks;
+    if (!v?.list.length) return '';
+    const pages = new Map();
+    for (const l of v.list) {
+      const k = l.label || l.url;
+      pages.set(k, { ...(pages.get(k) ?? {}), [l.before ? 'before' : 'after']: l });
+    }
+    const img = (l, word) => `<figure><a href="/api/agents/${esc(id)}/looks/${esc(l.file)}" target="_blank" rel="noopener"><img src="/api/agents/${esc(id)}/looks/${esc(l.file)}" alt="${esc(word)}: ${esc(l.title || l.url)}" loading="lazy"></a><figcaption>${esc(word)} · ${esc(ago(l.at))}${l.phone ? ' · phone' : ''}</figcaption></figure>`;
+    const page = ([label, { before, after }]) => {
+      const last = after ?? before;
+      const bad = last.errors.length || last.failed.length || last.stepError || (last.status ?? 200) >= 400;
+      return `<li>
+        <div class="proof-title">${esc(label)} <span class="tag ${bad ? 'proof-bad' : 'proof-ok'}">${bad ? 'Errors' : 'No errors'}</span> <span class="hint">${esc(last.title || '')} · ${esc(new URL(last.url).pathname)}${last.status ? ` · HTTP ${last.status}` : ''}</span></div>
+        <div class="look-pair">${before ? img(before, 'Before') : ''}${after ? img(after, before ? 'After' : 'Now') : ''}</div>
+        ${last.stepError ? `<p class="hint proof-warn">${esc(last.stepError)}</p>` : ''}
+        ${last.errors.length ? `<pre class="proof-out bad">${esc(last.errors.map((e) => `[${e.type}] ${e.text}`).join('\n'))}</pre>` : ''}
+        ${last.failed.length ? `<pre class="proof-out bad">${esc(last.failed.map((f) => `${f.status} ${f.url}`).join('\n'))}</pre>` : ''}
+      </li>`;
+    };
+    return `<h3 class="breaks-head look-head">In a browser</h3>
+      <p class="hint">The agent opened its own pages in a headless Chrome; Agent Manager took these screenshots and noted the console errors and failed requests, so they are not the agent's word.</p>
+      <ul class="look-list">${[...pages].map(page).join('')}</ul>
+      ${v.pr ? `<p class="hint">Added to <a href="${esc(v.pr.url)}" target="_blank" rel="noopener">the pull request</a> ${esc(ago(v.pr.at))}.</p>` : ''}
+      ${v.canPr ? `<div class="breaks-actions"><button type="button" class="small" data-looks="pr" title="Pushes these screenshots to a ref of their own in the repository (not a branch) and comments on the agent's pull request with them">${v.pr ? 'Add them to the pull request again' : 'Add them to the pull request'}</button></div>` : '<p class="hint">Once the agent opens a pull request on GitHub, you can add them to it.</p>'}`;
+  }
 
   /** Requirement trace: each point of what done means, what the scorecard found, the checks recorded for it, and what is missing. */
   function traceHtml() {
@@ -134,7 +168,8 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
       ${view.rerun ? `<p class="hint">${view.rerun.stale ? 'The last run here was before the agent changed its proof.' : `Run again here ${ago(view.rerun.at)}: ${view.rerun.same} same, ${view.rerun.differs} different${view.rerun.skipped ? `, ${view.rerun.skipped} not run` : ''}.`}</p>` : ''}
       ${!view.canRun && view.counts.commands ? `<p class="hint">${esc(view.whyNot)}</p>` : ''}
       ${traceHtml()}
-      ${breaksHtml()}`;
+      ${breaksHtml()}
+      ${looksHtml()}`;
     if (typing !== null) {
       const input = dialog.querySelector('[data-breaks="command"]');
       input?.focus();
@@ -150,7 +185,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   async function load() {
     stamp = stampOf(agentOf(id) ?? {});
     try {
-      [view, breaks, trace] = await Promise.all([api('GET', `/agents/${id}/proof`), api('GET', `/agents/${id}/breaks`), api('GET', `/agents/${id}/trace`)]);
+      [view, breaks, trace, looks] = await Promise.all([api('GET', `/agents/${id}/proof`), api('GET', `/agents/${id}/breaks`), api('GET', `/agents/${id}/trace`), api('GET', `/agents/${id}/looks`).catch(() => null)]);
     } catch (e) {
       toast(`Error: ${e.message}`, 5000);
     }
@@ -160,6 +195,19 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   dialog.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-proof]')?.dataset.proof;
     if (act === 'close') return dialog.close();
+    if (e.target.closest('button[data-looks="pr"]') && id) {
+      const btn = e.target.closest('button');
+      btn.disabled = true;
+      btn.textContent = 'Adding…';
+      try {
+        const r = await api('POST', `/agents/${id}/looks/pr`);
+        toast(`${r.added} screenshot${r.added === 1 ? '' : 's'} added to the pull request`);
+        looks = await api('GET', `/agents/${id}/looks`);
+      } catch (err) {
+        toast(`Error: ${err.message}`, 6000);
+      }
+      return render();
+    }
     const b = e.target.closest('button[data-breaks]')?.dataset.breaks;
     if (b && id && breaks) {
       const send = b === 'send';
@@ -191,7 +239,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   dialog.addEventListener('input', (e) => {
     if (e.target.dataset?.breaks === 'command') command = e.target.value;
   });
-  dialog.addEventListener('close', () => ((id = null), (view = null), (breaks = null), (trace = null), (command = '')));
+  dialog.addEventListener('close', () => ((id = null), (view = null), (breaks = null), (trace = null), (looks = null), (command = '')));
 
   return {
     open(agentId) {

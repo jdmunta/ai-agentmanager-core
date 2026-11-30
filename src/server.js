@@ -77,6 +77,7 @@ import { timelineMarkdown, timelineOf } from './timeline.js';
 import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
 import { Standards, runCheck } from './standards.js';
 import { Proof, proofMarkdown } from './proof.js';
+import { Looks } from './look.js';
 import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
 import { System } from './system.js';
@@ -270,6 +271,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // nudges and follow-ups sent, and at "merge" the pull request merged when everything says ready.
   const autonomy = new Autonomy({ manager, store, config, review, landing, backlog });
   manager.proof = new Proof({ manager, store, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate = new Mutate({ manager, store, run: runCheck, changes: (id) => review.get(id), config: config.testTheTests ?? {}, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate.recover();
   // Read as possibly patentable by Insights: the agent is told once to keep it inside the repository (private.js).
@@ -846,6 +848,30 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/proof/run', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Running the proof again is asked by the person, not by an agent');
     return manager.proof.rerun(req.params.id);
+  }));
+  // Looks (look.js): an agent checks its own page in a headless Chrome, for itself only; the
+  // screenshots go on its pull request when the person asks.
+  api.post('/agents/:id/look', wrap((req) => {
+    const by = req.headers['x-agentmgr-agent'];
+    const a = manager.mustGet(req.params.id);
+    if (by && by !== a.id) throw fail(403, "An agent looks at its own pages, not another agent's");
+    const { url, steps, label, before, phone, full } = req.body ?? {};
+    return manager.looks.look(a.id, { url, steps, label, before, phone, full });
+  }));
+  api.get('/agents/:id/looks', wrap((req) => {
+    const a = manager.mustGet(req.params.id);
+    return { list: manager.looks.list(a.id), summary: a.looks ?? null, pr: a.looksPr ?? null, canPr: Object.values(a.prs ?? {}).some((p) => p.state === 'OPEN' && /github\.com/.test(p.url ?? '')) };
+  }));
+  api.get('/agents/:id/looks/:file', (req, res) => {
+    try {
+      res.type('image/png').sendFile(manager.looks.file(manager.mustGet(req.params.id).id, req.params.file));
+    } catch (e) {
+      res.status(e.status ?? 500).json({ error: e.message });
+    }
+  });
+  api.post('/agents/:id/looks/pr', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'What goes on the pull request is the person\'s call, not an agent\'s');
+    return manager.looks.toPr(req.params.id, { run: git.run, gh: ghBin() });
   }));
   // Requirement trace (trace.js): each point of what done means, followed to the scorecard's finding and the recorded checks.
   api.get('/agents/:id/trace', wrap((req) => {

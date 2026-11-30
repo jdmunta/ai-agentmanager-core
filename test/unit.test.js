@@ -9163,3 +9163,127 @@ function spawnSyncPid() {
   // A pid that existed and has exited.
   return Number(execFileSync(process.execPath, ['-e', 'console.log(process.pid)']).toString().trim());
 }
+
+test('look: local addresses only, steps parsed, summary and scorecard fact, pull request markdown', async () => {
+  const { localUrl, lookFacts, looksMarkdown, lookSummary, parseStep } = await import('../src/look.js');
+  assert.equal(localUrl('http://localhost:3000/x'), 'http://localhost:3000/x');
+  assert.equal(localUrl('http://127.0.0.1:5173'), 'http://127.0.0.1:5173/');
+  assert.equal(localUrl('http://app.localhost:8080/'), 'http://app.localhost:8080/');
+  assert.throws(() => localUrl('https://example.com/'), /Only local addresses/);
+  assert.throws(() => localUrl('file:///etc/passwd'), /Only http and https/);
+  assert.throws(() => localUrl('localhost:3000'), /Only http and https|full address/);
+  assert.deepEqual(parseStep('click:button.save'), { kind: 'click', selector: 'button.save' });
+  assert.deepEqual(parseStep('type:#q=a=b'), { kind: 'type', selector: '#q', text: 'a=b' });
+  assert.deepEqual(parseStep('wait:99999'), { kind: 'wait', ms: 10_000 });
+  assert.deepEqual(parseStep('key:Enter'), { kind: 'key', key: 'Enter' });
+  assert.deepEqual(parseStep('wait-for:.toast'), { kind: 'wait-for', selector: '.toast' });
+  assert.throws(() => parseStep('hover:x'), /Unknown step/);
+  assert.throws(() => parseStep('type:noequals'), /<selector>=<text>/);
+
+  const l = (n, o) => ({ n, at: `2026-11-30T0${n}:00:00Z`, url: 'http://localhost:3000/s', label: 'settings', before: false, phone: false, title: 'S', status: 200, errors: [], failed: [], stepError: null, file: `${n}.png`, ...o });
+  const list = [l(1, { before: true }), l(2, { errors: [{ type: 'console', text: 'boom' }] }), l(3), l(4, { label: 'home', url: 'http://localhost:3000/', status: 500 })];
+  assert.deepEqual(lookSummary(list), { count: 4, pages: 2, pairs: 1, errors: 1, at: list[3].at }, 'the latest of each page counts: settings is fixed, home is a 500');
+  assert.equal(lookSummary([]), null);
+  assert.match(lookFacts(lookSummary(list))[0], /4 screenshots of 2 pages, 1 with a before and after; 1 of the latest still show/);
+  assert.deepEqual(lookFacts(null), []);
+  const md = looksMarkdown(list, (f) => `https://x/${f}`);
+  assert.match(md, /\| <img src="https:\/\/x\/1\.png" width="400"> \| <img src="https:\/\/x\/3\.png" width="400"> \|/, 'before and the latest after side by side');
+  assert.match(md, /\*\*home\*\* · `\/` · HTTP 500/);
+});
+
+test('look: a real headless Chrome opens a local page, follows the steps, and reports errors and failed requests', { skip: !(await import('../src/livebrowser.js')).findBrowser() && 'no Chrome here' }, async () => {
+  const { lookAt, parseStep } = await import('../src/look.js');
+  const http = await import('node:http');
+  const server = http.createServer((q, r) => {
+    if (q.url === '/missing.js') return (r.statusCode = 404), r.end();
+    r.setHeader('content-type', 'text/html');
+    r.end(`<title>Settings</title><input id="name"><button id="save" onclick="document.body.insertAdjacentHTML('beforeend', '<p class=toast>Saved ' + document.querySelector('#name').value + '</p>')">Save</button><script src="/missing.js"></script><script>console.error('broken thing')</script>`);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const r = await lookAt({ url, steps: ['type:#name=Ada', 'click:#save', 'wait-for:.toast'].map(parseStep) });
+    assert.equal(r.title, 'Settings');
+    assert.equal(r.status, 200);
+    assert.equal(r.stepError, null);
+    assert.match(r.text, /Saved Ada/, 'the steps ran: typed, clicked, the toast showed');
+    assert.ok(r.errors.some((e) => /broken thing/.test(e.text)), 'console.error reported');
+    assert.ok(r.failed.some((f) => f.status === 404 && /missing\.js/.test(f.url)), 'the 404 reported');
+    assert.equal(r.png.subarray(1, 4).toString(), 'PNG');
+    const miss = await lookAt({ url, steps: [parseStep('click:#nope')], phone: true });
+    assert.match(miss.stepError, /step 1 \(click #nope\): nothing visible matches #nope/);
+    await assert.rejects(lookAt({ url: 'http://127.0.0.1:1/' }), /didn't open/);
+  } finally {
+    server.close();
+  }
+});
+
+test('look: kept with the brief, summarised on the agent; added to the pull request as a ref and one comment', async () => {
+  const { Looks } = await import('../src/look.js');
+  const patches = [];
+  const agent = { id: 'ag1', workdir: '/w', prs: { 1: { url: 'https://github.com/o/r/pull/7', state: 'OPEN' } } };
+  const manager = { mustGet: () => agent, patch: (id, p) => (patches.push(p), Object.assign(agent, p)) };
+  const png = Buffer.from('\x89PNG fake');
+  const looks = new Looks({ manager, take: async ({ url, steps }) => ({ png, title: 'T', url, status: 200, errors: [], failed: [], text: `steps ${steps.length}`, stepError: null, ms: 5 }) });
+  const tmpLooks = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-'));
+  looks.dir = () => tmpLooks; // not the real data folder
+  await assert.rejects(looks.look('ag1', { url: 'https://evil.example/' }), /Only local addresses/);
+  const b = await looks.look('ag1', { url: 'http://localhost:3000/s', label: 'Settings page', before: true });
+  const a = await looks.look('ag1', { url: 'http://localhost:3000/s', label: 'Settings page', steps: ['click:#x'] });
+  assert.deepEqual([b.file, a.file, a.text], ['1-settings-page-before.png', '2-settings-page.png', 'steps 1']);
+  assert.ok(fs.existsSync(a.path));
+  assert.deepEqual(agent.looks, { count: 2, pages: 1, pairs: 1, errors: 0, at: a.at });
+  assert.throws(() => looks.file('ag1', '../brief.md'), /Not a screenshot/);
+
+  const calls = [];
+  const run = async (cmd, args, opts) => {
+    calls.push([cmd, args[0], opts?.env?.GIT_INDEX_FILE ? 'own index' : '']);
+    if (args[0] === 'hash-object') return 'b'.repeat(40);
+    if (args[0] === 'write-tree') return 't'.repeat(40);
+    if (args.includes('commit-tree')) return 'c'.repeat(40);
+    if (args[0] === 'comment') throw new Error('unexpected');
+    return '';
+  };
+  const r = await looks.toPr('ag1', { run, gh: 'gh' });
+  assert.equal(r.added, 2);
+  assert.match(r.ref, /^refs\/agentmgr\/looks\/ag1\/\d+$/);
+  assert.deepEqual(calls.map((c) => c[1]), ['hash-object', 'update-index', 'hash-object', 'update-index', 'write-tree', '-c', 'push', 'pr']);
+  assert.ok(calls.filter((c) => ['update-index', 'write-tree'].includes(c[1])).every((c) => c[2] === 'own index'), "the agent's own index is left alone");
+  assert.equal(agent.looksPr.url, 'https://github.com/o/r/pull/7');
+  agent.prs = {};
+  await assert.rejects(looks.toPr('ag1', { run }), /no open pull request/);
+  fs.rmSync(tmpLooks, { recursive: true, force: true });
+});
+
+test('look: the screenshots reach the origin as a ref of their own, with real git, and the comment links to that commit', async () => {
+  const { Looks } = await import('../src/look.js');
+  const gitm = await import('../src/git.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-lookpr-'));
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd }).toString().trim();
+  g(tmp, 'init', '-q', '--bare', 'origin.git');
+  const work = path.join(tmp, 'work');
+  g(tmp, 'clone', '-q', path.join(tmp, 'origin.git'), 'work');
+  fs.writeFileSync(path.join(work, 'a.txt'), 'a\n');
+  g(work, 'add', '.');
+  g(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a');
+  fs.writeFileSync(path.join(work, 'staged.txt'), 'staged\n');
+  g(work, 'add', 'staged.txt'); // the agent's own index: left as it is
+  const gh = path.join(tmp, 'gh');
+  fs.writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(path.join(tmp, 'gh-args'))}\n`, { mode: 0o755 });
+  const agent = { id: 'ag2', workdir: work, prs: { 1: { url: 'https://github.com/o/r/pull/9', state: 'OPEN' } } };
+  const looks = new Looks({ manager: { mustGet: () => agent, patch: (id, p) => Object.assign(agent, p) }, take: async ({ url }) => ({ png: Buffer.from(`png of ${url}`), title: 'T', url, status: 200, errors: [], failed: [], text: '', stepError: null, ms: 1 }) });
+  const shots = path.join(tmp, 'looks');
+  looks.dir = () => shots;
+  await looks.look('ag2', { url: 'http://localhost:1/', label: 'home', before: true });
+  await looks.look('ag2', { url: 'http://localhost:1/', label: 'home' });
+  const r = await looks.toPr('ag2', { run: gitm.run, gh });
+  const files = g(path.join(tmp, 'origin.git'), 'ls-tree', '--name-only', r.ref).split('\n');
+  assert.deepEqual(files, ['1-home-before.png', '2-home.png']);
+  assert.equal(g(path.join(tmp, 'origin.git'), 'show', `${r.ref}:2-home.png`), 'png of http://localhost:1/');
+  assert.equal(g(work, 'diff', '--cached', '--name-only'), 'staged.txt', "the agent's staged change is untouched");
+  const args = fs.readFileSync(path.join(tmp, 'gh-args'), 'utf8');
+  const sha = g(path.join(tmp, 'origin.git'), 'rev-parse', r.ref);
+  assert.match(args, /^pr\ncomment\nhttps:\/\/github\.com\/o\/r\/pull\/9\n--body\n### Checked in a browser/);
+  assert.ok(args.includes(`https://github.com/o/r/blob/${sha}/1-home-before.png?raw=true`));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

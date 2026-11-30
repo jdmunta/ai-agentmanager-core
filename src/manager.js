@@ -153,6 +153,8 @@ import { CONTAINER_ENGINES, claudeToken, containerName, containerRunning, engine
 import { conflictMessage, featureFiles, findConflicts, findFeatureClashes, related, repoKey, summarize as summarizeConflicts } from './conflicts.js';
 import { answerMessage, loadQuestions, questionsPath, questionsPrompt } from './inbox.js';
 import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
+import { lookPrompt } from './look.js';
+import { findBrowser } from './livebrowser.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
@@ -2336,6 +2338,9 @@ export class AgentManager extends EventEmitter {
     if (lane && task) prompts.push(lanePrompt(lane, laneSettings(this.config)));
     // What was made ready in its worktree, so it doesn't install it all again (ready.js).
     if (task && agent.ready?.summary) prompts.push(readyPrompt(agent.ready));
+    // Checking its own pages in a real browser (look.js): the daemon's Chrome reaches this computer's
+    // ports, not a container's.
+    if (task && !NO_REPO.has(agent.kind) && agent.isolation !== 'container' && this.config.look !== false && findBrowser(this.config)) prompts.push(lookPrompt());
     // Appended system prompts last only for the process they're passed to, so they go on every launch.
     // Files attached for it (at creation or in its terminal): readable without a permission prompt.
     const uploads = path.join(paths.uploads, agent.id);
@@ -4099,7 +4104,7 @@ export class AgentManager extends EventEmitter {
     const standards = (await this.standards?.assess(agent.id, data)) ?? null;
     const proof = this.proof?.forScore(cur0) ?? null;
     const breaks = this.mutate?.forScore(cur0, data.diffHash) ?? null;
-    const f = scoreFacts({ files: data.files, prs: Object.values(cur0.prs ?? {}), brief: cur0.brief, plan: doc('plan'), spec: doc('spec'), standards, agreed: cur0.acceptance?.status === 'agreed' ? cur0.acceptance.points : null, proof, breaks });
+    const f = scoreFacts({ files: data.files, prs: Object.values(cur0.prs ?? {}), brief: cur0.brief, plan: doc('plan'), spec: doc('spec'), standards, agreed: cur0.acceptance?.status === 'agreed' ? cur0.acceptance.points : null, proof, breaks, looks: cur0.looks ?? null });
     const writer = this.writerFor(agent);
     const prompt = scorecardPrompt({ ...ctx, briefMarkdown: this.briefFile(agent.id).markdown ?? '', intentDoc: doc('intent'), specDoc: doc('spec'), planDoc: doc('plan'), proofDoc: proof?.entries?.length ? proofBlock(proof.entries) : '', hunks, facts: f, lessons: standards?.lessons ?? [] });
     const sc = combine(parseJsonReply(await this.oneShot(agent, prompt, writer)), f, hunks, { lessons: standards?.lessons ?? [], bar: standards?.bar ?? null });

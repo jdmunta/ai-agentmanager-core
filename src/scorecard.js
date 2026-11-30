@@ -5,6 +5,7 @@
 // so a confident-sounding model can't talk a change into "ready".
 
 import { proofFacts } from './proof.js';
+import { lookFacts } from './look.js';
 import { breakCounts, breakFacts } from './mutate.js';
 
 export const DIMENSIONS = [
@@ -19,7 +20,7 @@ const WEIGHTS = { intent: 25, spec: 20, tests: 20, safety: 15, scope: 10, plan: 
 const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[a-z]+$|_test\.go$|Test\.java$/i;
 
 /** Facts the app knows without a model: CI, test files touched, the agent's checks, plan and spec progress. */
-export function facts({ files = [], prs = [], brief = null, plan = '', spec = '', standards = null, agreed = null, proof = null, breaks = null }) {
+export function facts({ files = [], prs = [], brief = null, plan = '', spec = '', standards = null, agreed = null, proof = null, breaks = null, looks = null }) {
   const paths = files.map((f) => f.path);
   const tests = paths.filter((p) => TEST_FILE.test(p));
   const code = paths.filter((p) => !TEST_FILE.test(p) && !/\.(md|txt|rst|adoc)$/i.test(p) && !/(^|\/)docs?\//i.test(p));
@@ -47,6 +48,8 @@ export function facts({ files = [], prs = [], brief = null, plan = '', spec = ''
     risks: brief?.risks ?? [],
     // Its tests tested (mutate.js): changed lines broken one at a time, and whether the tests noticed.
     breaks: breaks && !breaks.stale ? breaks : null,
+    // Its pages looked at in a real browser (look.js): screenshots the app took, with what they showed.
+    looks,
     // What done means, agreed with the person (acceptance.js): these are checked, whatever the spec says now.
     agreed: agreed?.length ? agreed.map((p) => ({ id: p.id, text: p.text })) : null,
     // The repository's standards (standards.js): high-risk files touched, and the bar the app ran.
@@ -67,6 +70,7 @@ export const factLines = (f) =>
     ...(f.risk?.length ? [`files under paths the person marked high risk: ${f.risk.join(', ')}`] : []),
     ...(f.proof ? proofFacts(f.proof.doc, f.proof.rerun) : []),
     ...breakFacts(f.breaks),
+    ...lookFacts(f.looks),
     ...(f.risks?.length
       ? [
           `risks the agent named before starting: ${f.risks.length}; it marks ${f.risks.filter((r) => r.state === 'avoided').length} avoided, ${f.risks.filter((r) => r.state === 'happened').length} happened, ${f.risks.filter((r) => r.state === 'open').length} not checked` +
