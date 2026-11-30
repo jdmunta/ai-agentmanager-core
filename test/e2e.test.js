@@ -610,6 +610,78 @@ test('Continue in repo moves a planning session right away', async () => {
   await call('POST', `/agents/${a.id}/stop`);
 });
 
+test('ready worktrees: .worktreeinclude files, node_modules cloned, the setup command, one kept ready', async () => {
+  const g = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd }).toString().trim();
+  // Its real path: the project is known by the folder git reports (temp folders are behind a link on macOS).
+  const mine = path.join(fs.realpathSync(home), 'ready-mine');
+  fs.mkdirSync(mine);
+  g(mine, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(mine, 'package.json'), '{"name":"r"}\n');
+  fs.writeFileSync(path.join(mine, 'package-lock.json'), '{"lockfileVersion":3}\n');
+  fs.writeFileSync(path.join(mine, '.gitignore'), '.env\nnode_modules/\nsetup-ran.txt\nsecret.key\n');
+  fs.writeFileSync(path.join(mine, '.worktreeinclude'), '.env\nnot-ignored.txt\n');
+  g(mine, 'add', '.');
+  g(mine, 'commit', '-q', '-m', 'init');
+  fs.writeFileSync(path.join(mine, '.env'), 'TOKEN=local\n');
+  fs.writeFileSync(path.join(mine, 'secret.key'), 'not named, not copied\n');
+  fs.writeFileSync(path.join(mine, 'not-ignored.txt'), 'named but not ignored: not copied\n');
+  fs.mkdirSync(path.join(mine, 'node_modules', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(mine, 'node_modules', 'x', 'index.js'), 'module.exports = 1;\n');
+  assert.equal((await call('POST', '/projects', { shortcut: 'rdy', dir: mine })).status, 200);
+  const set = (body, headers) => call('PATCH', '/projects/rdy', body, headers);
+  assert.equal((await set({ setup: 'rm -rf /' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403, "an agent can't set what runs here");
+  assert.equal((await set({ setup: 'a\nb' })).status, 400, 'one line');
+  assert.equal((await set({ setup: 'echo ran >> setup-ran.txt' })).status, 200);
+  const make = async (intent) => {
+    const [a] = (await call('POST', '/agents', { intent, dir: mine, worktree: true, base: 'HEAD', start: false })).body;
+    return waitFor(async () => (['stopped', 'error'].includes((await agentNow(a.id)).status) ? agentNow(a.id) : null), 20000, 'workspace');
+  };
+
+  const one = await make('Ready one');
+  assert.equal(one.status, 'stopped', one.error);
+  assert.equal(fs.readFileSync(path.join(one.workdir, '.env'), 'utf8'), 'TOKEN=local\n', '.worktreeinclude file copied');
+  assert.ok(!fs.existsSync(path.join(one.workdir, 'secret.key')), 'only what it names');
+  assert.ok(!fs.existsSync(path.join(one.workdir, 'not-ignored.txt')), 'only what git ignores');
+  // node_modules is cloned only where the file system can (APFS, reflinks), never fully copied.
+  if (one.ready.cloned.length) assert.ok(fs.existsSync(path.join(one.workdir, 'node_modules', 'x', 'index.js')));
+  else assert.ok(!fs.existsSync(path.join(one.workdir, 'node_modules')));
+  assert.equal(fs.readFileSync(path.join(one.workdir, 'setup-ran.txt'), 'utf8'), 'ran\n');
+  assert.equal(one.ready.setup.ok, true);
+  assert.match(one.ready.summary, /copied \.env; .*ran echo ran >> setup-ran\.txt/);
+  assert.equal(g(one.workdir, 'status', '--porcelain'), '', 'nothing it made shows as a change');
+
+  // One kept ready: made now, handed to the next agent, which starts without setting up again.
+  const on = (await set({ spare: true })).body;
+  assert.equal(on.spare, true);
+  const rdy = async () => (await call('GET', '/projects')).body.find((p) => p.shortcut === 'rdy').ready;
+  await waitFor(async () => (await rdy()).state === 'ready', 20000, 'a worktree kept ready');
+  const spareDir = g(mine, 'worktree', 'list', '--porcelain').split('\n').find((l) => l.includes(`${path.sep}.ready${path.sep}`))?.replace(/^worktree /, '');
+  assert.ok(spareDir, 'the kept worktree is a git worktree');
+  const two = await make('Ready two');
+  assert.equal(two.status, 'stopped', two.error);
+  assert.equal(two.ready.spare, true, 'started in the one kept ready');
+  assert.ok(!fs.existsSync(spareDir), 'moved, not copied');
+  assert.equal(g(two.workdir, 'rev-parse', '--abbrev-ref', 'HEAD'), two.branch);
+  assert.equal(g(two.workdir, 'rev-parse', 'HEAD'), g(mine, 'rev-parse', 'HEAD'));
+  assert.equal(fs.readFileSync(path.join(two.workdir, 'setup-ran.txt'), 'utf8'), 'ran\n', 'set up once, ahead');
+  assert.ok(fs.existsSync(path.join(two.workdir, '.env')));
+  assert.ok(!g(mine, 'branch', '--list', 'agentmgr/ready-*').includes(two.branch), 'its temporary branch is gone');
+  // The next one is made ready again; turning it off removes it.
+  await waitFor(async () => (await rdy()).state === 'ready', 20000, 'another kept ready');
+  await set({ spare: false });
+  await waitFor(async () => (await rdy()).state === 'none' && !g(mine, 'worktree', 'list').includes(`${path.sep}.ready${path.sep}`) && !g(mine, 'branch', '--list', 'agentmgr/ready-*'), 10000, 'kept worktree and its branch removed');
+
+  // A failing setup doesn't fail the agent: it starts, and its detail and instructions say so.
+  await set({ setup: 'echo broken >&2; exit 3' });
+  const three = await make('Ready three');
+  assert.equal(three.status, 'stopped', three.error);
+  assert.equal(three.ready.setup.ok, false);
+  assert.equal(three.ready.setup.code, 3);
+  assert.match(three.ready.setup.tail, /broken/);
+  assert.match(three.ready.summary, /failed \(exit 3\)/);
+  for (const a of [one, two, three]) await call('DELETE', `/agents/${a.id}?deleteWorkspace=1`);
+});
+
 test('worktree option falls back to the folder itself when it is not a git repo', async () => {
   const plain = path.join(home, 'plain-folder');
   fs.mkdirSync(plain);
@@ -1154,6 +1226,16 @@ test('browser tabs: any address, saved per agent, suggested from terminal output
   await new Promise((r) => ws.on('open', r));
   ws.send(JSON.stringify({ t: 'i', d: 'printf "  \\033[32mLocal:\\033[0m   http://localhost:%s/\\n" 5173\r' }));
   await waitFor(async () => (await call('GET', `/agents/${a.id}/local-urls`)).body.includes('http://localhost:5173/'), 8000, 'suggestion');
+  // Preview: what the agent's shells listen on now, ahead of what they printed.
+  ws.send(JSON.stringify({ t: 'i', d: `node -e "require('http').createServer((q, r) => r.end('ok')).listen(0, '127.0.0.1', () => console.log('listening'))"\r` }));
+  const shown = await waitFor(async () => {
+    const v = (await call('GET', `/agents/${a.id}/preview`)).body;
+    return v.listening?.length ? v : null;
+  }, 10000, 'a listening port');
+  assert.match(shown.listening[0].url, /^http:\/\/localhost:\d+$/);
+  assert.ok(shown.seen.includes('http://localhost:5173/'), 'printed addresses still offered');
+  assert.ok(!shown.listening.some((l) => l.port === port), "never this daemon's own port");
+  ws.send(JSON.stringify({ t: 'i', d: '\x03' }));
   ws.send(JSON.stringify({ t: 'i', d: 'exit\r' }));
   ws.close();
 

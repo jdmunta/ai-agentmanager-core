@@ -156,6 +156,7 @@ import { PROOF_FILE, proofBlock, proofFacts, proofPrompt } from './proof.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
+import { lockPrint, makeReady, readyPrompt, readySummary, runSetup, samePrint } from './ready.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
 import { changeImpact, impactMarkdown, logicalRequestPrompt, requestPart, requestSnapshot, snapshotCompared } from './impact.js';
 import { addFlows, featureFlow, featureLines, featureList } from './flows.js';
@@ -440,6 +441,8 @@ export class AgentManager extends EventEmitter {
     // Project shortcuts ("cc" -> cloud-console), keyed by shortcut; every project gets one.
     store.data.projects ??= {};
     for (const agent of store.list()) this.registerProject(agent);
+    // Worktrees kept ready that a restart cut short are removed (ready.js).
+    this.tidySpares().catch(() => {});
     // The time the daemon was down shows as off in each agent's pulse (pulse.js).
     for (const agent of store.list()) agent.pulse = pulseRestart(agent.pulse, Date.now());
 
@@ -652,7 +655,7 @@ export class AgentManager extends EventEmitter {
     return Object.values(this.store.data.projects)
       .map((p) => {
         const mine = agents.filter((a) => projectOf(a).key === p.key);
-        return { ...p, agents: mine.length, running: mine.filter((a) => this.runtimes.get(a.id)?.pty).length };
+        return { ...p, agents: mine.length, running: mine.filter((a) => this.runtimes.get(a.id)?.pty).length, ready: this.spareView(p) };
       })
       .sort((a, b) => a.shortcut.localeCompare(b.shortcut));
   }
@@ -690,7 +693,7 @@ export class AgentManager extends EventEmitter {
     return this.store.data.projects[sc];
   }
 
-  updateProject(ref, { shortcut, base }) {
+  updateProject(ref, { shortcut, base, setup, spare }) {
     const entry = this.resolveProject(ref);
     if (!entry) throw Object.assign(new Error(`No project "${ref}"`), { status: 404 });
     const reg = this.store.data.projects;
@@ -703,16 +706,41 @@ export class AgentManager extends EventEmitter {
       reg[sc] = entry;
     }
     if (base !== undefined) entry.base = base || null;
+    if (setup !== undefined) {
+      const cmd = String(setup ?? '').trim();
+      if (cmd.length > 2000 || /[\r\n]/.test(cmd)) throw Object.assign(new Error('The setup command is one line (put more in a script and run that)'), { status: 400 });
+      if (cmd !== (entry.setup ?? '')) this.dropSparesOf(entry);
+      entry.setup = cmd || null;
+    }
+    if (spare !== undefined) {
+      entry.spare = spare === true || spare === 'on';
+      if (!entry.spare) this.dropSparesOf(entry);
+    }
     entry.auto = false;
     entry.updatedAt = now();
     this.store.save();
     this.emitAll();
-    return entry;
+    if (entry.spare) this.primeSpare(entry);
+    return { ...entry, ready: this.spareView(entry) };
+  }
+
+  /** Remove the worktree a project keeps ready (its setup changed, or keeping one was turned off). */
+  dropSparesOf(entry) {
+    for (const [source, spare] of Object.entries(this.store.data.spares ?? {})) if (spare.project === entry.shortcut) this.dropSpare(source, spare).catch(() => {});
+    for (const job of this.spareJobs?.values() ?? []) if (job.project === entry.shortcut) job.controller.abort();
+  }
+
+  /** Make the project's ready worktree now, from one of its agents (or its folder or clone). */
+  primeSpare(entry) {
+    const a = this.store.list().filter((x) => x.worktree && x.sourceDir && fs.existsSync(x.sourceDir) && this.projectEntry(x) === entry).at(-1);
+    if (a) return this.keepSpare({ ...a, base: entry.base ?? a.base }, a.sourceDir, a.repo && git.isRemoteUrl(a.repo) && a.sourceDir === repoCacheDir(a.repo) ? null : a.sourceDir);
+    return null;
   }
 
   removeProject(ref) {
     const entry = this.resolveProject(ref);
     if (!entry) throw Object.assign(new Error(`No project "${ref}"`), { status: 404 });
+    this.dropSparesOf(entry);
     delete this.store.data.projects[entry.shortcut];
     this.store.save();
     this.emitAll();
@@ -1864,13 +1892,17 @@ export class AgentManager extends EventEmitter {
       });
       const workdir = path.join(paths.workspaces, `${name}-${slug}-${id}`);
       let start;
+      let spare = null;
       await this.withLock(base, async () => {
         signal?.throwIfAborted();
         progress({ phase: 'Checking out' });
         start = await git.resolveBase(base, agent.base);
-        await git.addWorktree(base, workdir, branch, start.sha, cloneOpts('Checking out'));
+        spare = agent.isolation === 'container' ? null : await this.claimSpare(base, start, workdir, branch);
+        if (!spare) await git.addWorktree(base, workdir, branch, start.sha, cloneOpts('Checking out'));
       });
-      return { workdir, sourceDir: base, branch, worktree: true, repo, baseRef: baseLabel(start) };
+      const ready = await this.readyWorktree(agent, { workdir, checkout: null, spare, signal, progress });
+      this.keepSpare(agent, base, null);
+      return { workdir, sourceDir: base, branch, worktree: true, repo, baseRef: baseLabel(start), ready };
     }
 
     if (repo && dir && !fs.existsSync(dir)) {
@@ -1891,6 +1923,7 @@ export class AgentManager extends EventEmitter {
       const top = await git.run('git', ['rev-parse', '--show-toplevel'], { cwd: dir });
       const workdir = path.join(paths.workspaces, `${path.basename(top)}-${slug}-${id}`);
       let start;
+      let spare = null;
       await this.withLock(top, async () => {
         // Branch off the latest default branch (or the requested base), not whatever is checked out.
         if (await git.hasRemote(top)) {
@@ -1901,11 +1934,140 @@ export class AgentManager extends EventEmitter {
         }
         start = await git.resolveBase(top, agent.base);
         progress({ phase: 'Checking out' });
-        await git.addWorktree(top, workdir, branch, start.sha, cloneOpts('Checking out'));
+        spare = agent.isolation === 'container' ? null : await this.claimSpare(top, start, workdir, branch);
+        if (!spare) await git.addWorktree(top, workdir, branch, start.sha, cloneOpts('Checking out'));
       });
-      return { workdir, sourceDir: top, branch, worktree: true, repo, baseRef: baseLabel(start) };
+      const ready = await this.readyWorktree(agent, { workdir, checkout: top, spare, signal, progress });
+      this.keepSpare(agent, top, top);
+      return { workdir, sourceDir: top, branch, worktree: true, repo, baseRef: baseLabel(start), ready };
     }
     return { workdir: dir, repo, worktree: false };
+  }
+
+  // ------------------------------------------------------- ready worktrees (ready.js)
+
+  /** The registered project an agent belongs to, or null. */
+  projectEntry(agent) {
+    const key = projectOf(agent).key;
+    return Object.values(this.store.data.projects).find((p) => p.key === key) ?? null;
+  }
+
+  /**
+   * Make a new worktree ready: copy from your checkout, then the project's setup command. One
+   * handed over from those kept ready was made ready already; only changed lockfiles set it up
+   * again. Never fails the agent: what went wrong is in its detail and its instructions.
+   */
+  async readyWorktree(agent, { workdir, checkout, spare, signal, progress }) {
+    if (this.config.readyWorktrees === false) return null;
+    const entry = this.projectEntry(agent);
+    // In a container, what was installed here is for the wrong system.
+    const setup = agent.isolation === 'container' ? null : entry?.setup || null;
+    const log = path.join(paths.home, 'logs', `setup-${agent.id}.log`);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    try {
+      if (spare) {
+        const r = { ...spare.ready, spare: true, at: now() };
+        if (setup && !samePrint(spare.ready?.locks, lockPrint(workdir))) {
+          progress({ phase: `Setting up: ${setup}` });
+          r.setup = await runSetup(setup, workdir, { signal, log });
+          r.locks = lockPrint(workdir);
+        }
+        return { ...r, summary: readySummary(r) };
+      }
+      const r = await makeReady({ workdir, checkout: agent.isolation === 'container' ? null : checkout, setup, signal, progress, log });
+      const summary = readySummary(r);
+      return summary ? { ...r, summary } : null;
+    } catch (err) {
+      if (err.cancelled || signal?.aborted) throw err;
+      return { error: err.message, summary: `could not make it ready: ${err.message}`, at: now() };
+    }
+  }
+
+  /** Hand over the worktree kept ready for `source`, moved to `start` on `branch`; null if none fits. */
+  async claimSpare(source, start, workdir, branch) {
+    const spares = (this.store.data.spares ??= {});
+    const spare = spares[source];
+    if (!spare?.readyAt || spare.ref !== start.ref || this.spareJobs?.has(source)) return null;
+    delete spares[source];
+    this.store.save();
+    try {
+      if (!fs.existsSync(spare.dir)) throw new Error('gone');
+      fs.mkdirSync(path.dirname(workdir), { recursive: true });
+      await git.run('git', ['worktree', 'move', spare.dir, workdir], { cwd: source });
+      await git.run('git', ['checkout', '-q', '-f', '--no-track', '-B', branch, start.sha], { cwd: workdir });
+      await git.run('git', ['branch', '-D', spare.branch], { cwd: source }).catch(() => {});
+      return spare;
+    } catch {
+      await this.dropSpare(source, spare);
+      if (fs.existsSync(workdir) && !(await git.isGitRepo(workdir).catch(() => false))) fs.rmSync(workdir, { recursive: true, force: true });
+      return null;
+    }
+  }
+
+  /** Remove a worktree kept ready (and its branch). */
+  async dropSpare(source, spare) {
+    if (this.store.data.spares?.[source] === spare) {
+      delete this.store.data.spares[source];
+      this.store.save();
+    }
+    await git.removeWorktree(source, spare.dir).catch(() => {});
+    if (fs.existsSync(spare.dir)) fs.rmSync(spare.dir, { recursive: true, force: true });
+    await git.run('git', ['worktree', 'prune'], { cwd: source }).catch(() => {});
+    await git.run('git', ['branch', '-D', spare.branch], { cwd: source }).catch(() => {});
+  }
+
+  /**
+   * With "keep one ready" on for the agent's project, make the next agent's worktree now, in the
+   * background: checked out from the same base, copied and set up. Not while on hold.
+   */
+  keepSpare(agent, source, checkout) {
+    const entry = this.projectEntry(agent);
+    if (!entry?.spare || this.config.readyWorktrees === false || held() || this.closing || agent.isolation === 'container') return null;
+    this.spareJobs ??= new Map();
+    if (this.spareJobs.has(source) || this.store.data.spares?.[source]) return this.spareJobs.get(source) ?? null;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const tag = crypto.randomBytes(3).toString('hex');
+    const spare = { dir: path.join(paths.workspaces, '.ready', `${path.basename(source)}-${tag}`), branch: `agentmgr/ready-${tag}`, project: entry.shortcut, ref: null, sha: null, readyAt: null, createdAt: now() };
+    const job = (async () => {
+      try {
+        await this.withLock(source, async () => {
+          const start = await git.resolveBase(source, agent.base);
+          Object.assign(spare, { ref: start.ref, sha: start.sha });
+          await git.addWorktree(source, spare.dir, spare.branch, start.sha, { signal });
+        });
+        (this.store.data.spares ??= {})[source] = spare;
+        this.store.save();
+        const log = path.join(paths.home, 'logs', `setup-ready-${tag}.log`);
+        fs.mkdirSync(path.dirname(log), { recursive: true });
+        spare.ready = await makeReady({ workdir: spare.dir, checkout, setup: entry.setup || null, signal, log });
+        if (spare.ready.setup && !spare.ready.setup.ok) throw new Error(`${spare.ready.setup.command} failed`);
+        spare.readyAt = now();
+        this.store.save();
+      } catch (err) {
+        if (!signal.aborted) console.error(`[agentmgr] could not keep a worktree ready for ${entry.shortcut}: ${err.message}`);
+        await this.dropSpare(source, spare);
+      } finally {
+        this.spareJobs.delete(source);
+      }
+    })();
+    this.spareJobs.set(source, Object.assign(job, { controller, project: entry.shortcut }));
+    return job;
+  }
+
+  /** Worktrees kept ready: half-made ones (a restart cut them short) removed, the rest kept. */
+  async tidySpares() {
+    for (const [source, spare] of Object.entries(this.store.data.spares ?? {})) {
+      if (!spare.readyAt || !fs.existsSync(spare.dir) || !fs.existsSync(source)) await this.dropSpare(source, spare);
+    }
+  }
+
+  /** What each project keeps ready, for its settings. */
+  spareView(entry) {
+    const found = Object.entries(this.store.data.spares ?? {}).find(([, x]) => x.project === entry.shortcut);
+    const making = [...(this.spareJobs?.values() ?? [])].some((j) => j.project === entry.shortcut);
+    if (found?.[1].readyAt) return { state: 'ready', since: found[1].readyAt, base: found[1].ref };
+    return making || found ? { state: 'making' } : { state: 'none' };
   }
 
   // -------------------------------------------------------------- lifecycle
@@ -2172,6 +2334,8 @@ export class AgentManager extends EventEmitter {
     // Its own ports and name ending, so what it starts doesn't collide with another agent's.
     const lane = this.laneFor(agent);
     if (lane && task) prompts.push(lanePrompt(lane, laneSettings(this.config)));
+    // What was made ready in its worktree, so it doesn't install it all again (ready.js).
+    if (task && agent.ready?.summary) prompts.push(readyPrompt(agent.ready));
     // Appended system prompts last only for the process they're passed to, so they go on every launch.
     // Files attached for it (at creation or in its terminal): readable without a permission prompt.
     const uploads = path.join(paths.uploads, agent.id);
@@ -2420,6 +2584,8 @@ export class AgentManager extends EventEmitter {
   async stopAll({ final = false } = {}) {
     // On a real shutdown, a workspace that finishes preparing afterwards must not launch its agent.
     if (final) this.closing = true;
+    // A worktree being made ready stops its setup; the half-made one is removed at the next start.
+    for (const job of this.spareJobs?.values() ?? []) job.controller.abort();
     for (const id of this.shells.keys()) this.closeShell(id);
     await Promise.all(
       [...this.runtimes.entries()].filter(([, rt]) => rt.pty).map(([id]) => this.stop(id, { keepDesired: true })),
@@ -2899,6 +3065,12 @@ export class AgentManager extends EventEmitter {
     const agent = this.mustGet(ref);
     this.patch(agent.id, { browsers: (agent.browsers ?? []).filter((t) => t.n !== n) });
     return { ok: true };
+  }
+
+  /** The processes at the top of the agent's session and its shells, for what they listen on. */
+  sessionPids(ref) {
+    const agent = this.mustGet(ref);
+    return [this.runtimes.get(agent.id)?.pty?.pid, ...[...(this.shells.get(agent.id)?.values() ?? [])].map((rt) => rt.pty?.pid)].filter(Boolean);
   }
 
   /** Local addresses the agent's session or shells printed recently, as suggestions. */

@@ -154,3 +154,30 @@ export async function listeners() {
   if (lsof.length || process.platform !== 'linux') return lsof;
   return parseSs(await run('ss', ['-ltnpH']));
 }
+
+/** Every process this user may see, as [{ pid, ppid }]. */
+export async function processes() {
+  const out = [];
+  for (const line of (await run('ps', ['-Ao', 'pid=,ppid='])).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s*$/);
+    if (m) out.push({ pid: Number(m[1]), ppid: Number(m[2]) });
+  }
+  return out;
+}
+
+/**
+ * What to preview for one agent: the ports its session and shells (`roots`: their pids) listen
+ * on, and the ports of its lane whoever holds them (a dev server started by hand in its folder
+ * gets its PORT too), lowest first. `skip`: ports never offered (the daemon's own).
+ */
+export function previewPorts({ roots = [], lane = null, procs = [], listeners = [], skip = [] }) {
+  const mine = new Set();
+  for (const root of roots) if (root) for (const pid of treePids(procs, root)) mine.add(pid);
+  const seen = new Map();
+  for (const l of listeners) {
+    const inLane = Boolean(lane && l.port >= lane.first && l.port <= lane.last);
+    if (skip.includes(l.port) || !(mine.has(l.pid) || inLane) || seen.has(l.port)) continue;
+    seen.set(l.port, { port: l.port, name: l.name, inLane, url: `http://localhost:${l.port}` });
+  }
+  return [...seen.values()].sort((a, b) => b.inLane - a.inLane || a.port - b.port);
+}

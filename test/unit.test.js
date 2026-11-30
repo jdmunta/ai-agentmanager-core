@@ -8981,3 +8981,42 @@ test('hold: the landing train, the backlog and landing feedback wait while held,
     clearInterval(b.timer);
   }
 });
+
+test('dictation: what is heard goes in at the cursor, spaced from what is around it', async () => {
+  const { insertHeard } = await import('../public/dictate.js');
+  assert.deepEqual(insertHeard('', 'fix the tests', ''), { value: 'fix the tests', caret: 13 });
+  assert.deepEqual(insertHeard('Please', ' fix it ', ''), { value: 'Please fix it', caret: 13 });
+  assert.equal(insertHeard('Before ', 'middle', 'after').value, 'Before middle after');
+  assert.equal(insertHeard('a', '', 'b').value, 'ab', 'nothing heard: unchanged');
+});
+
+test('preview: the ports an agent listens on, its lane first, never the daemon', async () => {
+  const { previewPorts } = await import('../src/lanes.js');
+  const procs = [{ pid: 10, ppid: 1 }, { pid: 11, ppid: 10 }, { pid: 12, ppid: 11 }, { pid: 20, ppid: 1 }, { pid: 30, ppid: 1 }];
+  const listeners = [
+    { pid: 12, port: 5173, name: 'node' },
+    { pid: 12, port: 5173, name: 'node' },
+    { pid: 20, port: 21011, name: 'python' },
+    { pid: 30, port: 8080, name: 'other' },
+    { pid: 11, port: 4000, name: 'node' },
+  ];
+  const got = previewPorts({ roots: [10], lane: { first: 21010, last: 21019 }, procs, listeners, skip: [4000] });
+  assert.deepEqual(got.map((p) => [p.port, p.inLane]), [[21011, true], [5173, false]]);
+  assert.equal(got[1].url, 'http://localhost:5173');
+  assert.deepEqual(previewPorts({ roots: [], lane: null, procs, listeners }), []);
+});
+
+test('ready worktrees: the summary and what the agent is told', async () => {
+  const { readyPrompt, readySummary, samePrint } = await import('../src/ready.js');
+  const ok = { copied: ['.env'], cloned: ['node_modules'], setup: { command: 'npm ci', ok: true, ms: 41000, code: 0 } };
+  assert.equal(readySummary(ok), 'copied .env; cloned node_modules from your checkout; ran npm ci (41 s)');
+  assert.match(readyPrompt({ ...ok, summary: readySummary(ok) }), /Dependencies are installed/);
+  const envOnly = { copied: ['.env'], cloned: [], setup: null };
+  assert.doesNotMatch(readyPrompt({ ...envOnly, summary: readySummary(envOnly) }), /Dependencies/, "doesn't claim what wasn't done");
+  const bad = { copied: [], cloned: [], setup: { command: 'npm ci', ok: false, code: 1, log: '/x/setup.log' } };
+  assert.match(readyPrompt({ ...bad, summary: readySummary(bad) }), /failed \(exit 1\); its output is in \/x\/setup\.log/);
+  assert.equal(readySummary({ copied: [], cloned: [], setup: null }), null);
+  assert.equal(readySummary({ spare: true, copied: [], cloned: [], setup: null }), 'started in the worktree kept ready');
+  assert.ok(samePrint({ a: '1', b: '2' }, { b: '2', a: '1' }));
+  assert.ok(!samePrint({ a: '1' }, { a: '2' }));
+});
