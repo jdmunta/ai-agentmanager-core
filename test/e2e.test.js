@@ -768,6 +768,17 @@ test('task agents keep a brief and are told to follow skills and hooks; general 
   assert.match(sys, /## Problem[\s\S]*## Solution[\s\S]*## Diagram[\s\S]*## Checks/);
   assert.match(sys, /CLAUDE\.md[\s\S]*skills[\s\S]*hooks/);
   assert.match(sys, /Reviewed conventions/);
+  if ((await import('../src/livebrowser.js')).findBrowser()) assert.match(sys, /agentmgr look <url>[\s\S]*--before/, 'told to check its own pages in a browser');
+
+  // Looking at pages: its own only, local addresses only; the pull request is the person's call.
+  const [other] = (await call('POST', '/agents', { intent: 'Someone else', start: false })).body;
+  const asOther = { 'x-agentmgr': '1', 'x-agentmgr-agent': other.id };
+  assert.equal((await call('POST', `/agents/${a.id}/look`, { url: 'http://localhost:1/' }, asOther)).status, 403, "not another agent's pages");
+  assert.match((await call('POST', `/agents/${a.id}/look`, { url: 'https://example.com/' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).body.error, /Only local addresses/);
+  assert.deepEqual((await call('GET', `/agents/${a.id}/looks`)).body, { list: [], summary: null, pr: null, canPr: false });
+  assert.equal((await call('POST', `/agents/${a.id}/looks/pr`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  assert.match((await call('POST', `/agents/${a.id}/looks/pr`, {})).body.error, /no open pull request/);
+  assert.equal((await call('GET', `/agents/${a.id}/looks/..%2Fbrief.md`)).status, 400);
 
   const withBrief = await waitFor(async () => ((await agentNow(a.id)).brief ? agentNow(a.id) : null), 8000, 'brief');
   assert.equal(withBrief.brief.problem, 'Login fails for **SSO** users.');

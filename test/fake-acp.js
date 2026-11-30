@@ -62,7 +62,8 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
       await ask('fs/write_text_file', { sessionId: sid, path: target, content: 'written by fake acp\n' });
       update(sid, { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit file', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: target, oldText: '', newText: 'written by fake acp\n' }] });
     }
-    const reply = `echo: ${text}${text.includes('http') ? '' : ' https://github.com/acme/demo/pull/7'}`;
+    // A prompt that already names a pull request is echoed as it is; the rest get one (local addresses in the instructions don't count).
+    const reply = `echo: ${text}${/github\.com\/[^\s]+\/pull\//.test(text) ? '' : ' https://github.com/acme/demo/pull/7'}`;
     for (const part of [reply.slice(0, 6), reply.slice(6)]) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } });
     update(sid, { sessionUpdate: 'usage_update', used: 1200, size: 200000 });
     remember(sid, [...history(sid), { user: text, agent: reply }]);

@@ -2297,6 +2297,33 @@ test('Without you and ground rules: the level on a new agent and on one that run
   await until(`/Tests tested 3 of 4 breaks caught/.test(document.querySelector('.results')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'the breaks beside the results');
   assert.ok(!fs.existsSync(path.join((await api('GET', `/agents/${a.id}`)).workdir, 'log.txt')), 'the command that writes a file was not run');
 
+  // Its pages in a browser: screenshots the app took (a real headless Chrome), before and after, in Proof.
+  {
+    const http = await import('node:http');
+    let fixed = false;
+    const page = http.createServer((q, r) => (r.setHeader('content-type', 'text/html'), r.end(fixed ? '<title>Cart</title><h1>Cart: 2 items</h1>' : '<title>Cart</title><h1>Cart</h1><script>console.error("total is NaN")</script>')));
+    await new Promise((r) => page.listen(0, '127.0.0.1', r));
+    try {
+      const url = `http://127.0.0.1:${page.address().port}/cart`;
+      const before = await api('POST', `/agents/${a.id}/look`, { url, label: 'cart', before: true });
+      assert.match(before.errors[0].text, /total is NaN/);
+      fixed = true;
+      const after = await api('POST', `/agents/${a.id}/look`, { url, label: 'cart' });
+      assert.deepEqual(after.errors, []);
+      await until(`/In a browser 2 screenshots of 1 page, 1 before and after ?no errors/.test(document.querySelector('.results')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'beside the results');
+      await js(`document.querySelector('.results [data-act="proof-open"]').click()`);
+      await until(`${pd}.open && ${pd}.querySelectorAll('.look-pair img').length === 2 && [...${pd}.querySelectorAll('.look-pair img')].every((i) => i.complete && i.naturalWidth > 0)`, 'before and after shown', 20_000);
+      assert.match(await js(`${pd}.querySelector('.look-list').textContent.replace(/\\s+/g, ' ')`), /cart No errors Cart · \/cart · HTTP 200 ?Before · .* ?After · /);
+      assert.match(await js(`${pd}.textContent`), /Once the agent opens a pull request on GitHub, you can add them to it/);
+      await width(390);
+      assert.ok(await js(`[...${pd}.querySelectorAll('.look-pair img')].every((i) => i.getBoundingClientRect().right <= 390)`), 'the screenshots fit a phone');
+      await width(1600);
+      await js(`${pd}.querySelector('[data-proof="close"]').click()`);
+    } finally {
+      page.close();
+    }
+  }
+
   // A question it stops on is answered for you: a card in the inbox, seen with OK, and on its record.
   await api('PUT', '/judge', { enabled: true });
   try {

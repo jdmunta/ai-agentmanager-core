@@ -595,6 +595,19 @@ The number is the agent's own statement, not a measurement.
 
 **Limits.** The record is written by the agent: until you run the commands again, it is still its word, now in a form you can check. Running them again happens on your computer with your rights and without the agent's permission prompts, which is why only you can ask for it (an agent's own call is refused) and why the commands are shown first; the list of what is not run is a filter on the command's text, not a sandbox, so read the commands. The same exit code does not prove the same output (durations and dates differ between runs; the page says when the last recorded line was not printed). An agent in a container cannot be run again from here. `"proof": false` in `config.json` stops asking agents for it.
 
+## In a browser: agents check their own pages
+
+For a change you'd see in a browser, "it works" is also the agent's word unless someone looked. Agents look for themselves:
+
+- **How.** The agent starts its app (on its own ports when it has a [lane](#lanes-each-agents-own-ports)) and runs `agentmgr look <url>`. The daemon opens the page in a headless Chrome of its own and follows the steps given, in order: `--step click:<selector>`, `type:<selector>=<text>`, `key:Enter`, `wait-for:<selector>` and `wait:<ms>`. Then it saves a screenshot. It answers with the page's title and HTTP status, its console errors and exceptions, the requests that failed, a step that couldn't be done, the start of its text, and the screenshot's path, which the agent opens to see the page. `--phone` uses a phone-sized screen, and `--full` captures the whole page.
+- **Before and after.** Agents are asked to take one with `--before` and a label before changing a page, then the same label after.
+- **Where you see it.**
+  - The agent's Results show an **In a browser** row: how many screenshots, how many before-and-after pairs, and whether the latest of each page still has errors.
+  - **Open** shows each page's before and after side by side, with the errors.
+  - The review scorecard is told what the screenshots showed, as the app's own finding rather than the agent's word.
+- **On the pull request, when you ask.** **Add them to the pull request** puts the screenshots in a ref of their own in the repository (`refs/agentmgr/looks/…`, not a branch: nothing to merge or delete). It then comments on the agent's pull request with before and after side by side, linked from that commit. Nothing is posted unless you press it, and an agent's own call is refused.
+- **Limits.** Only local addresses can be opened (`localhost`, `127.0.0.1`), and an agent can only look at its own pages. Screenshots are kept with the brief, outside the repository (the last 40). It needs Chrome, Chromium, Brave or Edge on this computer; without one, agents aren't asked. Agents in a container aren't asked either, because this computer's Chrome can't reach their ports. `"look": false` in `config.json` stops asking agents.
+
 ## Pre-mortem: how could this go wrong?
 
 Before it changes anything, each agent writes **Risks** in its brief: the 3 to 5 most likely ways this task could go wrong or be done wrongly, specific to the task. When it finishes it marks each one:

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.95.0 (2026-11-30)
+
+- **Agents check their own pages in a browser:** `agentmgr look <url>` opens one of the agent's local pages in a headless Chrome of the daemon's own.
+  - It follows steps such as click, type, a key and waiting for something, then saves a screenshot.
+  - It answers with the title and status, console errors, failed requests and the screenshot's path, so the agent can look at the page.
+  - Agents changing something you'd see in a browser are asked to take one before and one after.
+- **Before and after in Proof:** an **In a browser** row in the Results, and each page's before and after side by side under **Open**, with its errors.
+  - The scorecard is told what they showed, as the app's own finding.
+- **On the pull request when you ask:** **Add them to the pull request** puts them in a ref of their own in the repository, not a branch, and comments on the agent's pull request with before and after.
+- **Limits:** only local addresses, and only the agent's own pages. Agents in containers aren't asked. `"look": false` turns it off.
+
 ## 1.94.0 (2026-11-30)
 
 - **History in About:** when Agent Manager started and why, with the time, newest first.
