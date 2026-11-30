@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.98.0 (2026-11-30)
+
+- **Share links through Tailscale Funnel:** when this computer has Tailscale with Funnel turned on, 🔗 Share makes an `https://<computer>.<tailnet>.ts.net:10000` link. Only port 10000 is used; other Funnel ports are left alone. One such link can be live at a time; otherwise, a Cloudflare quick tunnel is used as before. Set `"share": { "via": … }` to always use one of them.
+- **A secret key in every link:** the tunnel reaches a gate in Agent Manager, not the page. The gate lets in a browser with the link's key (with a cookie, so the page's own links and live reload work) and turns away anyone else, even someone who knows the address. The page never sees the key, and it isn't logged.
+- **Links end cleanly:** a Funnel link is stopped with Ctrl+C, which takes its address down, and a tunnel left by an Agent Manager that was killed is ended when it next starts.
+
 ## 1.97.1 (2026-11-30)
 
 - **Trust questions answered for the agent's own folders:** when Claude Code asks whether to trust one of the agent's own folders (its workspace, or its brief folder), Agent Manager now answers yes itself. Pre-trusting usually prevents the question, but when many agents start together, Claude Code can overwrite `~/.claude.json` and drop folders that were just trusted. A folder that isn't the agent's own still waits for you.

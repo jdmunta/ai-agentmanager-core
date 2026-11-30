@@ -662,7 +662,11 @@ An agent never asks you to paste a key into its chat, and never writes one into 
 
 ## Share a link to what an agent built
 
-**🔗 Share** on an agent's terminal bar (or `agentmgr share <agent> [port] --for 120`) makes a public `https://….trycloudflare.com` link to one of its pages, for a teammate or a client: a Cloudflare quick tunnel, with `cloudflared` on this computer and no account. You pick how long it lasts (30 minutes to a day); it ends then, when you press **Stop** (`agentmgr share --stop <id>`), or when Agent Manager stops. **Anyone with the link can open the page while it lasts.** Only you can make or stop one; Agent Manager's own port is never shared.
+**🔗 Share** on an agent's terminal bar (or `agentmgr share <agent> [port] --for 120`) makes a public link to one of its pages, for a teammate or a client.
+- With **Tailscale Funnel** on this computer, the link is `https://<computer>.<tailnet>.ts.net:10000/…`. Only one such link at a time, and only if nothing else of yours uses port 10000. Your other Funnel ports are left alone.
+- Otherwise it is a Cloudflare quick tunnel (`https://….trycloudflare.com`), with `cloudflared` on this computer and no account. To always use one, set `"share": { "via": "cloudflared" }` (or `"tailscale"`) in `~/.agentmanager/config.json`.
+- The link carries a secret key. A gate in Agent Manager lets in a browser that has it (with a cookie, so the page's own links and live reload work) and turns away anyone else, even someone who knows the address. **Anyone with the whole link can open the page while it lasts.**
+- You pick how long it lasts (30 minutes to a day). It ends then, when you press **Stop** (`agentmgr share --stop <id>`), or when Agent Manager stops. Only you can make or stop one, and Agent Manager's own port is never shared.
 
 ## Talk: a conversation with an agent, out loud
 

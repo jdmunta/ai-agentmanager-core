@@ -280,7 +280,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   manager.proof = new Proof({ manager, store, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.vault = new Vault({ log: (m) => console.log(`[agentmgr] ${m}`) });
-  const shares = new Shares({ config, log: (m) => console.log(`[agentmgr] ${m}`) });
+  const shares = new Shares({ config, log: (m) => console.log(`[agentmgr] ${m}`), pidFile: path.join(paths.home, 'share-tunnels.json') });
   const slackbot = new Slackbot({ manager, log: (m) => console.log(`[agentmgr] ${m}`) });
   // Cloud runs (cloud.js): gh with what it needs on stdin (the token), never on a command line.
   const runIn = (cmd, args, { cwd, input, timeout = 120_000 } = {}) =>

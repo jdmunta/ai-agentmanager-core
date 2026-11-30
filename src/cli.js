@@ -2120,7 +2120,7 @@ export async function main(argv) {
 
   program
     .command('share')
-    .description("A public link to one of an agent's pages (Cloudflare quick tunnel), for a set time; list or stop links")
+    .description("A public link to one of an agent's pages (Tailscale Funnel, else a Cloudflare quick tunnel), for a set time; list or stop links")
     .argument('[agent]', 'the agent (omit to list the links)')
     .argument('[port]', 'the port to share (default: the first its session or lane listens on)')
     .option('--for <minutes>', '30, 120, 480 or 1440', '120')
