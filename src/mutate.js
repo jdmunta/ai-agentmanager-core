@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { briefDir } from './brief.js';
 import { changesThings } from './proof.js';
+import { run as runCmd } from './git.js';
 
 export const MAX_BREAKS = 8;
 const JOURNAL = 'mutant.json';
@@ -222,6 +223,50 @@ export function putBack(j) {
   return true;
 }
 
+/** The files a diff touches: [{ file, status: 'added' | 'deleted' | 'changed' }]. */
+export function diffFiles(diff) {
+  const out = [];
+  let cur = null;
+  for (const l of String(diff ?? '').split('\n')) {
+    const h = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/.exec(l);
+    if (h) {
+      cur = { file: h[2], status: 'changed' };
+      out.push(cur);
+    } else if (cur && l.startsWith('new file mode')) cur.status = 'added';
+    else if (cur && l.startsWith('deleted file mode')) cur.status = 'deleted';
+  }
+  return out;
+}
+
+/**
+ * Without the change: its code as it was before (the files it added gone), its tests as it left
+ * them. → { tests, code } (paths), or { why } when there is nothing to run that way.
+ */
+export function withoutPlan(files) {
+  const tests = files.filter((f) => TEST_FILE.test(f.file) && f.status !== 'deleted').map((f) => f.file);
+  const code = files.filter((f) => SOURCE.test(f.file) && !TEST_FILE.test(f.file));
+  if (!tests.length) return { why: 'it changed no tests' };
+  if (!code.length) return { why: 'it changed only tests' };
+  return { tests, code };
+}
+
+/** Put the change back after a run without it. True when every file is the agent's again. */
+export function putBackChange(j) {
+  for (const f of j.files) {
+    let now = null;
+    try {
+      now = fs.readFileSync(f.path, 'utf8');
+    } catch {}
+    if (now !== f.undone) continue; // changed meanwhile, by someone else: theirs
+    if (f.original === null) fs.rmSync(f.path, { force: true });
+    else {
+      fs.mkdirSync(path.dirname(f.path), { recursive: true });
+      fs.writeFileSync(f.path, f.original);
+    }
+  }
+  return true;
+}
+
 export const breakCounts = (breaks = []) => ({
   tried: breaks.filter((b) => b.status !== 'skipped').length,
   caught: breaks.filter((b) => b.status === 'caught').length,
@@ -234,8 +279,17 @@ export function breaksLine(m) {
   if (!m) return '';
   if (m.baseline && !m.baseline.ok) return 'the tests fail before anything is changed';
   const c = breakCounts(m.breaks);
-  if (!c.tried) return 'no line of the change could be broken in a small way';
-  return `${c.caught} of ${c.tried} break${c.tried === 1 ? '' : 's'} caught by its tests`;
+  const w = m.without?.status === 'missed' ? '; its tests pass without the change too' : m.without?.status === 'caught' ? '; its tests fail without the change' : '';
+  if (!c.tried) return `no line of the change could be broken in a small way${w}`;
+  return `${c.caught} of ${c.tried} break${c.tried === 1 ? '' : 's'} caught by its tests${w}`;
+}
+
+/** The run without the change, in words: whether the tests it changed need the change to pass. */
+export function withoutLine(w) {
+  if (!w) return '';
+  if (w.status === 'caught') return `Without the change (its code as before, its ${w.tests.length === 1 ? 'test' : 'tests'} kept), the tests fail: they test it`;
+  if (w.status === 'missed') return `Without the change (its code as before, its ${w.tests.length === 1 ? 'test' : 'tests'} kept), the tests still pass: they don't test what it changed`;
+  return `Not run without the change: ${w.why}`;
 }
 
 /** The lines the review scorecard is given (facts the app measured). */
@@ -243,9 +297,11 @@ export function breakFacts(m) {
   if (!m || m.stale) return [];
   if (m.baseline && !m.baseline.ok) return [`the tests, run by the app at the person's request (${m.commands.join(' && ')}): they fail before anything is changed`];
   const c = breakCounts(m.breaks);
-  if (!c.tried) return [];
+  const w = ['caught', 'missed'].includes(m.without?.status) ? [`the app ran the tests (${m.commands.join(' && ')}) with the change's code undone and its tests kept (${m.without.tests.join(', ')}): they ${m.without.status === 'caught' ? 'failed, so they test the change' : "still passed, so they don't test what it changed"}`] : [];
+  if (!c.tried) return w;
   const missed = m.breaks.filter((b) => b.status === 'missed');
   return [
+    ...w,
     `the app broke ${c.tried} changed line${c.tried === 1 ? '' : 's'} one at a time and ran the tests (${m.commands.join(' && ')}): ${c.caught} caught, ${c.missed} not noticed${missed.length ? ` (${missed.map((b) => `${b.file}:${b.line} ${b.from} became ${b.to}`).join('; ')})` : ''}`,
   ];
 }
@@ -253,8 +309,12 @@ export function breakFacts(m) {
 /** What to send the agent about the breaks its tests did not notice. */
 export function breaksMessage(m) {
   const missed = (m?.breaks ?? []).filter((b) => b.status === 'missed');
-  if (!missed.length) return null;
+  const without = m?.without?.status === 'missed'
+    ? `I also put your code back as it was before your change, kept your tests (${m.without.tests.join(', ')}), and ran them: they still passed. So they don't test what you changed. Write a test that fails without your change and passes with it.`
+    : null;
+  if (!missed.length) return without;
   return [
+    ...(without ? [without, ''] : []),
     `I broke lines of your change one at a time and ran your tests (${m.commands.join(' && ')}). They still passed with these ${missed.length === 1 ? 'break' : 'breaks'}, so nothing checks ${missed.length === 1 ? 'this line' : 'these lines'}:`,
     ...missed.map((b) => `- ${b.file}:${b.line}: \`${b.from}\` became \`${b.to}\` in \`${clip(b.before, 160)}\``),
     'The lines are back as you wrote them. For each one, add or strengthen a test that fails when the line is wrong, or tell me why no test should cover it (for example the two versions behave the same). Do not change the code just to make this pass.',
@@ -270,6 +330,7 @@ export function breaksMarkdown(view) {
   const mark = { caught: '✅ caught', missed: '❌ not noticed', skipped: '➖ not tried' };
   for (const b of m.breaks) out.push(`- ${mark[b.status]} · ${b.file}:${b.line} · \`${b.from}\` became \`${b.to}\`${b.status === 'caught' && b.stopped ? ' (the tests did not finish)' : ''}${b.status === 'skipped' ? ` (${b.why})` : ''}`, `  \`${clip(b.before, 160)}\``);
   if (!m.breaks.length) out.push('No line of the change could be broken in a small way.');
+  if (m.without) out.push('', `${{ caught: '✅', missed: '❌' }[m.without.status] ?? '➖'} ${withoutLine(m.without)}.`);
   out.push('', breaksLine(m) + (m.stale ? ' (before the latest changes)' : ''));
   if (m.restored === false) out.push('', 'The folder is not as it was before the run: look at its changes.');
   return out.join('\n');
@@ -300,11 +361,13 @@ export class Mutate {
       } catch {
         continue;
       }
+      const what = j.files ? `its change (${j.files.length} file${j.files.length === 1 ? '' : 's'})` : `${j.path}:${j.line}`;
       try {
-        putBack(j);
-        this.log(`test the tests: ${a.name}: put back ${j.path}:${j.line} after a stop`);
+        if (j.files) putBackChange(j);
+        else putBack(j);
+        this.log(`test the tests: ${a.name}: put back ${what} after a stop`);
       } catch (e) {
-        this.log(`test the tests: ${a.name}: could not put back ${j.path}:${j.line}: ${e.message}`);
+        this.log(`test the tests: ${a.name}: could not put back ${what}: ${e.message}`);
         continue;
       }
       fs.rmSync(file, { force: true });
@@ -388,6 +451,7 @@ export class Mutate {
       // A break that hangs the tests is caught; it need not take the full time to say so.
       const each = Math.min(this.timeoutMs, Math.max(20_000, out.baseline.ms * 4));
       const started = Date.now();
+      out.without = await this.without(agent, commands, before.diff, each, read);
       const until = started + this.budgetMs;
       for (const b of picked) {
         const file = path.join(agent.workdir, b.file);
@@ -420,6 +484,44 @@ export class Mutate {
     }
     out.at = new Date().toISOString();
     return out;
+  }
+
+  /**
+   * The tests without the change: its code as it was where it started (files it added gone, ones
+   * it deleted back), its tests kept, then everything put back. Tests that still pass don't test it.
+   */
+  async without(agent, commands, diff, timeoutMs, read) {
+    const plan = withoutPlan(diffFiles(diff));
+    if (plan.why) return { status: 'skipped', why: plan.why, tests: [] };
+    const sha = agent.baseRef?.split(' @ ')[1];
+    if (!sha) return { status: 'skipped', why: 'where it started is not known', tests: plan.tests };
+    const files = [];
+    for (const f of plan.code) {
+      let undone = null;
+      if (f.status !== 'added') {
+        undone = await runCmd('git', ['show', `${sha}:${f.file}`], { cwd: agent.workdir, trim: false }).catch(() => null);
+        if (undone === null) return { status: 'skipped', why: `${f.file} as it was could not be read`, tests: plan.tests };
+      }
+      files.push({ path: path.join(agent.workdir, f.file), original: read(f.file), undone });
+    }
+    const j = { files };
+    fs.mkdirSync(path.dirname(this.journal(agent.id)), { recursive: true });
+    fs.writeFileSync(this.journal(agent.id), JSON.stringify(j));
+    let r;
+    try {
+      for (const f of files) {
+        if (f.undone === null) fs.rmSync(f.path, { force: true });
+        else {
+          fs.mkdirSync(path.dirname(f.path), { recursive: true });
+          fs.writeFileSync(f.path, f.undone);
+        }
+      }
+      r = await this.tests(agent, commands, timeoutMs);
+    } finally {
+      putBackChange(j);
+      fs.rmSync(this.journal(agent.id), { force: true });
+    }
+    return { status: r.ok ? 'missed' : 'caught', tests: plan.tests, files: files.length, ms: r.ms, ...(r.ok ? {} : { by: r.command, code: r.code, tail: lastLines(r.tail, 6, 500) }) };
   }
 
   /** Break the changed lines one at a time and run the tests. The person's call. */

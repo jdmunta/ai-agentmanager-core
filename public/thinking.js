@@ -15,6 +15,11 @@ export function initDesign({ api, esc, ago, toast, md, projects }) {
   let typed = 0; // ms of writing since the last save: active while you type, up to a minute after each key
   let lastKey = 0;
   let dirty = false;
+  let answers = []; // your decisions on this project not in the design yet (src/decisions.js)
+  const YOURS = new Set(['answer', 'tradeoff', 'manual']);
+  const lineFor = (d) => `- ${d.title.replace(/\s+/g, ' ').replace(/[?.:]+$/, '')}: ${d.decision.replace(/\s+/g, ' ')}`.slice(0, 300);
+  // Already in the design: its words are there (as added from here, or written by you).
+  const inDesign = (d, text) => text.includes(d.decision.replace(/\s+/g, ' ').slice(0, 60));
 
   const render = () => {
     const list = projects();
@@ -33,6 +38,7 @@ export function initDesign({ api, esc, ago, toast, md, projects }) {
           ${p ? `<section class="design-proposal"><h3>Work this change asks for</h3>${p.pending ? '<p class="hint">Working out the work… (the rules-based list below until then)</p>' : `<p class="hint">${p.by === 'ai' ? 'Proposed by AI from what you changed.' : 'One item per line you added to Parts, Constraints or Decisions.'}</p>`}
             ${p.items.length ? `<ul>${p.items.map((it, i) => `<li><label class="check"><input type="checkbox" data-pick="${i}" checked> <b>${esc(it.title)}</b></label><p class="hint">${esc(it.intent)}</p></li>`).join('')}</ul><div class="dialog-actions"><button type="button" class="small primary" data-design="take">Add to the backlog</button><button type="button" class="small" data-design="drop">Not now</button></div>` : '<p class="hint">Nothing to do for this change.</p><button type="button" class="small" data-design="drop">OK</button>'}</section>` : ''}
           <section class="design-critique"><h3>Critique</h3>${doc.critique ? `<div class="md">${md(doc.critique.markdown)}</div><p class="hint">${esc(ago(doc.critique.at))}${doc.critique.version !== doc.updatedAt ? ' · on an earlier version' : ''}</p>` : '<p class="hint">Risks, alternatives not considered, open questions and contradictions, from a sparring partner: <b>Critique</b>.</p>'}</section>
+          ${answers.length ? `<section class="design-answers"><h3>From your answers</h3><p class="hint">What you decided for this project's agents. Add one to Decisions and every agent follows it from then on.</p><ul>${answers.map((d) => `<li><span>${esc(d.title)}: <b>${esc(d.decision)}</b> <span class="hint">${esc(ago(d.at))}${d.agentName ? ` · ${esc(d.agentName)}` : ''}</span></span> <button type="button" class="small" data-add-decision="${esc(d.id)}">Add to Decisions</button></li>`).join('')}</ul></section>` : ''}
           ${doc.parts?.length ? `<section><h3>Parts</h3><ul class="design-parts">${doc.parts.map((x) => `<li><b>${esc(x.name)}</b>${x.code.length ? ` <code>${esc(x.code.join(' '))}</code>` : ''}${x.uses.length ? ` <span class="hint">uses ${esc(x.uses.join(', '))}</span>` : ''}${x.never.length ? ` <span class="hint">never ${esc(x.never.join(', '))}</span>` : ''}</li>`).join('')}</ul><p class="hint">With <code>Code:</code> paths, agents' changes are checked against <code>Uses:</code> and <code>Never uses:</code>.</p></section>` : ''}
           ${doc.history?.length ? `<details><summary>Earlier versions (${doc.history.length})</summary><ul class="design-versions">${doc.history.map((v) => `<li><button type="button" class="link" data-version="${v.i}">${esc(new Date(v.at).toLocaleString())}</button></li>`).join('')}</ul></details>` : ''}
         </div>
@@ -43,6 +49,9 @@ export function initDesign({ api, esc, ago, toast, md, projects }) {
   const load = async (shortcut) => {
     sc = shortcut;
     doc = sc ? await api('GET', `/systems/${encodeURIComponent(sc)}`) : null;
+    const all = doc ? ((await api('GET', `/decisions?project=${encodeURIComponent(doc.key)}`).catch(() => null))?.items ?? []) : [];
+    const text = doc?.markdown ?? '';
+    answers = all.filter((d) => YOURS.has(d.kind) && !d.superseded && d.decision && !inDesign(d, text)).slice(0, 8);
     typed = 0;
     dirty = false;
     render();
@@ -73,6 +82,26 @@ export function initDesign({ api, esc, ago, toast, md, projects }) {
       if (act === 'close') {
         if (dirty) return confirmLeave();
         return dialog.close();
+      }
+      const add = e.target.closest('[data-add-decision]')?.dataset.addDecision;
+      if (add) {
+        const d = answers.find((x) => x.id === add);
+        const ta = f.markdown;
+        const line = lineFor(d);
+        // At the end of ## Decisions (made when there is none).
+        const m = /^##\s*Decisions\s*$/im.exec(ta.value);
+        if (!m) ta.value = `${ta.value.replace(/\s*$/, '')}\n\n## Decisions\n${line}\n`;
+        else {
+          const rest = ta.value.slice(m.index + m[0].length);
+          const next = /^##\s/m.exec(rest);
+          const at = m.index + m[0].length + (next ? next.index : rest.length);
+          const before = ta.value.slice(0, at).replace(/\s*$/, '');
+          ta.value = `${before}\n${line}\n${next ? `\n${ta.value.slice(at)}` : ''}`;
+        }
+        answers = answers.filter((x) => x.id !== add);
+        dirty = true;
+        e.target.closest('li')?.remove();
+        return toast('Added to Decisions: Save to make it part of the design', 4000);
       }
       if (ver !== undefined) {
         const v = await api('GET', `/systems/${encodeURIComponent(sc)}/versions/${ver}`);

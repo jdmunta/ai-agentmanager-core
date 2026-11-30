@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { NO_REPO, projectOf } from './manager.js';
 import { memoryKey } from './memory.js';
+import { correctionSource, repeatedCorrections, same, topic } from './corrections.js';
 import { run } from './git.js';
 import { ghBin } from './tracker.js';
 import { SECRETS } from './secrets.js';
@@ -436,8 +437,8 @@ export class Standards {
   removeLesson(key, id) {
     const r = this.repo(key);
     const l = this.lesson(key, id);
-    // One that came from a pull request stays dismissed, so it is not proposed again.
-    if (l.source?.url) l.state = 'dismissed';
+    // One that came from a pull request or your corrections stays dismissed, so it is not proposed again.
+    if (l.source?.url || l.source?.key) l.state = 'dismissed';
     else r.lessons.splice(r.lessons.indexOf(l), 1);
     this.saved();
     return { ok: true };
@@ -447,6 +448,7 @@ export class Standards {
   async draft(key, id) {
     const l = this.lesson(key, id);
     if (!l.source) throw err(400, 'This lesson did not come from a pull request');
+    if (l.source.kind === 'correction') return this.draftCorrection(key, l);
     const agent = this.store.get(l.source.agentId) ?? this.agentsOf(key)[0];
     if (!agent) throw err(409, 'No agent of this repository is left to ask a model with: write the lesson yourself');
     let pr = null;
@@ -469,8 +471,72 @@ export class Standards {
     return l;
   }
 
+  /** A model's wording for a lesson from your corrections: one rule from what you kept saying. */
+  async draftCorrection(key, l) {
+    const agent = this.store.get(l.source.agentId) ?? this.agentsOf(key)[0];
+    if (!agent) throw err(409, 'No agent of this repository is left to ask a model with: write the lesson yourself');
+    const prompt = [
+      'Write one lesson for AI coding agents working in a repository, from corrections the person gave several agents there.',
+      'Reply with the lesson alone: one imperative sentence of at most 200 characters that says what the person kept asking for, so no agent needs telling again. Keep their meaning; do not add to it.',
+      '',
+      `<repository>${this.repo(key)?.name ?? key}</repository>`,
+      '<corrections>',
+      ...(l.source.examples ?? []).map((e) => `- ${e.text.replace(/\s+/g, ' ')}`),
+      '</corrections>',
+    ].join('\n');
+    const said = clip(await this.manager.oneShot(agent, prompt, { ...this.manager.writerFor(agent), timeoutMs: 120_000 }), 600);
+    const reply = /^(["'`])[\s\S]*\1$/.test(said) ? said.slice(1, -1).trim() : said;
+    if (!reply) throw err(422, 'The model gave no wording: write the lesson yourself');
+    l.text = reply.slice(0, 300);
+    this.saved();
+    return l;
+  }
+
+  /**
+   * Propose a lesson for a correction you have given two or more agents of a repository (once
+   * each; one you dismissed, or that reads like a lesson already there, is not proposed again).
+   * `manager.corrections(agent)`: what you told it after its request, [{ text, at }].
+   */
+  scanCorrections() {
+    if (typeof this.manager.corrections !== 'function' || this.config.standards?.corrections === false) return 0;
+    const byKey = new Map();
+    for (const a of this.store.list()) {
+      const key = this.keyOf(a);
+      if (!key) continue;
+      let said = [];
+      try {
+        said = this.manager.corrections(a);
+      } catch {}
+      if (!said.length) continue;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(...said.map((x) => ({ agentId: a.id, agentName: a.name, text: x.text, at: x.at })));
+    }
+    let changed = 0;
+    for (const [key, items] of byKey) {
+      const r = this.repo(key);
+      const known = (r?.lessons ?? []).flatMap((l) => [l.text, ...(l.source?.examples ?? []).map((e) => e.text)]).filter(Boolean);
+      for (const g of repeatedCorrections(items)) {
+        const mine = r?.lessons.find((l) => l.source?.kind === 'correction' && (l.source.key === g.key || g.examples.some((e) => (l.source.examples ?? []).some((x) => x.text === e.text))));
+        if (mine) {
+          // Told again since: the proposal shows it, until it is worded.
+          if (mine.state === 'proposed' && mine.source.examples?.length !== Math.min(8, g.examples.length)) {
+            mine.source = { ...correctionSource(g), key: mine.source.key };
+            changed++;
+          }
+          continue;
+        }
+        if (g.examples.some((e) => known.some((t) => same(topic(e.text), topic(t))))) continue; // a lesson says it already
+        this.ensure(key).lessons.push({ id: crypto.randomBytes(4).toString('hex'), text: g.text, state: 'proposed', source: correctionSource(g), at: now() });
+        changed++;
+      }
+    }
+    if (changed) this.store.save();
+    return changed;
+  }
+
   /** Propose a lesson for each merged pull request that had a problem (once each); drop untouched ones that turned out fine. */
   scan() {
+    this.scanCorrections();
     if (!this.quality) return 0;
     const st = this.state;
     let changed = 0;

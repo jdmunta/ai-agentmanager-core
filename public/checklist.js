@@ -130,6 +130,7 @@ function measured(key, a, { fence = null, trace = null, skills = null, evidence 
     if (m && !m.baseline?.ok) return contra('Its tests failed when the app ran them');
     const missed = (m?.breaks ?? []).filter((x) => x.status === 'missed');
     const caught = (m?.breaks ?? []).filter((x) => x.status === 'caught').length;
+    if (m?.without?.status === 'missed') return contra("Its tests still pass with its code changes undone: they don't test what it changed");
     if (missed.length) return contra(`${missed.length} of ${plural(missed.length + caught, 'deliberate break')} went unnoticed by its tests: ${clip(missed.slice(0, 3).map((x) => `${x.file}:${x.line}`).join(', '))}`);
     if (caught) return backs(`Its tests caught all ${plural(caught, 'deliberate break')}`);
     const t = bar('tests');

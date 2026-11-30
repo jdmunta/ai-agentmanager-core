@@ -617,7 +617,7 @@ export async function main(argv) {
 
   program
     .command('test-tests')
-    .description("Test an agent's tests: break the lines it changed one at a time (=== becomes !==, && becomes ||, a number goes up by one), run the tests on each, and put the line back. A break the tests still pass on is a line nothing checks. Without --run it shows the last run (exit 1 when a break went unnoticed).")
+    .description("Test an agent's tests: break the lines it changed one at a time (=== becomes !==, && becomes ||, a number goes up by one), run the tests on each, and put the line back. A break the tests still pass on is a line nothing checks. It also runs them with the change's code undone and its tests kept: tests that still pass don't test the change. Without --run it shows the last run (exit 1 when something went unnoticed).")
     .argument('<agent>')
     .option('--run', "break the changed lines and run the tests now, in the agent's folder")
     .option('-c, --command <command>', 'the command that runs the tests (default: the passing commands the agent recorded in its proof)')
@@ -639,9 +639,9 @@ export async function main(argv) {
         console.log((await api('GET', `/agents/${a.id}/breaks?format=md`)).markdown);
         if (!v.last) console.log(dim(v.commands.length ? `\nRun it: agentmgr test-tests ${a.id} --run   (tests: ${v.commands.join(' && ')})` : `\nThe agent recorded no passing test command. Run it with yours: agentmgr test-tests ${a.id} --run -c "npm test"`));
         else if (opts.send) console.log(green('\nSent to the agent.'));
-        else if (v.last.missed && !v.last.stale) console.log(dim(`\nTell the agent: agentmgr test-tests ${a.id} --send`));
+        else if ((v.last.missed || v.last.without?.status === 'missed') && !v.last.stale) console.log(dim(`\nTell the agent: agentmgr test-tests ${a.id} --send`));
       }
-      if (v.last && !v.last.stale && (v.last.missed || !v.last.baseline.ok)) process.exitCode = 1;
+      if (v.last && !v.last.stale && (v.last.missed || v.last.without?.status === 'missed' || !v.last.baseline.ok)) process.exitCode = 1;
     });
 
   program

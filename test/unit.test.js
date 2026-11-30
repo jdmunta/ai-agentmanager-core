@@ -2723,6 +2723,101 @@ test('track record: what was said at the merge against what held, and the level 
   au.close?.();
 });
 
+test('corrections: what reads as one, grouped by what it is about, proposed only when two agents were told', async () => {
+  const c = await import('../src/corrections.js');
+  for (const t of ["Don't use axios, use fetch", 'never commit to main', 'Always add a test first', 'No, the button goes on the right', 'use dayjs instead of moment', 'Avoid default exports here']) assert.ok(c.isCorrection(t), t);
+  for (const t of ['Looks good, carry on', 'Add a dark mode', "don't", '/compact', 'x'.repeat(500) + " don't"]) assert.ok(!c.isCorrection(t), t);
+  const items = [
+    { agentId: 'a', agentName: 'one', text: "Don't use axios here, use fetch instead.", at: '2026-11-01' },
+    { agentId: 'a', agentName: 'one', text: 'Use fetch, not axios!', at: '2026-11-02' },
+    { agentId: 'b', agentName: 'two', text: 'No, never use axios in this repo: use fetch', at: '2026-11-03' },
+    { agentId: 'c', agentName: 'three', text: 'Always run the linter before you commit', at: '2026-11-04' },
+    { agentId: 'c', agentName: 'three', text: 'Always run the linter before committing', at: '2026-11-05' },
+  ];
+  const g = c.repeatedCorrections(items);
+  assert.equal(g.length, 1, 'the linter was told to one agent only, twice');
+  assert.deepEqual([g[0].agents.map((a) => a.id), g[0].examples.length, g[0].text], [['a', 'b'], 3, 'Use fetch, not axios!']);
+  const src = c.correctionSource(g[0]);
+  assert.deepEqual([src.kind, src.title, src.key], ['correction', 'You told 2 agents much the same thing', g[0].key]);
+  assert.equal(c.repeatedCorrections(items).at(0).key, g[0].key, 'the same key each time');
+  assert.equal(c.said('  Run   THE tests '), c.said('run the tests'));
+  // Said differently by a real person: the same thing in more words.
+  assert.ok(c.same(c.topic("Don't put magic numbers inline: always use a named constant for the discount and its threshold."), c.topic('Never use magic numbers inline, use a named constant instead (for the unit price too).')));
+  assert.ok(!c.same(c.topic("Don't use axios, use fetch"), c.topic('Never commit straight to main')));
+});
+
+test('test the tests: the tests run once without the change (its code as before, its tests kept), then everything put back', async () => {
+  const mu = await import('../src/mutate.js');
+  const { execFileSync } = await import('node:child_process');
+  assert.deepEqual(mu.diffFiles(['diff --git a/a.js b/a.js', 'new file mode 100644', 'diff --git a/b.js b/b.js', '--- a/b.js', 'diff --git a/c.js b/c.js', 'deleted file mode 100644'].join('\n')), [{ file: 'a.js', status: 'added' }, { file: 'b.js', status: 'changed' }, { file: 'c.js', status: 'deleted' }]);
+  assert.deepEqual(mu.withoutPlan([{ file: 'a.js', status: 'changed' }]), { why: 'it changed no tests' });
+  assert.deepEqual(mu.withoutPlan([{ file: 'a.test.js', status: 'added' }]), { why: 'it changed only tests' });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-without-'));
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  fs.writeFileSync(path.join(dir, 'calc.js'), 'export const price = (n) => n * 5;\n');
+  fs.writeFileSync(path.join(dir, 'old.js'), 'export const old = 1;\n');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  const sha = git('rev-parse', 'HEAD');
+  // The agent's change: a discount in calc.js, a new helper, old.js deleted, and a test.
+  const after = 'export const price = (n) => (n >= 10 ? n * 4 : n * 5);\n';
+  fs.writeFileSync(path.join(dir, 'calc.js'), after);
+  fs.writeFileSync(path.join(dir, 'round.js'), 'export const round = (x) => Math.round(x);\n');
+  fs.rmSync(path.join(dir, 'old.js'));
+  fs.writeFileSync(path.join(dir, 'calc.test.js'), 'price(10) === 40\n');
+  const diff = () => execFileSync('git', ['diff', sha], { cwd: dir, encoding: 'utf8' }) + ['diff --git a/round.js b/round.js', 'new file mode 100644', '--- /dev/null', '+++ b/round.js', '@@ -0,0 +1 @@', '+export const round = (x) => Math.round(x);', 'diff --git a/calc.test.js b/calc.test.js', 'new file mode 100644', '--- /dev/null', '+++ b/calc.test.js', '@@ -0,0 +1 @@', '+price(10) === 40'].join('\n');
+  const agent = { id: 'wo1', name: 'calc', workdir: dir, baseRef: `main @ ${sha}` };
+  const manager = { mustGet: () => agent, patch: (id, f) => Object.assign(agent, f), changed() {}, runtimes: new Map(), inputAt: new Map(), tell() {}, proof: { read: () => [{ command: 't', exit: 0 }] } };
+  const seen = [];
+  // The "tests": they need the discount (when `checks` says so), and see the files as they are.
+  let checks = true;
+  const run = async () => {
+    const c = fs.readFileSync(path.join(dir, 'calc.js'), 'utf8');
+    seen.push({ calc: c === after ? 'changed' : 'as before', round: fs.existsSync(path.join(dir, 'round.js')), old: fs.existsSync(path.join(dir, 'old.js')), test: fs.existsSync(path.join(dir, 'calc.test.js')) });
+    const ok = !checks || c.includes('n >= 10');
+    return { ok, code: ok ? 0 : 1, ms: 2, tail: ok ? 'ok' : 'expected 40, got 50' };
+  };
+  const notes = (id) => path.join(dir, '.notes', id);
+  const m = new mu.Mutate({ dir: notes, manager, store: { get: () => agent, list: () => [agent] }, run, changes: async () => ({ diff: diff(), diffHash: 'h' }) });
+  let v = await m.start('wo1');
+  assert.deepEqual(seen[1], { calc: 'as before', round: false, old: true, test: true }, 'its code as before, its test kept');
+  assert.deepEqual([v.last.without.status, v.last.without.tests, v.last.without.files], ['caught', ['calc.test.js'], 3]);
+  assert.equal(fs.readFileSync(path.join(dir, 'calc.js'), 'utf8'), after, 'everything put back');
+  assert.ok(fs.existsSync(path.join(dir, 'round.js')) && !fs.existsSync(path.join(dir, 'old.js')));
+  assert.equal(fs.existsSync(path.join(notes('wo1'), 'mutant.json')), false);
+  assert.match(v.line, /; its tests fail without the change$/);
+  assert.match(mu.breaksMarkdown(v), /✅ Without the change \(its code as before, its test kept\), the tests fail: they test it\./);
+
+  // Tests that pass either way don't test the change: said, for the scorecard and to the agent.
+  checks = false;
+  v = await m.start('wo1');
+  assert.equal(v.last.without.status, 'missed');
+  assert.match(v.line, /its tests pass without the change too/);
+  assert.match(mu.breakFacts(agent.breaks).join('\n'), /with the change's code undone and its tests kept \(calc\.test\.js\): they still passed, so they don't test what it changed/);
+  assert.match(mu.breaksMessage(agent.breaks), /^I also put your code back as it was before your change, kept your tests \(calc\.test\.js\)[\s\S]*Write a test that fails without your change and passes with it\.\n\nI broke lines of your change/, 'with the breaks not noticed after it');
+
+  // No base commit known: not run, and why.
+  agent.baseRef = null;
+  v = await m.start('wo1');
+  assert.deepEqual([v.last.without.status, v.last.without.why], ['skipped', 'where it started is not known']);
+
+  // A daemon that stopped halfway puts the change back when it starts; a file edited since is left alone.
+  const j = { files: [{ path: path.join(dir, 'calc.js'), original: after, undone: 'export const price = (n) => n * 5;\n' }, { path: path.join(dir, 'round.js'), original: 'R\n', undone: null }, { path: path.join(dir, 'old.js'), original: null, undone: 'export const old = 1;\n' }] };
+  fs.writeFileSync(path.join(dir, 'calc.js'), j.files[0].undone);
+  fs.rmSync(path.join(dir, 'round.js'));
+  fs.writeFileSync(path.join(dir, 'old.js'), 'edited by someone\n');
+  fs.mkdirSync(notes('wo1'), { recursive: true });
+  fs.writeFileSync(path.join(notes('wo1'), 'mutant.json'), JSON.stringify(j));
+  m.recover();
+  assert.equal(fs.readFileSync(path.join(dir, 'calc.js'), 'utf8'), after);
+  assert.equal(fs.readFileSync(path.join(dir, 'round.js'), 'utf8'), 'R\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'old.js'), 'utf8'), 'edited by someone\n', 'theirs');
+  assert.equal(fs.existsSync(path.join(notes('wo1'), 'mutant.json')), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('test the tests: changed lines broken one at a time, put back, counted, the scorecard told, the agent told', async () => {
   const mu = await import('../src/mutate.js');
   const { proofRows } = await import('../public/proof.js');

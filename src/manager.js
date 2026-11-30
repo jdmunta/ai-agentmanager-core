@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import { ownStatusLine } from './trust.js';
 import { statusLineScript, usageFile } from './usage.js';
 import { leanScript } from './lean.js';
+import { asksOf } from './timeline.js';
+import { isCorrection, said as saidKey } from './corrections.js';
 import { laneEnv, laneOf, lanePrompt, laneSettings, nextLane } from './lanes.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -4655,6 +4657,12 @@ export class AgentManager extends EventEmitter {
     const agent = this.mustGet(ref);
     text = String(text ?? '').trim();
     if (!text) throw Object.assign(new Error('Message is empty'), { status: 400 });
+    // What the app says to agents is not yours: kept apart from your corrections (corrections.js).
+    if (source !== 'user') {
+      const kept = (this.store.data.appSaid ??= []);
+      kept.push(saidKey(text));
+      if (kept.length > 1000) kept.splice(0, kept.length - 1000);
+    }
     this.plugins.check('agent.message', { agent: this.auditView(agent), text, source });
     this.plugins.emit('agent.message', { agent: this.auditView(agent), text, source });
     if (!this.outbox.has(agent.id)) this.outbox.set(agent.id, []);
@@ -5282,6 +5290,21 @@ export class AgentManager extends EventEmitter {
     rt.attention = null;
     console.log(`[agentmgr] ${agent.id}: trusted its folder ${real} when Claude Code asked`);
     return true;
+  }
+
+  /**
+   * What you told the agent after its request that reads as a correction ("don't…", "always…",
+   * "use X instead"), from its Claude Code sessions: [{ text, at }]. Messages the app sent it are
+   * not yours and are left out.
+   */
+  corrections(agent) {
+    if (engineOf(agent).id !== 'claude' || !agent.workdir) return [];
+    const app = new Set(this.store.data.appSaid ?? []);
+    const intent = String(agent.intent ?? '').trim();
+    return (agent.sessions ?? [])
+      .flatMap((s) => asksOf(transcriptPath(agent.workdir, s.id)))
+      .filter((a) => a.text.trim() !== intent && !app.has(saidKey(a.text)) && isCorrection(a.text))
+      .map((a) => ({ text: a.text.trim(), at: a.at }));
   }
 
   /** A permission prompt for a call one of the repo's allowed rules covers is answered yes by itself. */

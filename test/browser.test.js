@@ -2646,11 +2646,18 @@ test('the new screens: a secret asked for in the inbox, Secrets, Cloud runs, Sha
   // The first project the page knows.
   const sc = await js(`document.querySelector('.design-dialog [name=project]').options[1]?.value ?? null`);
   if (sc) {
+    // A decision of yours on the project, offered for the design's Decisions.
+    const d = await api('POST', '/decisions', { project: sc, title: 'Which database?', decision: 'SQLite until we have two servers' });
     await js(`(() => { const s = document.querySelector('.design-dialog [name=project]'); s.value = ${JSON.stringify(sc)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(`/## Parts/.test(document.querySelector('.design-dialog [name=markdown]')?.value ?? '')`, 'the outline');
+    await until(`/SQLite until we have two servers/.test(document.querySelector('.design-dialog .design-answers')?.textContent ?? '')`, 'your answer offered');
+    await js(`document.querySelector('.design-dialog [data-add-decision]').click()`);
+    assert.match(await js(`document.querySelector('.design-dialog [name=markdown]').value`), /## Decisions\n- A decision, and why \(what was given up for it\)\.\n- Which database: SQLite until we have two servers\n$/, 'at the end of Decisions');
     await js(`document.querySelector('.design-dialog [data-design="save"]').click()`);
     await until(`/Saved/.test(document.querySelector('.design-dialog .design-edit .hint')?.textContent ?? '')`, 'saved');
-    assert.match((await api('GET', `/systems/${sc}`)).markdown, /## Parts/);
+    assert.match((await api('GET', `/systems/${sc}`)).markdown, /## Parts[\s\S]*- Which database: SQLite until we have two servers/);
+    await until(`!document.querySelector('.design-dialog .design-answers')`, 'in the design now: no longer offered');
+    await api('DELETE', `/decisions/${encodeURIComponent(d.id)}`);
   }
   await js(`document.querySelector('.design-dialog [data-design="close"]').click()`);
   await api('DELETE', '/vault/PAY_KEY');
