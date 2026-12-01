@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.102.0 (2026-11-30)
+
+- **Find in a terminal:** **Find** in the terminal's bar (⌘F in it on a Mac, Ctrl+Shift+F elsewhere; under **⋯** on a phone) searches everything the agent wrote, ignoring case. The newest match comes first, highlighted and scrolled to; **↑** or Enter goes to the ones before it, **↓** or Shift+Enter to the next, Esc closes. A line the terminal wrapped is searched as one.
+- **↓ Latest:** scrolled up in a session, one tap goes back to the newest output.
+- **Pinch to zoom, on a phone or tablet:** pinch the terminal to make its text larger or smaller. It is the same setting as **Terminal text** in the menu, kept on the device.
+
 ## 1.101.1 (2026-11-30)
 
 - **Tables copied from a terminal paste as tables:** copy a table from an agent's session, a shell or a split-screen terminal (Claude Code's boxed tables, or markdown `| a | b |`) and paste it into an email or a document (Mail, Gmail, Google Docs, Word): it arrives with its rows and columns, the first row as the header. A cell wrapped over two lines is put back together. The plain text is copied as before, for a terminal or an editor; a copy without a table is unchanged.

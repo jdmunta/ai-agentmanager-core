@@ -524,6 +524,21 @@ test('in the terminal, what the agent waits on is answered by its own words, and
   assert.equal(await js(`document.querySelector('#term-wrap').classList.contains('bar-open')`), true);
   await js(`document.querySelector('#term-more').click()`);
   assert.equal(await js(`document.querySelector('#term-wrap').classList.contains('bar-open')`), false);
+
+  // Find: every place, the newest first; going to an old one shows ↓ Latest, which comes back down.
+  await until(`(document.querySelector('#terminal .xterm-rows')?.textContent ?? '').includes('Ran the command')`, 'the command ran');
+  const find = (q) => js(`(() => { const i = document.querySelector('#term-find input'); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input')); return document.querySelector('#term-find .term-find-n').textContent; })()`);
+  await js(`document.querySelector('#term-find-open').click()`);
+  assert.equal(await js(`!document.querySelector('#term-find').hidden && document.activeElement === document.querySelector('#term-find input')`), true, 'the find bar, ready to type in');
+  const [at, of] = (await find('ran THE command')).split(' of ').map(Number);
+  assert.ok(of >= 90 && at === of, `the newest of them all: ${at} of ${of}`);
+  assert.equal(await find('nowhere-to-be-found'), 'None');
+  assert.match(await find('fake-claude ready'), /^1 of 1$/);
+  await until(`!document.querySelector('#term-latest').hidden`, '↓ Latest, scrolled up to it');
+  await js(`document.querySelector('#term-find input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  assert.equal(await js(`document.querySelector('#term-find').hidden`), true, 'Esc closes it');
+  await js(`document.querySelector('#term-latest').click()`);
+  assert.equal(await js(`document.querySelector('#term-latest').hidden`), true, 'back at the newest');
   await js(`document.querySelector('#term-close').click()`);
   for (const a of [x, y]) await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
   assert.deepEqual(errors, [], 'no errors on the page');

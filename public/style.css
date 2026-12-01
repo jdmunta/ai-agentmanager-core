@@ -606,6 +606,15 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 #term-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; color: #8b93a7; }
 .term-bar > .term-tabs { flex-shrink: 0; max-width: 70%; }
 .terminal { flex: 1; padding: 6px 8px; min-height: 0; position: relative; }
+/* Find in the terminal (termfind.js), over its top right (on a phone, over the bar); ↓ Latest over its
+   bottom right, when scrolled up. */
+.term-find { position: absolute; top: 6px; right: 14px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }
+.term-find[hidden], .term-latest[hidden] { display: none; }
+.term-find input { width: 180px; padding: 4px 8px; border: 1px solid #30363d; border-radius: 6px; background: #0f1117; color: #c9d1d9; }
+.term-find-n { min-width: 4.5em; color: #8b93a7; font-size: 12px; text-align: center; white-space: nowrap; }
+.term-find .ghost { color: #c9d1d9; padding: 2px 8px; }
+.term-latest { position: absolute; right: 18px; bottom: 12px; z-index: 6; padding: 6px 14px; border: 0; border-radius: 16px; background: var(--accent); color: var(--accent-text); font-size: 13px; box-shadow: 0 3px 10px rgba(0, 0, 0, .4); cursor: pointer; }
+.term-wrap.coding #term-find-open, .term-wrap.browsing #term-find-open, .term-wrap.coding .term-find, .term-wrap.browsing .term-find { display: none; }
 /* Shown at another view's size, the font much smaller for it (groups.js): say so, and how to end it. */
 .terminal.shrunk::after, .gterm.shrunk::after { content: 'Small to match another window or group showing this session · click here to fit it'; position: absolute; top: 6px; right: 14px; z-index: 5; padding: 3px 9px; border-radius: 6px; font-size: 12px; background: var(--accent); color: var(--accent-text); pointer-events: none; opacity: 0.92; }
 /* Browser tabs replace the terminal in the panel. */
@@ -779,8 +788,12 @@ button.head-close.head-close { font-size: 0; min-width: 30px; }
   .term-bar > .spacer { display: none; }
   .term-more { display: inline-flex; font-size: 18px; line-height: 1; padding: 2px 12px; }
   .term-bar > .term-agent { order: 0; } .term-bar > .term-next { order: 1; } .term-bar > .term-more { order: 2; } .term-bar > #term-close { order: 3; }
-  .term-bar > .term-tabs { order: 4; } .term-bar > #term-attach { order: 5; } .term-bar > #term-fit { order: 6; }
-  .term-wrap:not(.bar-open) .term-bar > .term-tabs, .term-wrap:not(.bar-open) #term-attach, .term-wrap:not(.bar-open) #term-fit { display: none; }
+  .term-bar > .term-tabs { order: 4; } .term-bar > #term-attach { order: 5; } .term-bar > #term-fit { order: 6; } .term-bar > #term-find-open { order: 7; }
+  .term-wrap:not(.bar-open) .term-bar > .term-tabs, .term-wrap:not(.bar-open) #term-attach, .term-wrap:not(.bar-open) #term-fit, .term-wrap:not(.bar-open) #term-find-open { display: none; }
+  /* The find bar across the top, its input big enough that the phone doesn't zoom in on it. */
+  .detail.with-term .term-main { position: static; }
+  .detail.with-term .term-find { top: env(safe-area-inset-top); left: 0; right: 0; border: 0; border-bottom: 1px solid #30363d; border-radius: 0; box-shadow: none; padding: 6px 8px; }
+  .term-find input { flex: 1; min-width: 0; width: auto; font-size: 16px; }
   .term-wrap.bar-open .term-more { background: #262c38; }
   .wide-label { display: none; }
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
@@ -1323,7 +1336,7 @@ form.dropping { outline: 2px dashed var(--accent, #6b8cff); outline-offset: 4px;
 
 /* Split view: the terminal (or a browser tab, or Code) on the left, a pane on the right. */
 .term-split { flex: 1; display: flex; min-height: 0; min-width: 0; }
-.term-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.term-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .split-pane { flex: none; width: 0; }
 .split-pane::after { top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
 .split-pane[hidden], .side-pane[hidden] { display: none !important; }

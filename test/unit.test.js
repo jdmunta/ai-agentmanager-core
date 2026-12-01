@@ -10175,3 +10175,24 @@ test('a table copied from the terminal: rows and columns for an email or a docum
   // No table: nothing extra on the clipboard, and a lone line between bars isn't one.
   assert.equal(tableHtml('npm test\n  ✓ 12 passing\n| just one |'), null);
 });
+
+test('find in a terminal: every place a word is, ignoring case, a wrapped line searched as one', async () => {
+  const { matchesIn } = await import('../public/termfind.js');
+  const rows = [
+    { text: 'Error: build failed', wrapped: false },
+    { text: 'ok', wrapped: false },
+    // "connection refused" wrapped at 10 columns.
+    { text: 'connection', wrapped: false },
+    { text: ' refused', wrapped: true },
+    { text: 'error again, ERROR', wrapped: false },
+  ];
+  assert.deepEqual(matchesIn(rows, 20, 'error'), [
+    { row: 0, col: 0, len: 5 },
+    { row: 4, col: 0, len: 5 },
+    { row: 4, col: 13, len: 5 },
+  ]);
+  assert.deepEqual(matchesIn(rows, 10, 'ion ref'), [{ row: 2, col: 7, len: 7 }]);
+  assert.deepEqual(matchesIn(rows, 10, 'refused'), [{ row: 3, col: 1, len: 7 }]);
+  assert.deepEqual(matchesIn(rows, 20, ''), []);
+  assert.deepEqual(matchesIn(rows, 20, 'missing'), []);
+});

@@ -181,18 +181,28 @@
             <button id="term-attach" class="ghost small" title="Attach files or images (you can also drop or paste them into the terminal)">📎 Attach</button>
             <input type="file" id="term-file" multiple hidden>
             <button id="term-fit" class="ghost small" title="Refit the terminal to the panel">Fit</button>
+            <button id="term-find-open" class="ghost small" title="Find in what the agent wrote (Cmd+F in the terminal on a Mac, Ctrl+Shift+F elsewhere)">Find</button>
             <button id="term-split-btn" class="ghost small desk-only" title="Split: the terminal on the left, and Code, Docs (diagrams), Changes or Debug on the right">◫ Split</button>
             <button id="group-split" class="ghost small desk-only" title="Split the screen: a group to the right for another agent's session, as in VS Code (Cmd+\ on a Mac, or Ctrl+Shift+\; add Shift on a Mac, or Alt, to split down). Or drag an agent from the list onto the right or bottom edge">⊞ Split screen</button>
             <button id="term-max" class="ghost small desk-only" title="Expand to fill the window (Ctrl+Shift+E)">⤢ Expand</button>
             <button id="term-full" class="ghost small desk-only" title="Full screen (Esc to leave)">⛶ Full screen</button>
             <button id="term-next" class="ghost small term-next" hidden title="The next agent waiting for you (or swipe across its name)"></button>
-            <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach and Fit">⋯</button>
+            <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach, Fit and Find">⋯</button>
             <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide<span class="wide-label"> terminal</span></button>
           </div>
           <div id="signin-bar" class="signin-bar" hidden></div>
           <div class="term-split" id="term-split">
             <div class="term-main" id="term-main">
-            <div id="terminal" class="terminal"></div>
+            <form id="term-find" class="term-find" role="search" hidden autocomplete="off">
+              <input type="search" placeholder="Find" aria-label="Find in the terminal" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
+              <span class="term-find-n" aria-live="polite"></span>
+              <button type="button" class="ghost small" data-find="prev" title="The one before (Enter)" aria-label="Previous">↑</button>
+              <button type="button" class="ghost small" data-find="next" title="The next (Shift+Enter)" aria-label="Next">↓</button>
+              <button type="button" class="ghost small" data-find="close" title="Close (Esc)" aria-label="Close">✕</button>
+            </form>
+            <div id="terminal" class="terminal">
+              <button type="button" id="term-latest" class="term-latest" hidden title="Back to the newest output">↓ Latest</button>
+            </div>
             <div id="code" class="code"></div>
             <div id="browser" class="browser">
               <form id="browser-bar" class="browser-bar" autocomplete="off">
