@@ -185,7 +185,9 @@
             <button id="group-split" class="ghost small desk-only" title="Split the screen: a group to the right for another agent's session, as in VS Code (Cmd+\ on a Mac, or Ctrl+Shift+\; add Shift on a Mac, or Alt, to split down). Or drag an agent from the list onto the right or bottom edge">⊞ Split screen</button>
             <button id="term-max" class="ghost small desk-only" title="Expand to fill the window (Ctrl+Shift+E)">⤢ Expand</button>
             <button id="term-full" class="ghost small desk-only" title="Full screen (Esc to leave)">⛶ Full screen</button>
-            <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide terminal</button>
+            <button id="term-next" class="ghost small term-next" hidden title="The next agent waiting for you (or swipe across its name)"></button>
+            <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach and Fit">⋯</button>
+            <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide<span class="wide-label"> terminal</span></button>
           </div>
           <div id="signin-bar" class="signin-bar" hidden></div>
           <div class="term-split" id="term-split">
@@ -257,6 +259,7 @@
             <button data-key="3">3</button>
             <button data-key="4">4</button>
           </div>
+          <div class="term-answers" id="term-answers" hidden></div>
           <form class="compose" id="compose" autocomplete="off">
             <button type="button" id="keys-toggle" class="keys-toggle" aria-pressed="true" title="Show or hide the keys (Copy, Paste, Esc, arrows…)" aria-label="Show or hide the keys">Keys</button>
             <textarea id="compose-text" rows="1" placeholder="Reply to the agent…" enterkeyhint="send"></textarea>

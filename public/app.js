@@ -1437,6 +1437,7 @@ function renderList() {
   if (dragging) return void (listStale = true);
   const waiting = [...agents.values()].filter((a) => a.runtime.attention).length;
   document.title = waiting ? `(${waiting}) AI Agent Manager` : 'AI Agent Manager';
+  syncNextWaiting();
   // "@cc" shows one project; any other text also matches shortcuts.
   const at = filterText.startsWith('@') ? filterText.slice(1) : null;
   renderProjectPicker([...agents.values()]);
@@ -3371,6 +3372,8 @@ const term = {
     // The agent's own session tab is named after its engine (Codex, Muse Code, …).
     $('.term-tab[data-kind="claude"]').textContent = ENGINE_LABEL[a?.engine] ?? 'Claude';
     sidePane?.follow(this.agentId);
+    renderAnswers(a, this.kind);
+    syncNextWaiting();
     const nums = new Set(a?.runtime.shells ?? []);
     if (isShell(this.kind)) nums.add(shellNum(this.kind));
     $('#shell-tabs').innerHTML = [...nums]
@@ -5547,6 +5550,94 @@ try {
   showKeys(localStorage.getItem('agentmgr.keys') !== 'hidden');
 } catch {}
 $('#keys-toggle').addEventListener('mousedown', (e) => e.preventDefault());
+// What the agent waits on (a permission, a menu), answered from above the reply box with its own
+// words, as in the inbox: the same choices read from its screen. Gone once it moves on.
+function renderAnswers(a, kind) {
+  const box = $('#term-answers');
+  const p = a?.runtime.attention && kind === 'claude' ? a.runtime.prompt : null;
+  const choices = p?.choices ?? [];
+  const html = choices.length
+    ? `<div class="term-q">${p.tool ? toolLine(p.tool) : esc(p.question || a.runtime.attention)}</div>${choices
+        .map((c) => `<button type="button" class="${c.key === '1' || c.key === 'trust' ? 'primary' : ''}" data-answer-key="${esc(c.key)}"${c.hint ? ` title="${esc(c.hint)}"` : ''}>${esc(c.label)}</button>`)
+        .join('')}${choices.some((c) => c.key === 'esc') ? '' : '<button type="button" data-answer-key="esc" title="Escape">Esc</button>'}`
+    : '';
+  // Drawn again only when it changed, so a tap isn't lost to a redraw.
+  if (box.dataset.html !== html) {
+    box.dataset.html = html;
+    box.innerHTML = html;
+  }
+  // One just answered ({ id, html }) stays away until the agent moves on, though an update may
+  // still show it.
+  if (box.answered && (box.answered.id !== a?.id || box.answered.html !== html)) box.answered = null;
+  box.hidden = !html || Boolean(box.answered);
+}
+$('#term-answers').addEventListener('mousedown', (e) => e.preventDefault());
+$('#term-answers').addEventListener('click', (e) => {
+  const key = e.target.closest('[data-answer-key]')?.dataset.answerKey;
+  const id = term.agentId;
+  if (!key || !id) return;
+  $('#term-answers').hidden = true;
+  $('#term-answers').answered = { id, html: $('#term-answers').dataset.html };
+  api('POST', `/agents/${id}/prompt-key`, { key }).catch((err) => {
+    $('#term-answers').answered = null;
+    toast(`Not sent: ${err.message}`, 6000);
+    renderAnswers(agents.get(id), term.kind);
+  });
+});
+
+// On a phone the terminal's bar is one row: ⋯ shows the tabs, Attach and Fit for a moment.
+$('#term-more').addEventListener('click', () => {
+  const open = $('#term-wrap').classList.toggle('bar-open');
+  $('#term-more').setAttribute('aria-expanded', String(open));
+});
+$('.term-bar').addEventListener('click', (e) => {
+  if (!e.target.closest('.term-tab, #term-attach, #term-fit') || !$('#term-wrap').classList.contains('bar-open')) return;
+  setTimeout(() => {
+    $('#term-wrap').classList.remove('bar-open');
+    $('#term-more').setAttribute('aria-expanded', 'false');
+  });
+});
+
+// The next agent waiting for you, without going back to the list: in the order of the list, after
+// the one shown. A swipe across the bar (not its tabs) goes to the next or the one before.
+function waitingAfter(id) {
+  const ids = listedIds();
+  const waiting = ids.filter((x) => x !== id && agents.get(x)?.runtime.attention);
+  const at = ids.indexOf(id);
+  return waiting.find((x) => ids.indexOf(x) > at) ?? waiting[0] ?? null;
+}
+function syncNextWaiting() {
+  const btn = $('#term-next');
+  if (!btn) return;
+  const n = [...agents.values()].filter((a) => a.id !== term.agentId && a.runtime.attention).length;
+  btn.hidden = !term.agentId || !n;
+  btn.textContent = `${n} waiting ›`;
+}
+function showAgent(id) {
+  select(id);
+  term.open(id);
+}
+$('#term-next').addEventListener('click', () => {
+  const id = waitingAfter(term.agentId);
+  if (id) showAgent(id);
+});
+{
+  let start = null;
+  $('.term-bar').addEventListener('touchstart', (e) => (start = e.touches.length === 1 && !e.target.closest('.term-tabs') ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null), { passive: true });
+  $('.term-bar').addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    if (!start || !t || !term.agentId) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) < 60 || Math.abs(dy) > 40) return;
+    const ids = listedIds();
+    const i = ids.indexOf(term.agentId);
+    if (ids.length < 2 || i < 0) return;
+    showAgent(ids[(i + (dx < 0 ? 1 : -1) + ids.length) % ids.length]);
+  });
+}
+
 $('#keys-toggle').addEventListener('click', () => {
   const on = $('#term-wrap').classList.contains('keys-hidden');
   showKeys(on);
