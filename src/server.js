@@ -757,8 +757,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     next();
   });
 
-  // `closing` while shutting down: it still answers until every agent is closed, then exits.
-  api.get('/health', wrap(() => ({ ok: true, pid: process.pid, home: paths.home, claudeBin: config.claudeBin, closing })));
+  // `closing` while shutting down: it still answers until every agent is closed, then exits;
+  // `closingStep` says what it is doing (a restart that waits shows it).
+  api.get('/health', wrap(() => ({ ok: true, pid: process.pid, home: paths.home, claudeBin: config.claudeBin, closing, closingStep })));
   // GitHub's state and background jobs that failed, for the chip by the connection light (health.js).
   api.get('/background', wrap(() => healthView()));
   api.get('/agents', wrap(() => manager.list()));
@@ -1347,7 +1348,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/waiting/dismiss', wrap((req) => manager.dismissWaiting(req.params.id)));
   api.post('/agents/:id/review', wrap((req) => manager.requestReview(req.params.id, { force: true })));
   api.post('/agents/:id/review/ack', wrap((req) => manager.ackReview(req.params.id, req.body?.action)));
-  api.get('/about', wrap(() => about({ port, config: { home: paths.home, claudeBin: config.claudeBin } })));
+  api.get('/about', wrap(() => ({ ...about({ port, config: { home: paths.home, claudeBin: config.claudeBin } }), closing: closing ? closingStep : null })));
   api.get('/about/latest', wrap(() => latestRelease()));
   api.get('/history', wrap(() => historyView()));
   api.get('/me', wrap(async (req) => ({ ...(await identity()), remote: Boolean(req.remote) })));
@@ -2692,9 +2693,25 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }
 
   let closing = false;
+  let closingStep = null;
+  // However a step hangs (an agent that never exits, a network call), the daemon is gone within this
+  // time: what it holds is saved first, so its agents resume after.
+  const SHUTDOWN_CAP_MS = Number(process.env.AGENTMGR_SHUTDOWN_CAP_MS) || 60_000;
   async function shutdown(reason, by = null) {
     if (closing) return;
     closing = true;
+    closingStep = 'stopping its services';
+    const started = Date.now();
+    setTimeout(() => {
+      console.error(`[agentmgr] shutdown stuck ${closingStep} after ${Math.round((Date.now() - started) / 1000)} s; saving and exiting`);
+      try {
+        manager.store.saveNow();
+      } catch {}
+      try {
+        if (fs.readFileSync(paths.pid, 'utf8').trim() === String(process.pid)) fs.unlinkSync(paths.pid);
+      } catch {}
+      process.exit(0);
+    }, SHUTDOWN_CAP_MS);
     recordHistory({ kind: 'stop', why: reason.startsWith('SIG') ? 'signal' : reason, ...(by ? { by } : {}) });
     cleanup.close();
     landing.close();
@@ -2737,9 +2754,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     awake.stop();
     console.log(`[agentmgr] shutting down (${reason}); closing agents so their sessions are saved`);
     builder.stopAll();
+    closingStep = 'closing agents';
     await manager.stopAll({ final: true });
+    closingStep = 'saving';
     await manager.flush().catch((err) => console.error(`[agentmgr] final flush failed: ${err.message}`));
+    closingStep = 'ending shared previews';
     await sharesClosed; // previews posted on pull requests marked as ended
+    closingStep = 'closing remote access';
     try {
       if (fs.readFileSync(paths.pid, 'utf8').trim() === String(process.pid)) fs.unlinkSync(paths.pid);
     } catch {}

@@ -2573,10 +2573,21 @@ export class AgentManager extends EventEmitter {
     if (!rt?.pty) return Promise.resolve(this.view(agent));
     rt.stopping = true;
     return new Promise((resolve) => {
-      const done = rt.pty.onExit(() => {
+      let over = false;
+      const finish = () => {
+        if (over) return;
+        over = true;
         done.dispose();
+        clearTimeout(giveUp);
         resolve(this.view(this.store.get(agent.id) ?? agent));
-      });
+      };
+      const done = rt.pty.onExit(finish);
+      // Killed and still no exit (a process the terminal lost track of): closed as far as this goes,
+      // so a shutdown never waits on it.
+      const giveUp = setTimeout(() => {
+        console.error(`[agentmgr] agent ${agent.id}: no exit after it was killed; treated as closed`);
+        finish();
+      }, timeoutMs + 3000);
       // A container: docker stop (the engine gets SIGTERM inside; the docker command then ends).
       // Otherwise a hangup, as when a terminal closes, unless the engine ends cleanly on another signal.
       if (rt.container) stopContainer(rt.container, 10);

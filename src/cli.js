@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Command, Option } from 'commander';
 import WebSocket from 'ws';
 import { HOST, PORT } from './config.js';
-import { api, BASE, ensureDaemon, health, isRunning, waitForExit } from './client.js';
+import { api, BASE, closingNote, ensureDaemon, health, isRunning, waitOrEnd } from './client.js';
 import { about, latestRelease } from './about.js';
 import { issuesMarkdown } from './issues.js';
 import { designsMarkdown } from './designs.js';
@@ -297,7 +297,8 @@ export async function main(argv) {
       if (h?.closing) {
         // One that is shutting down closes its agents first; start once it has exited.
         console.log(`[agentmgr] waiting for the previous daemon (pid ${h.pid}) to finish shutting down`);
-        if (!(await waitForExit(h.pid))) return console.log(`[agentmgr] the previous daemon (pid ${h.pid}) is still shutting down; not starting`);
+        const gone = await waitOrEnd(h.pid, { onEnd: () => console.log(`[agentmgr] the previous daemon (pid ${h.pid}) is stuck shutting down; stopping it`) });
+        if (!gone) return console.log(`[agentmgr] the previous daemon (pid ${h.pid}) could not be stopped; not starting`);
       }
       // Each line of the daemon's log says when.
       for (const k of ['log', 'warn', 'error']) {
@@ -4135,7 +4136,7 @@ export async function main(argv) {
       if (h) {
         // Hand over to the service-managed daemon; running agents are resumed by it.
         if (!h.closing) await api('POST', '/shutdown', { why: 'service' });
-        await waitForExit(h.pid, { onWait: (s) => console.log(dim(`closing agents… (${s}s)`)) });
+        await waitOrEnd(h.pid, { onWait: (s) => closingNote(s).then((m) => console.log(dim(m))), onEnd: () => console.log(yellow(`The daemon (pid ${h.pid}) has been shutting down for 2 minutes and is stuck; stopping it (its agents were saved and resume)`)) });
       }
       const res = await svc.install();
       for (let i = 0; i < 100 && !(await isRunning()); i++) await new Promise((r) => setTimeout(r, 200));
@@ -4404,9 +4405,11 @@ export async function main(argv) {
         await api('POST', '/shutdown', { why: 'restart', by: process.env.AGENTMGR_RESTART_BY || 'terminal' });
       }
       // Wait for the old process itself to exit: it answers until every agent is closed.
+      // One stuck at it for 2 minutes is stopped: its agents were saved above, and resume.
       if (before?.pid) {
-        const gone = await waitForExit(before.pid, { onWait: (s) => console.log(dim(`closing agents… (${s}s)`)) });
-        if (!gone) throw new Error(`The daemon (pid ${before.pid}) is still shutting down after 5 minutes; check the log`);
+        const h = before;
+        const gone = await waitOrEnd(before.pid, { onWait: (s) => closingNote(s).then((m) => console.log(dim(m))), onEnd: () => console.log(yellow(`The daemon (pid ${h.pid}) has been shutting down for 2 minutes and is stuck; stopping it (its agents were saved and resume)`)) });
+        if (!gone) throw new Error(`The daemon (pid ${before.pid}) is still shutting down and could not be stopped; check the log`);
       }
       const st = await svc.status();
       // The login service starts its own daemon: for another home or port, this one is started here.
@@ -4461,8 +4464,8 @@ export async function main(argv) {
       if (!h) return console.log('Daemon is not running');
       if (!h.closing) await api('POST', '/shutdown', { why: 'shutdown' });
       // It closes every agent before it exits; say stopped only once it has.
-      const gone = await waitForExit(h.pid, { onWait: (s) => console.log(dim(`closing agents… (${s}s)`)) });
-      console.log(gone ? 'Daemon stopped' : yellow(`The daemon (pid ${h.pid}) is still shutting down; check the log`));
+      const gone = await waitOrEnd(h.pid, { onWait: (s) => closingNote(s).then((m) => console.log(dim(m))), onEnd: () => console.log(yellow(`The daemon (pid ${h.pid}) has been shutting down for 2 minutes and is stuck; stopping it (its agents were saved and resume)`)) });
+      console.log(gone ? 'Daemon stopped' : yellow(`The daemon (pid ${h.pid}) is still shutting down and could not be stopped; check the log`));
     });
 
   try {

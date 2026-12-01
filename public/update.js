@@ -44,6 +44,8 @@ export function initUpdate({ api, esc, toast, $ }) {
   let run = null; // { to, from, pid, phase: 'ask' | 'install' | 'restart' | 'failed' | 'late', progress, startedAt, error, manual }
   let ticking = null;
 
+  // Past the time a restart takes even with a stuck old daemon (it is stopped after 2 minutes).
+  const LATE = '<p class="error">The daemon has not come back yet. Run <code>agentmgr restart</code> in a terminal (it stops one stuck shutting down; agents resume), and see <code>~/.agentmanager/daemon.log</code> for what happened.</p>';
   const took = (since) => {
     const s = Math.max(0, Math.round((Date.now() - since) / 1000));
     return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
@@ -75,10 +77,10 @@ export function initUpdate({ api, esc, toast, $ }) {
     body.innerHTML = `<div class="update-bar"><span></span></div>
       <ul class="update-steps">
         ${step(installing ? 'now' : 'done', `Install ${esc(run.to)}${p?.kind === 'git' ? ' (git checkout)' : ' (npm)'}`, installing ? `${took(run.startedAt)}${detail ? ` · ${esc(detail)}` : ''}` : '')}
-        ${step(installing ? '' : 'now', 'Restart the daemon', installing ? 'Agents close and resume on the new version' : `${took(run.restartAt)} · closing agents, starting ${esc(run.to)}, resuming them`)}
+        ${step(installing ? '' : 'now', 'Restart the daemon', installing ? 'Agents close and resume on the new version' : `${took(run.restartAt)} · ${run.closing ? `the old daemon is ${esc(run.closing)}` : `closing agents, starting ${esc(run.to)}, resuming them`}`)}
         ${step('', 'Reload this page')}
       </ul>
-      ${phase === 'late' ? '<p class="error">The daemon has not come back yet. Check <code>~/.agentmanager/daemon.log</code>, or run <code>agentmgr restart</code> in a terminal.</p>' : '<p class="hint">Keep this page open; it reloads by itself. Closing it does not stop the update.</p>'}`;
+      ${phase === 'late' ? LATE : '<p class="hint">Keep this page open; it reloads by itself. Closing it does not stop the update.</p>'}`;
     actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Hide</button>';
   }
 
@@ -99,8 +101,8 @@ export function initUpdate({ api, esc, toast, $ }) {
       return;
     }
     body.innerHTML = `<div class="update-bar"><span></span></div>
-      <p>${esc(took(run.restartAt))} · closing agents, starting again, resuming them</p>
-      ${run.phase === 'late' ? '<p class="error">The daemon has not come back yet. Check <code>~/.agentmanager/daemon.log</code>, or run <code>agentmgr restart</code> in a terminal.</p>' : '<p class="hint">Keep this page open; it reloads by itself.</p>'}`;
+      <p>${esc(took(run.restartAt))} · ${run.closing ? `the old daemon is ${esc(run.closing)}` : 'closing agents, starting again, resuming them'}</p>
+      ${run.phase === 'late' ? LATE : '<p class="hint">Keep this page open; it reloads by itself.</p>'}`;
     actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Hide</button>';
   }
 
@@ -142,13 +144,15 @@ export function initUpdate({ api, esc, toast, $ }) {
           if (p?.step === 'failed') Object.assign(run, { phase: 'failed', error: p.error, manual: p.manual });
           else if (p?.step === 'restart' || (!s.updating && !p)) Object.assign(run, { phase: 'restart', restartAt: Date.now() });
         } else if (run.phase === 'restart' || run.phase === 'late') {
+          if (Date.now() - run.restartAt > 4 * 60_000) run.phase = 'late';
           const a = await api('GET', '/about');
           if (a.daemon.pid !== run.pid) return location.reload();
-          if (Date.now() - run.restartAt > 10 * 60_000) run.phase = 'late';
+          run.closing = a.closing ?? null;
         }
       } catch {
         // No answer: it is restarting.
         if (run.phase === 'install') Object.assign(run, { phase: 'restart', restartAt: Date.now() });
+        if (run) run.closing = null;
       } finally {
         busy = false;
       }

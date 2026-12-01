@@ -2043,7 +2043,7 @@ Agents closed before clean up was turned on count as closed from the first check
 - **What's saved immediately.** Agent records (session IDs, settings, links) are written to `state.json` on every change, fsynced, then atomically replaced. Claude writes each conversation to its own transcript as it goes.
 - **What flush adds.** Each agent's terminal scrollback (restored into the terminal after a restart), session IDs Claude switched to mid-run (`/clear`), and token usage.
 - **When it runs.** Every `flushSec` (30 s), on shutdown, and on demand: **Save now** in the agent list, or `agentmgr flush`.
-- **Restart.** `agentmgr restart` flushes, stops the daemon (closing agents so Claude saves its sessions), and starts it again, through the login service when installed. Agents that were running resume with the same session IDs.
+- **Restart.** `agentmgr restart` flushes, stops the daemon (closing agents so Claude saves its sessions), and starts it again, through the login service when installed. Agents that were running resume with the same session IDs. A restart never hangs on a daemon that can't finish shutting down: the daemon itself saves and exits after a minute however its shutdown is going (the log says which step was stuck), and a restart, `agentmgr shutdown` or a new daemon stops one still at it after two minutes. The update window shows what the old daemon is doing meanwhile.
 
 ## Folder trust
 
