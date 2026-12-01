@@ -6801,6 +6801,70 @@ test('getting started: what is set up, and what this machine is missing', async 
   assert.ok(r.checks.every((c) => ['warn', 'fail'].includes(c.status)));
 });
 
+test('a daemon stuck shutting down is gone within its time limit, says what it is stuck on, and its agents resume', async () => {
+  const { execFile, spawn } = await import('node:child_process');
+  const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-stuck-'));
+  const port2 = await freePort();
+  fs.writeFileSync(path.join(h2, 'config.json'), JSON.stringify({ claudeBin: process.execPath, claudeArgs: [path.join(here, 'fake-claude.js')], judge: { enabled: false }, cleanup: { strategy: 'off' } }));
+  // The agent takes 20 s to close after a hangup (it is killed after 5); the shutdown's limit is 1.5 s.
+  const env = { ...process.env, AGENTMGR_HOME: h2, AGENTMGR_PORT: String(port2), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', CLAUDE_CONFIG_DIR: path.join(h2, 'claude'), FAKE_CLAUDE_LOG: path.join(h2, 'fake.log'), FAKE_CLAUDE_HUP_DELAY_MS: '20000', AGENTMGR_SHUTDOWN_CAP_MS: '1500', AGENTMGR_SERVICE_LABEL: `com.agentmgr.test-${process.pid}` };
+  const bin = path.join(here, '..', 'bin', 'agentmgr.js');
+  const get = async (route) => {
+    try {
+      return await (await fetch(`http://127.0.0.1:${port2}/api${route}`)).json();
+    } catch {
+      return null;
+    }
+  };
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let out = '';
+  const first = spawn(process.execPath, [bin, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  first.stdout.on('data', (d) => (out += d));
+  first.stderr.on('data', (d) => (out += d));
+  let second = null;
+  try {
+    const h = await waitFor(() => get('/health'), 15000, 'daemon');
+    const dir = path.join(h2, 'work');
+    fs.mkdirSync(dir);
+    const made = await fetch(`http://127.0.0.1:${port2}/api/agents`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1' }, body: JSON.stringify({ intent: 'Never closes in time', dir }) }).then((r) => r.json());
+    await waitFor(async () => (await get(`/agents/${made[0].id}`))?.runtime?.running, 15000, 'agent running');
+    await fetch(`http://127.0.0.1:${port2}/api/shutdown`, { method: 'POST', headers: { 'x-agentmgr': '1' } });
+    const during = await waitFor(async () => {
+      const x = await get('/health');
+      return x?.closing ? x : null;
+    }, 5000, 'closing');
+    assert.equal(during.closingStep, 'closing agents');
+    assert.equal((await get('/about'))?.closing, 'closing agents', 'the update page can say it');
+    const started = Date.now();
+    await waitFor(() => !alive(h.pid), 6000, 'the stuck daemon exited at its limit');
+    assert.ok(Date.now() - started < 4000, 'well before the agent would have closed');
+    assert.match(out, /shutdown stuck closing agents after \d+ s; saving and exiting/);
+    assert.ok(!fs.existsSync(path.join(h2, 'daemon.pid')), 'its pid file removed');
+
+    // Started again, the agent resumes: it was saved as one to resume.
+    second = spawn(process.execPath, [bin, 'serve'], { env, stdio: 'ignore' });
+    await waitFor(async () => (await get(`/agents/${made[0].id}`))?.runtime?.running, 20000, 'agent resumed');
+  } finally {
+    first.kill('SIGKILL');
+    second?.kill('SIGKILL');
+    await new Promise((r) => execFile(process.execPath, [bin, 'shutdown'], { env, timeout: 30_000 }, () => r()));
+  }
+
+  // A daemon that never exits (as an older version could hang) is stopped once the wait is over.
+  const { waitOrEnd } = await import('../src/client.js');
+  const stubborn = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+  let ended = false;
+  assert.equal(await waitOrEnd(stubborn.pid, { timeoutMs: 600, onEnd: () => (ended = true) }), true);
+  assert.ok(ended && !alive(stubborn.pid), 'stopped after the wait');
+});
+
 test('restart and serve wait for a daemon that is still closing its agents', async () => {
   const { execFile, spawn } = await import('node:child_process');
   const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-restart-'));

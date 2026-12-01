@@ -63,13 +63,39 @@ export async function waitForExit(pid, { timeoutMs = 300_000, onWait = null } = 
   return true;
 }
 
+/**
+ * Wait for a daemon that is shutting down to exit, and stop one still at it after `timeoutMs`: its
+ * shutdown is stuck (an older version could wait on an agent forever). What it holds was saved when
+ * it began, so its agents resume. Returns true once it is gone.
+ */
+export async function waitOrEnd(pid, { timeoutMs = 120_000, onWait = null, onEnd = null } = {}) {
+  if (await waitForExit(pid, { timeoutMs, onWait })) return true;
+  onEnd?.();
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {}
+  const gone = await waitForExit(pid, { timeoutMs: 10_000 });
+  try {
+    if (gone && fs.readFileSync(paths.pid, 'utf8').trim() === String(pid)) fs.unlinkSync(paths.pid);
+  } catch {}
+  return gone;
+}
+
+/** What a daemon shutting down is doing, for a wait that says so. */
+export function closingNote(s) {
+  return health().then(
+    (h) => `closing agents… (${s}s)${h?.closingStep ? `: ${h.closingStep}` : ''}`,
+    () => `closing agents… (${s}s)`,
+  );
+}
+
 /** Start the daemon in the background if it is not already listening (waiting out one that is shutting down). */
 export async function ensureDaemon({ quiet = false } = {}) {
   const h = await health();
   if (h && !h.closing) return false;
   if (h?.closing) {
     if (!quiet) process.stderr.write(`agentmgr: waiting for the daemon (pid ${h.pid}) to finish shutting down…\n`);
-    if (!(await waitForExit(h.pid))) throw new Error(`The daemon (pid ${h.pid}) is still shutting down; try again in a minute`);
+    if (!(await waitOrEnd(h.pid))) throw new Error(`The daemon (pid ${h.pid}) is still shutting down and could not be stopped; check the log`);
   }
   ensureHome();
   const log = fs.openSync(paths.log, 'a');

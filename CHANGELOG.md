@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.102.1 (2026-11-30)
+
+- **An update or restart no longer hangs on a daemon stuck shutting down:** with many agents open, an older daemon could wait forever on one that never reported closing, and the update window stayed on Restarting. Now each agent's close finishes even then, the daemon saves and exits after a minute however its shutdown is going (the log says which step was stuck), and a restart, `agentmgr shutdown` or a new daemon stops one still at it after two minutes; its agents resume. This also gets an update from an older version past a stuck shutdown, since the restart runs on the new version.
+- **The update window says what the old daemon is doing** (closing agents, saving…), and after four minutes, what to run.
+
 ## 1.102.0 (2026-11-30)
 
 - **Find in a terminal:** **Find** in the terminal's bar (⌘F in it on a Mac, Ctrl+Shift+F elsewhere; under **⋯** on a phone) searches everything the agent wrote, ignoring case. The newest match comes first, highlighted and scrolled to; **↑** or Enter goes to the ones before it, **↓** or Shift+Enter to the next, Esc closes. A line the terminal wrapped is searched as one.
