@@ -6,7 +6,7 @@
 // there), with the group's picker, or by clicking an agent in the list while that group is active.
 // The layout and what each group shows are kept per browser.
 
-import { termFont } from '/termfont.js';
+import { termFont, pinchFont } from '/termfont.js';
 import { touchScroll } from '/touchscroll.js';
 import { richCopy } from '/termcopy.js';
 
@@ -181,6 +181,7 @@ export function initGroups({ $, esc, agents, Terminal, FitAddon, openStream, api
       p.xterm.open(p.el.querySelector('.gterm'));
       richCopy(p.el.querySelector('.gterm'), () => p.xterm?.getSelection());
       touchScroll(p.el.querySelector('.gterm'), p.xterm);
+      pinchFont(p.el.querySelector('.gterm'));
       p.opened = true;
     }
     p.failed = false;

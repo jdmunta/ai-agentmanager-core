@@ -45,7 +45,8 @@ import { initCode } from '/code.js';
 import { initMachine } from '/machine.js';
 import { initWatch } from '/watch.js';
 import { initGroups, followSize, scaleToFit, leadSize, ownFont, newFont, sentSize } from '/groups.js';
-import { termFont } from '/termfont.js';
+import { termFont, pinchFont } from '/termfont.js';
+import { termFind } from '/termfind.js';
 import { initTopNav } from '/topnav.js';
 import { initStandup } from '/standup.js';
 import { initIssues } from '/issues.js';
@@ -3242,6 +3243,28 @@ const term = {
     new ResizeObserver(() => (this.follow ? scaleToFit(this, $('#terminal')) : this.refit())).observe($('#terminal'));
     window.addEventListener('agentmgr-termfont', () => newFont(this, () => this.refit(), $('#terminal')));
     touchScroll($('#terminal'), this.xterm);
+    pinchFont($('#terminal'));
+    // Find (Cmd+F in it on a Mac; Ctrl+Shift+F elsewhere, as Ctrl+F is the agent's), and ↓ Latest
+    // while scrolled up from the newest output.
+    this.find = termFind($('#term-find'), () => this.xterm);
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    this.xterm.attachCustomKeyEventHandler((e) => {
+      const findKey = e.key.toLowerCase() === 'f' && !e.altKey && (mac ? e.metaKey && !e.ctrlKey && !e.shiftKey : e.ctrlKey && e.shiftKey);
+      if (e.type !== 'keydown' || !findKey) return true;
+      e.preventDefault();
+      this.find.open();
+      return false;
+    });
+    const latest = () => {
+      const b = this.xterm.buffer.active;
+      $('#term-latest').hidden = b.viewportY >= b.baseY;
+    };
+    this.xterm.onScroll(latest);
+    this.xterm.onWriteParsed(latest);
+    $('#term-latest').onclick = () => {
+      this.xterm.scrollToBottom();
+      latest();
+    };
   },
 
   send(msg) {
@@ -3285,6 +3308,8 @@ const term = {
     this.shellExited = false;
     ownFont(this);
     this.xterm.reset();
+    if (!$('#term-find').hidden) this.find.close();
+    $('#term-latest').hidden = true;
     this.syncOverlay();
     requestAnimationFrame(() => this.refit());
     this.connect(id, kind);
@@ -3579,6 +3604,7 @@ const term = {
 
 $('#term-close').onclick = () => term.close();
 $('#term-fit').onclick = () => term.refit();
+$('#term-find-open').onclick = () => (term.ensure(), term.find.open());
 
 // ------------------------------------------------------------------ resizing, expanding, full screen
 
@@ -5588,13 +5614,13 @@ $('#term-answers').addEventListener('click', (e) => {
   });
 });
 
-// On a phone the terminal's bar is one row: ⋯ shows the tabs, Attach and Fit for a moment.
+// On a phone the terminal's bar is one row: ⋯ shows the tabs, Attach, Fit and Find for a moment.
 $('#term-more').addEventListener('click', () => {
   const open = $('#term-wrap').classList.toggle('bar-open');
   $('#term-more').setAttribute('aria-expanded', String(open));
 });
 $('.term-bar').addEventListener('click', (e) => {
-  if (!e.target.closest('.term-tab, #term-attach, #term-fit') || !$('#term-wrap').classList.contains('bar-open')) return;
+  if (!e.target.closest('.term-tab, #term-attach, #term-fit, #term-find-open') || !$('#term-wrap').classList.contains('bar-open')) return;
   setTimeout(() => {
     $('#term-wrap').classList.remove('bar-open');
     $('#term-more').setAttribute('aria-expanded', 'false');

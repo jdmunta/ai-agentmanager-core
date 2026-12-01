@@ -290,6 +290,8 @@ export function initMenu({ api, esc, toast, $ }) {
     showFont(setTermFont(step ? termFont() + step : TERM_FONT.base));
   });
   showFont(termFont());
+  // Pinched in a terminal: the menu shows the new size.
+  window.addEventListener('agentmgr-termfont', (e) => showFont(e.detail));
 
   loadMe();
   return { loadMe };
