@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.100.4 (2026-11-30)
+
+- **One ✕ on every dialog:** Share, Cloud, Ready, Thinking and Vault showed two close marks (××) at the top. They show one now, and a test checks every close button.
+
 ## 1.100.3 (2026-11-30)
 
 - **The keyboard stays out of the terminal's way on a phone:** tapping the terminal no longer brings up the keyboard over it, and puts it away if it is up. You write in the reply box, and the key bar has the keys. A keyboard attached to a tablet still types into the terminal.

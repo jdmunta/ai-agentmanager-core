@@ -12,7 +12,7 @@ export function initVault({ api, esc, ago, toast, onChange = () => {} }) {
       <button type="button" class="small" data-vault-rm="${esc(s.name)}">Remove</button>
     </li>`;
     dialog.innerHTML = `<form method="dialog" class="vault-form">
-      <button type="button" class="dialog-x" data-vault-close aria-label="Close" title="Close">×</button>
+      <button type="button" class="dialog-x" data-vault-close aria-label="Close" title="Close"></button>
       <h2>Secrets</h2>
       <p class="hint">Keys and tokens agents asked for by name and you gave. Kept in ${esc(r.kept)}, never in a repository or a chat; an agent reads one only when you allowed it, inside its commands, on this computer.</p>
       ${r.secrets.length ? `<ul class="vault-list">${r.secrets.map(row).join('')}</ul>` : '<p class="hint">None yet. When an agent needs one, it asks in the inbox.</p>'}

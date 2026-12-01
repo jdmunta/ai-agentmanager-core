@@ -25,7 +25,7 @@ export function initDesign({ api, esc, ago, toast, md, projects }) {
     const list = projects();
     const p = doc?.proposal;
     dialog.innerHTML = `<form method="dialog" class="design-form">
-      <button type="button" class="dialog-x" data-design="close" aria-label="Close" title="Close">×</button>
+      <button type="button" class="dialog-x" data-design="close" aria-label="Close" title="Close"></button>
       <h2>System design</h2>
       <p class="hint">Yours to write: the goals, the parts and what each may use, the constraints, the decisions. Every agent of the project follows it, the drift check holds their changes to it, and a change you make here becomes proposed work. AI only challenges it.</p>
       <label>Project <select name="project"><option value="">Choose…</option>${list.map((x) => `<option value="${esc(x.shortcut)}"${x.shortcut === sc ? ' selected' : ''}>${esc(x.name)} (${esc(x.shortcut)})</option>`).join('')}</select></label>

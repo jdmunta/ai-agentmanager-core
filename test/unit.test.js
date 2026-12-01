@@ -10128,3 +10128,14 @@ test('focus: a block holds chores and alerts, keeps judgement, counts thinking t
   assert.equal(f.view().on, false, 'stopped by hand: not started again for the same event');
   assert.throws(() => f.start({ until: '2026-11-30T09:00:00Z' }), /ends in the future/);
 });
+
+test('dialog close buttons are empty: the stylesheet draws their ✕, so text in one would show two', () => {
+  const dir = new URL('../public/', import.meta.url);
+  const found = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!/\.(js|html)$/.test(f)) continue;
+    const text = fs.readFileSync(new URL(f, dir), 'utf8');
+    for (const m of text.matchAll(/<button[^>]*class="(?:dialog-x|head-close)[^"]*"[^>]*>([^<]*)<\/button>/g)) if (m[1].trim()) found.push(`${f}: ${m[1].trim()}`);
+  }
+  assert.deepEqual(found, []);
+});
