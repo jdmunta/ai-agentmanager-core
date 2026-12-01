@@ -2,6 +2,8 @@
 // long-press-select it, and its hidden input rarely gets the paste menu. Copy opens the terminal's
 // recent output as plain text the phone can select (or Copy all); Paste reads the clipboard (the
 // phone asks first) or, where it can't, offers a box to paste into, then sends it as one paste.
+// A table copied either way pastes as a table in an email or a document (termcopy.js).
+import { richCopy, writeRich } from './termcopy.js';
 
 const MAX_LINES = 600;
 
@@ -32,7 +34,7 @@ function sheet(html) {
 
 async function writeClipboard(text) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeRich(text);
     return true;
   } catch {
     // Older browsers, or no permission: copy through a selected text area.
@@ -54,6 +56,7 @@ export function openCopy(xterm, { esc, toast }) {
   // Open at the end, where the latest output is.
   const pre = d.querySelector('.clip-text');
   pre.scrollTop = pre.scrollHeight;
+  richCopy(pre, () => String(getSelection?.() ?? ''));
   d.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-clip]')?.dataset.clip;
     if (act === 'close') d.close();
