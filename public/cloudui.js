@@ -20,7 +20,7 @@ export function initCloud({ api, esc, ago, toast, projects }) {
   const render = () => {
     const list = projects();
     dialog.innerHTML = `<form method="dialog" class="cloud-form">
-      <button type="button" class="dialog-x" data-cloud-close aria-label="Close" title="Close">×</button>
+      <button type="button" class="dialog-x" data-cloud-close aria-label="Close" title="Close"></button>
       <h2>Cloud runs</h2>
       <p class="hint">An agent on GitHub's machines (GitHub Actions), so the work goes on while this computer is off. Its result comes back as a branch and a pull request, with its brief; <b>Continue here</b> starts an agent on it. Runs use the repository's Actions minutes.</p>
       <label>Project <select name="project"><option value="">Choose…</option>${list.map((p) => `<option value="${esc(p.shortcut)}">${esc(p.name)} (${esc(p.shortcut)})</option>`).join('')}</select></label>

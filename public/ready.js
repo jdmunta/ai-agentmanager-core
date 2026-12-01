@@ -17,7 +17,7 @@ export function initReady({ api, esc, ago, toast }) {
   const render = (p) => {
     dialog.innerHTML = `
       <form method="dialog" class="ready-form">
-        <button type="button" class="dialog-x" data-ready-close aria-label="Close" title="Close">×</button>
+        <button type="button" class="dialog-x" data-ready-close aria-label="Close" title="Close"></button>
         <h2>Ready worktrees · ${esc(p.name)}</h2>
         <p class="hint">So its agents start on the work, not on installs. Files your checkout's <code>.worktreeinclude</code> names (gitignore patterns, like <code>.env</code>) are copied into each new worktree when git ignores them, and <code>node_modules</code> is cloned from your checkout when the lockfile matches (copy-on-write: instant, no extra disk).</p>
         <label>Setup command <input name="setup" value="${esc(p.setup ?? '')}" placeholder="npm ci" autocomplete="off" spellcheck="false" data-no-dictate></label>
