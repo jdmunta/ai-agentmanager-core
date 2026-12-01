@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.101.1 (2026-11-30)
+
+- **Tables copied from a terminal paste as tables:** copy a table from an agent's session, a shell or a split-screen terminal (Claude Code's boxed tables, or markdown `| a | b |`) and paste it into an email or a document (Mail, Gmail, Google Docs, Word): it arrives with its rows and columns, the first row as the header. A cell wrapped over two lines is put back together. The plain text is copied as before, for a terminal or an editor; a copy without a table is unchanged.
+- **The same on a phone:** **Copy** in the key bar, with **Copy all** or text selected with your finger.
+
 ## 1.101.0 (2026-11-30)
 
 - **Answers in the agent's own words, on a phone:** when the agent waits on a question (a permission, a menu), its answers show above the reply box (**Yes**, **No**, **Esc**), with what it wants to run, instead of a bare 1–4. They go once answered.

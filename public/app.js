@@ -83,6 +83,7 @@ import { checklistRows } from '/checklist.js';
 import { initColumns } from '/columns.js';
 import { initDock } from '/dock.js';
 import { initUnderstand } from '/understand.js';
+import { richCopy } from '/termcopy.js';
 import { kindHtml, optionsRows, parseKind, parsePaths, parseValue, pathsHtml, privateRow, valueHtml } from '/valuelens.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -3222,6 +3223,8 @@ const term = {
     this.fit = new FitAddon();
     this.xterm.loadAddon(this.fit);
     this.xterm.open($('#terminal'));
+    // A table copied from it pastes as a table in an email or a document (termcopy.js).
+    richCopy($('#terminal'), () => this.xterm?.getSelection());
     // On a phone, tapping the terminal doesn't bring up the keyboard over it (and puts it away if
     // it is up): you write in the reply box below, and the key bar has the keys. A keyboard
     // attached to a tablet still types into it.

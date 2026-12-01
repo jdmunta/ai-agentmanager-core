@@ -8,6 +8,7 @@
 
 import { termFont } from '/termfont.js';
 import { touchScroll } from '/touchscroll.js';
+import { richCopy } from '/termcopy.js';
 
 const SAVED = 'agentmgr.groups';
 const MAX_GROUPS = 6;
@@ -178,6 +179,7 @@ export function initGroups({ $, esc, agents, Terminal, FitAddon, openStream, api
     if (!p.el.isConnected) return;
     if (!p.opened) {
       p.xterm.open(p.el.querySelector('.gterm'));
+      richCopy(p.el.querySelector('.gterm'), () => p.xterm?.getSelection());
       touchScroll(p.el.querySelector('.gterm'), p.xterm);
       p.opened = true;
     }

@@ -10139,3 +10139,39 @@ test('dialog close buttons are empty: the stylesheet draws their ✕, so text in
   }
   assert.deepEqual(found, []);
 });
+
+test('a table copied from the terminal: rows and columns for an email or a document, other lines as they were', async () => {
+  const { tablesIn, tableHtml } = await import('../public/termcopy.js');
+  // As Claude Code draws one, indented, with text around it.
+  const box = [
+    'Coverage by package:',
+    '  ┌──────────────────────────┬───────┬────────┐',
+    '  │ Package                  │ Files │ Tested │',
+    '  ├──────────────────────────┼───────┼────────┤',
+    '  │ cmd/cp-api/v2/cqiagent   │ 2     │ 9      │',
+    '  ├──────────────────────────┼───────┼────────┤',
+    '  │ CQI Agent total          │ 45    │ 230    │',
+    '  └──────────────────────────┴───────┴────────┘',
+    'All <green>.',
+  ].join('\n');
+  const parts = tablesIn(box);
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0].text, 'Coverage by package:');
+  assert.deepEqual(parts[1].head, ['Package', 'Files', 'Tested']);
+  assert.deepEqual(parts[1].rows, [['cmd/cp-api/v2/cqiagent', '2', '9'], ['CQI Agent total', '45', '230']]);
+  const html = tableHtml(box);
+  assert.match(html, /<table[^>]*><thead><tr><th[^>]*>Package<\/th>/);
+  assert.match(html, /<td[^>]*>CQI Agent total<\/td><td[^>]*>45<\/td>/);
+  assert.match(html, /All &lt;green&gt;\./, 'other text escaped');
+
+  // Markdown, no rule between rows; an empty cell kept.
+  const md = tablesIn('| Name | Count |\n|------|------:|\n| a | 1 |\n| b |  |');
+  assert.deepEqual(md, [{ head: ['Name', 'Count'], rows: [['a', '1'], ['b', '']] }]);
+
+  // A long cell wrapped over two lines of one row comes back as one cell.
+  const wrapped = tablesIn(['┌────────┬─────┐', '│ Step   │ Ok  │', '├────────┼─────┤', '│ Build  │ yes │', '│ and    │     │', '│ deploy │     │', '├────────┼─────┤', '│ Test   │ no  │', '└────────┴─────┘'].join('\n'));
+  assert.deepEqual(wrapped[0].rows, [['Build and deploy', 'yes'], ['Test', 'no']]);
+
+  // No table: nothing extra on the clipboard, and a lone line between bars isn't one.
+  assert.equal(tableHtml('npm test\n  ✓ 12 passing\n| just one |'), null);
+});
