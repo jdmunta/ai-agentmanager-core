@@ -3221,6 +3221,10 @@ const term = {
     this.fit = new FitAddon();
     this.xterm.loadAddon(this.fit);
     this.xterm.open($('#terminal'));
+    // On a phone, tapping the terminal doesn't bring up the keyboard over it (and puts it away if
+    // it is up): you write in the reply box below, and the key bar has the keys. A keyboard
+    // attached to a tablet still types into it.
+    if (matchMedia('(pointer: coarse)').matches) this.xterm.textarea?.setAttribute('inputmode', 'none');
     this.xterm.onData((d) => {
       // Replaying the backlog makes xterm answer the color and cursor queries in it again; those
       // answers are stale, and the program would get them as typing.
@@ -5498,7 +5502,7 @@ function growCompose() {
 function aboveKeyboard() {
   const wrap = $('#term-wrap');
   const vv = window.visualViewport;
-  const up = vv && getComputedStyle(wrap).position === 'fixed' && innerHeight - vv.height > 120 && wrap.classList.contains('typing');
+  const up = vv && getComputedStyle(wrap).position === 'fixed' && innerHeight - vv.height > 120;
   wrap.style.height = up ? `${Math.round(vv.height)}px` : '';
   wrap.style.top = up ? `${Math.round(vv.offsetTop)}px` : '';
   wrap.style.bottom = up ? 'auto' : '';
@@ -5515,6 +5519,21 @@ $('#compose-text').addEventListener('blur', () => {
   aboveKeyboard();
   growCompose();
 });
+// A swipe down over the terminal, the keys or the reply box puts the keyboard away (the terminal
+// still scrolls with it), as in Messages. Not in the box's own text, which scrolls by itself.
+{
+  let startY = null;
+  $('#term-wrap').addEventListener('touchstart', (e) => (startY = e.touches.length === 1 && e.target !== $('#compose-text') ? e.touches[0].clientY : null), { passive: true });
+  $('#term-wrap').addEventListener(
+    'touchmove',
+    (e) => {
+      if (startY === null || e.touches[0].clientY - startY < 40) return;
+      startY = null;
+      if (document.activeElement === $('#compose-text')) $('#compose-text').blur();
+    },
+    { passive: true },
+  );
+}
 // Tapping Send keeps the keyboard up (the box keeps focus), so the layout doesn't move under the tap.
 $('#compose-send').addEventListener('mousedown', (e) => e.preventDefault());
 

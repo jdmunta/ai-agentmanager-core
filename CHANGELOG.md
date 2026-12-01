@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.100.3 (2026-11-30)
+
+- **The keyboard stays out of the terminal's way on a phone:** tapping the terminal no longer brings up the keyboard over it, and puts it away if it is up. You write in the reply box, and the key bar has the keys. A keyboard attached to a tablet still types into the terminal.
+- **Swipe down to put the keyboard away:** over the terminal, the key bar or the reply box. The terminal still scrolls with the swipe.
+- **Above the keyboard:** whenever the keyboard is up, the terminal panel is the part of the screen above it, so the agent's output isn't covered.
+
 ## 1.100.2 (2026-11-30)
 
 - **Keys to show or hide:** on a phone, **Keys** at the left of the reply box puts the key bar (Copy, Paste, Esc, arrows…) away for more of the session, and brings it back. The choice is kept on that device.
