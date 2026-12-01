@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.101.0 (2026-11-30)
+
+- **Answers in the agent's own words, on a phone:** when the agent waits on a question (a permission, a menu), its answers show above the reply box (**Yes**, **No**, **Esc**), with what it wants to run, instead of a bare 1–4. They go once answered.
+- **A one-row terminal bar on a phone:** the agent's name, **N waiting ›**, **⋯** (the tabs, Attach and Fit) and **Hide**, so the agent's output gets a few more lines.
+- **The next agent waiting, one tap away:** **N waiting ›** opens the next agent waiting for you, in the list's order, without going back to the list. A swipe across the bar goes to the next agent in the list, or the one before.
+
 ## 1.100.4 (2026-11-30)
 
 - **One ✕ on every dialog:** Share, Cloud, Ready, Thinking and Vault showed two close marks (××) at the top. They show one now, and a test checks every close button.

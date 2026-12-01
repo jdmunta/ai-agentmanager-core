@@ -488,6 +488,47 @@ test("expanded, the terminal bar names the agent whose session it is; it follows
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('in the terminal, what the agent waits on is answered by its own words, and the next agent waiting is one tap away', { skip }, async () => {
+  const made = [];
+  for (const n of [1, 2]) {
+    fs.mkdirSync(path.join(home, `ask${n}`), { recursive: true });
+    made.push(await api('POST', '/agents', { intent: `Check ${n} #ask`, workdir: path.join(home, `ask${n}`) }));
+  }
+  const [x, y] = made.map((m) => (Array.isArray(m) ? m[0] : m));
+  for (let end = Date.now() + 15_000; Date.now() < end; await sleep(150)) {
+    const all = await api('GET', '/agents');
+    if ([x, y].every((a) => all.find((v) => v.id === a.id)?.runtime.prompt?.choices?.length)) break;
+  }
+  const open = async (a) => {
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await until(`[...document.querySelectorAll('#detail-body button')].some((e) => /^(Open terminal|Resume & open terminal)$/.test(e.textContent.trim()))`, `Open terminal of ${a.name}`);
+    await js(`[...document.querySelectorAll('#detail-body button')].find((e) => /^(Open terminal|Resume & open terminal)$/.test(e.textContent.trim())).click()`);
+    await until(`!document.querySelector('#term-wrap').hidden && location.hash.startsWith('#${a.id}/')`, `the terminal of ${a.name}`);
+  };
+  await open(x);
+  await until(`!document.querySelector('#term-answers').hidden`, 'the answers above the reply box', 15_000);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#term-answers button')].map((b) => b.textContent)`), ['Yes', 'No', 'Esc']);
+  assert.match(await js(`document.querySelector('#term-answers .term-q').textContent`), /Wants to run npm test/);
+  await until(`!document.querySelector('#term-next').hidden && document.querySelector('#term-next').textContent === '1 waiting ›'`, 'the other agent waiting');
+
+  await js(`document.querySelector('#term-next').click()`);
+  await until(`location.hash.startsWith('#${y.id}/') && !document.querySelector('#term-answers').hidden`, 'the next agent waiting, with its answers');
+  await js(`document.querySelector('#term-answers [data-answer-key="1"]').click()`);
+  assert.equal(await js(`document.querySelector('#term-answers').hidden`), true, 'gone once answered');
+  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(150)) if (!(await api('GET', '/agents')).find((v) => v.id === y.id)?.runtime.attention) break;
+  assert.equal((await api('GET', '/agents')).find((v) => v.id === y.id)?.runtime.attention ?? null, null, 'the agent took the answer');
+  await until(`document.querySelector('#term-answers').hidden && document.querySelector('#term-next').textContent === '1 waiting ›'`, 'the first one still waiting');
+
+  // ⋯ shows the tabs for a moment.
+  await js(`document.querySelector('#term-more').click()`);
+  assert.equal(await js(`document.querySelector('#term-wrap').classList.contains('bar-open')`), true);
+  await js(`document.querySelector('#term-more').click()`);
+  assert.equal(await js(`document.querySelector('#term-wrap').classList.contains('bar-open')`), false);
+  await js(`document.querySelector('#term-close').click()`);
+  for (const a of [x, y]) await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test("the reply box keeps each agent's unsent text: a reply started for one never goes to another", { skip }, async () => {
   const [a, b] = await api('GET', '/agents');
   assert.ok(b, 'two agents');
