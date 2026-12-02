@@ -615,6 +615,14 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 .term-tab .x { margin-left: 6px; opacity: .55; padding: 0 2px; border-radius: 3px; }
 .term-tab .x:hover { opacity: 1; background: #3a4150; }
 .term-add { opacity: .7; }
+/* Buttons with an icon show only the icon in the terminal's bar, and in the top bar below 1100px; the
+   words are in the tooltip and read out (aria-label). */
+.term-bar .lbl { display: none; }
+@media (max-width: 1100px) {
+  .topbar .lbl, .term-bar .wide-label { display: none; }
+  /* Next to the list column the terminal is narrow: what doesn't fit goes to a second row. */
+  .term-bar { flex-wrap: wrap; row-gap: 6px; }
+}
 .term-drop { position: absolute; inset: 40px 8px 8px; display: flex; align-items: center; justify-content: center; border: 2px dashed #58a6ff; border-radius: 8px; background: rgba(15, 17, 23, .82); color: #c9d1d9; font-size: 15px; pointer-events: none; z-index: 5; }
 #term-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; color: #8b93a7; }
 .term-bar > .term-tabs { flex-shrink: 0; max-width: 70%; }

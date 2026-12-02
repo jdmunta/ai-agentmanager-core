@@ -8,7 +8,8 @@ export function initHold({ api, $, ago, toast }) {
 
   function draw() {
     btn.classList.toggle('on', hold.on);
-    btn.textContent = hold.on ? '▶ Release' : '⏸ Hold';
+    btn.innerHTML = hold.on ? '▶<span class="lbl"> Release</span>' : '⏸<span class="lbl"> Hold</span>';
+    btn.setAttribute('aria-label', hold.on ? 'Release' : 'Hold');
     btn.title = hold.on
       ? 'Release: what was held goes on where it was'
       : 'Hold: nothing starts, lands or is sent for you by itself until you release it (the backlog, the landing train, autopilot, playbooks, triggers, answers for agents). Running agents keep working.';

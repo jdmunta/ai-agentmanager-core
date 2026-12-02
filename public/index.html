@@ -29,12 +29,12 @@
         <span id="conn" class="conn" title="Daemon connection">connecting…</span>
         <button id="bg-chip" class="bg-chip" type="button" hidden></button>
         <button id="usage-chip" class="usage-chip" type="button" hidden></button>
-        <button id="hold-btn" class="hold-btn" type="button" aria-pressed="false">⏸ Hold</button>
+        <button id="hold-btn" class="hold-btn" type="button" aria-pressed="false" aria-label="Hold">⏸<span class="lbl"> Hold</span></button>
         <button id="focus-btn" class="focus-btn" type="button" hidden aria-pressed="false" title="Focus: for a while, only what needs your judgement reaches you; chores and alerts wait for the end" aria-label="Focus">◐</button>
       </div>
       <div class="top-actions">
         <input id="filter" type="search" placeholder="Filter agents" aria-label="Filter agents" />
-        <button id="go-btn" class="go-btn" title="Go to: find a view, an agent or a setting by name (Ctrl+K or ⌘K)" aria-label="Go to a view, an agent or a setting">⌕ Go to</button>
+        <button id="go-btn" class="go-btn" title="Go to: find a view, an agent or a setting by name (Ctrl+K or ⌘K)" aria-label="Go to a view, an agent or a setting">⌕<span class="lbl"> Go to</span></button>
         <nav class="top-nav" id="top-nav" aria-label="Views">
         <span class="nav-group" aria-hidden="true">Work</span>
         <button id="today-btn" title="Today: what needs you, from every list, most pressing first, and why (y)">Today <span id="today-count" class="badge ready"></span></button>
@@ -71,7 +71,7 @@
           <div id="top-more-menu" class="menu" role="menu" hidden></div>
         </div>
         </nav>
-        <button id="new-btn" class="primary">+ New agents</button>
+        <button id="new-btn" class="primary" title="New agents: one, a team or a race" aria-label="New agents">+<span class="lbl"> New agents</span></button>
         <div class="menu-wrap">
           <button id="menu-btn" class="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Settings and preferences">
             <span id="me-avatar" class="avatar" aria-hidden="true">·</span><span id="me-name" class="me-name"></span><span class="burger" aria-hidden="true">☰</span>
@@ -173,20 +173,20 @@
               <button class="term-tab term-add" id="shell-new" title="Open another shell in the agent's folder">+ Shell</button>
               <span id="browser-tabs" class="term-tabs"></span>
               <button class="term-tab term-add" id="browser-new" title="View a page as this machine sees it (a dev server on localhost, or any address), from any device">+ Browser</button>
-              <button class="term-tab term-add" id="preview-open" title="Open what this agent is running (the dev server its session, shells or lane of ports listen on) in a browser tab, from any device">▶ Preview</button>
-              <button class="term-tab term-add" id="talk-open" title="Talk with this agent out loud: ask how it's going, say yes or no to what it waits on, stop it, or tell it what to do">🎙 Talk</button>
-              <button class="term-tab term-add" id="share-open" title="A public link to one of this agent's pages, for a teammate or a client, for a set time">🔗 Share</button>
+              <button class="term-tab term-add" id="preview-open" aria-label="Preview" title="Open what this agent is running (the dev server its session, shells or lane of ports listen on) in a browser tab, from any device">▶<span class="lbl"> Preview</span></button>
+              <button class="term-tab term-add" id="talk-open" aria-label="Talk" title="Talk with this agent out loud: ask how it's going, say yes or no to what it waits on, stop it, or tell it what to do">🎙<span class="lbl"> Talk</span></button>
+              <button class="term-tab term-add" id="share-open" aria-label="Share" title="A public link to one of this agent's pages, for a teammate or a client, for a set time">🔗<span class="lbl"> Share</span></button>
             </div>
             <span id="term-title"></span>
             <span class="spacer"></span>
-            <button id="term-attach" class="ghost small" title="Attach files or images (you can also drop or paste them into the terminal)">📎 Attach</button>
+            <button id="term-attach" aria-label="Attach" class="ghost small" title="Attach files or images (you can also drop or paste them into the terminal)">📎<span class="lbl"> Attach</span></button>
             <input type="file" id="term-file" multiple hidden>
             <button id="term-fit" class="ghost small" title="Refit the terminal to the panel">Fit</button>
-            <button id="term-find-open" class="ghost small" title="Find in what the agent wrote (Cmd+F in the terminal on a Mac, Ctrl+Shift+F elsewhere)">Find</button>
-            <button id="term-split-btn" class="ghost small desk-only" title="Split: the terminal on the left, and Code, Docs (diagrams), Changes or Debug on the right">◫ Split</button>
-            <button id="group-split" class="ghost small desk-only" title="Split the screen: a group to the right for another agent's session, as in VS Code (Cmd+\ on a Mac, or Ctrl+Shift+\; add Shift on a Mac, or Alt, to split down). Or drag an agent from the list onto the right or bottom edge">⊞ Split screen</button>
-            <button id="term-max" class="ghost small desk-only" title="Expand to fill the window (Ctrl+Shift+E)">⤢ Expand</button>
-            <button id="term-full" class="ghost small desk-only" title="Full screen (Esc to leave)">⛶ Full screen</button>
+            <button id="term-find-open" aria-label="Find" class="ghost small" title="Find in what the agent wrote (Cmd+F in the terminal on a Mac, Ctrl+Shift+F elsewhere)">⌕<span class="lbl"> Find</span></button>
+            <button id="term-split-btn" aria-label="Split" class="ghost small desk-only" title="Split: the terminal on the left, and Code, Docs (diagrams), Changes or Debug on the right">◫<span class="lbl"> Split</span></button>
+            <button id="group-split" aria-label="Split screen" class="ghost small desk-only" title="Split the screen: a group to the right for another agent's session, as in VS Code (Cmd+\ on a Mac, or Ctrl+Shift+\; add Shift on a Mac, or Alt, to split down). Or drag an agent from the list onto the right or bottom edge">⊞<span class="lbl"> Split screen</span></button>
+            <button id="term-max" aria-label="Expand" class="ghost small desk-only" title="Expand to fill the window (Ctrl+Shift+E)">⤢<span class="lbl"> Expand</span></button>
+            <button id="term-full" aria-label="Full screen" class="ghost small desk-only" title="Full screen (Esc to leave)">⛶<span class="lbl"> Full screen</span></button>
             <button id="term-next" class="ghost small term-next" hidden title="The next agent waiting for you (or swipe across its name)"></button>
             <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach, Fit and Find">⋯</button>
             <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide<span class="wide-label"> terminal</span></button>

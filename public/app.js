@@ -3739,7 +3739,8 @@ dragHandle($('#split-term'), 'rows', (ev) => {
 function setExpanded(on) {
   document.body.classList.toggle('term-max', on);
   $('#term-max').classList.toggle('on', on);
-  $('#term-max').textContent = on ? '⤡ Restore' : '⤢ Expand';
+  $('#term-max').innerHTML = on ? '⤡<span class="lbl"> Restore</span>' : '⤢<span class="lbl"> Expand</span>';
+  $('#term-max').setAttribute('aria-label', on ? 'Restore' : 'Expand');
   requestAnimationFrame(() => term.refit());
 }
 $('#term-max').onclick = () => setExpanded(!document.body.classList.contains('term-max'));
@@ -3750,7 +3751,8 @@ $('#term-full').onclick = () => {
 document.addEventListener('fullscreenchange', () => {
   const on = document.fullscreenElement === $('#term-wrap');
   $('#term-full').classList.toggle('on', on);
-  $('#term-full').textContent = on ? '⛶ Exit full screen' : '⛶ Full screen';
+  $('#term-full').innerHTML = on ? '⛶<span class="lbl"> Exit full screen</span>' : '⛶<span class="lbl"> Full screen</span>';
+  $('#term-full').setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
   requestAnimationFrame(() => term.refit());
 });
 document.addEventListener('keydown', (e) => {
