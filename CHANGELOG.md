@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.104.0 (2026-12-02)
+
+- **Performance review: your self review for a year, a half or a quarter.** **Work record → Performance review** (`agentmgr my-review`) drafts the sections a review form asks for: accomplishments and contributions, roadblocks and solutions, company values, strengths and development areas, and an overall rating. Your inputs are your own and kept on this computer: your company's values, its rating scale, the emails you commit with, extra folders to look in (such as `~/projects`), and whether to ask GitHub. The facts are your commits on any branch in every repository found, the pull requests you merged and reviewed, and the app's record (what was delivered, blockers and how they were solved, what held up, outcomes). It shows the record sorted into the sections; **Write a first draft** words it with one call on your own engine, each claim citing a pull request or commit, with a suggested level from your scale that you choose. Facts from another computer (a work laptop) come in as a file you export there and add here, counted once; nothing goes over the network. Private work is counted, not described. Nothing is sent.
+
 ## 1.103.1 (2026-12-01)
 
 - **Settings opens right away.** It used to wait for a dozen requests one after another, including a Docker check that could take up to 30 seconds when Docker Desktop is installed but stopped or starting. The requests now run together, the dialog opens when the quick ones are back, and Docker and Start at login fill in after it opens ("Checking Docker…"). The Docker check gives up after 5 seconds ("Docker did not answer within 5 seconds") and its answer is kept for a minute.

@@ -542,6 +542,19 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 .weekly-dialog .spacer { flex: 1 1 0; min-width: 0; }
 #weekly-note { overflow-wrap: anywhere; }
 .weekly-gap { display: inline-block; width: 10px; }
+.sr-inputs { margin: 6px 0 10px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.sr-inputs summary { cursor: pointer; font-weight: 600; }
+.sr-inputs summary .hint { font-weight: 400; margin-left: 6px; }
+.sr-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.sr-form label:not(.check):not(.button-like) { display: flex; flex-direction: column; gap: 3px; }
+.sr-form textarea, .sr-form input:not([type]) { width: 100%; box-sizing: border-box; }
+.sr-form textarea:not([name='folders']) { font: inherit; }
+.sr-form label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.sr-form label.check input { width: auto; flex: none; margin: 0; }
+.sr-others { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border); padding-top: 8px; }
+.sr-others ul { margin: 0; padding-left: 18px; }
+.sr-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sr-row .button-like { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; }
 .weekly-md { max-height: min(62vh, 640px); overflow: auto; overflow-wrap: anywhere; font-size: 14px; }
 .weekly-md table { border-collapse: collapse; margin: 6px 0 10px; }
 .weekly-md th, .weekly-md td { border: 1px solid var(--border); padding: 3px 8px; text-align: left; }

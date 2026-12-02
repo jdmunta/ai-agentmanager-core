@@ -981,6 +981,36 @@
       <div class="dialog-actions"><button type="button" class="small primary" data-weekly="copy" title="As Markdown, to paste into an email, a document or Slack">Copy</button><button type="button" class="small" data-weekly="download">Download</button><button type="button" class="small" data-weekly="save" title="Write it to the reports folder on this computer">Save on this computer</button><span class="spacer"></span><button type="button" class="small" data-weekly="close">Close</button></div>
     </dialog>
 
+    <dialog id="selfreview-dialog" class="update-dialog weekly-dialog selfreview-dialog" aria-label="Performance review">
+
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
+      <div class="issues-head"><h2>Performance review</h2><select id="sr-period" class="inline-select" aria-label="Period"></select></div>
+      <details id="sr-inputs" class="sr-inputs">
+        <summary>Your inputs <span id="sr-inputs-state" class="hint"></span></summary>
+        <form id="sr-form" class="sr-form">
+          <label>Company values <span class="hint">one a line; a description after a colon if you like</span>
+            <textarea name="values" rows="5" placeholder="Customer obsession: we start from the customer and work backwards&#10;Ownership: we act on behalf of the whole company&#10;Raise the bar"></textarea></label>
+          <label>Rating scale <span class="hint">one level a line, best first</span>
+            <textarea name="scale" rows="4" placeholder="Exceeds expectations&#10;Meets expectations&#10;Partially meets expectations&#10;Does not meet expectations"></textarea></label>
+          <label>The emails you commit with <span class="hint">comma separated</span>
+            <input name="emails" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+          <label>More folders to look in <span class="hint">one a line: a repository, or a folder of them, like ~/projects</span>
+            <textarea name="folders" rows="2" placeholder="~/projects" spellcheck="false"></textarea></label>
+          <label class="check"><input type="checkbox" name="github" /> Ask GitHub for the pull requests I merged and reviewed</label>
+          <div class="sr-others">
+            <strong>Other computers</strong>
+            <span class="hint">Export this computer's facts there, and add the file here. Nothing goes over the network.</span>
+            <ul id="sr-others-list"></ul>
+            <div class="sr-row"><button type="button" class="small" data-sr="export">Export this computer's facts</button><label class="small button-like">Add facts from another computer…<input type="file" id="sr-add" accept="application/json,.json" hidden /></label></div>
+          </div>
+          <div class="sr-row"><button class="small primary">Save inputs</button><span id="sr-form-error" class="error" hidden></span></div>
+        </form>
+      </details>
+      <div id="sr-body"></div>
+      <p id="sr-note" class="hint"></p>
+      <div class="dialog-actions"><button type="button" class="small primary" data-sr="draft" title="One call on your own engine words a first draft from the facts; a few minutes">Write a first draft</button><button type="button" class="small" data-sr="copy" title="As Markdown, to paste into the review form">Copy</button><button type="button" class="small" data-sr="download">Download</button><button type="button" class="small" data-sr="save" title="Write it to ~/.agentmanager/self-review on this computer">Save on this computer</button><button type="button" class="small ghost" data-sr="forget" hidden title="Drop the written draft and show the record only">Back to the record</button><span class="spacer"></span><button type="button" class="small" data-sr="close">Close</button></div>
+    </dialog>
+
     <dialog id="worklog-dialog">
 
       <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
@@ -990,6 +1020,7 @@
         <p id="worklog-files" class="hint"></p>
         <div class="dialog-actions">
           <button type="button" id="weekly-open" class="primary" title="One page on a week's work and achievements, written for management">Weekly summary</button>
+          <button type="button" id="selfreview-open" title="A draft of your performance self review for a year, a half or a quarter: from your commits in every repository, GitHub and this record">Performance review</button>
           <button type="button" id="worklog-copy" title="The period's totals and what was merged, fixed and filed, with links, as Markdown for a review or status update">Copy summary</button>
           <button type="button" id="worklog-csv" class="ghost">Download events</button>
           <button type="button" id="worklog-weekly" class="ghost">Download weekly</button>

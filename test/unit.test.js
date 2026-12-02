@@ -10415,3 +10415,104 @@ test('weekly summary: outcomes read after shipping in the period, against their 
   assert.doesNotMatch(md, /Work o3|Work o6/);
   assert.equal(wk.weeklyFacts({ start, events: [], agents: [], t: now }).outcomes, null);
 });
+
+test('performance review: periods, your inputs, git log parsing, facts joined across computers, and the draft checked against your scale and values', async () => {
+  const sr = await import('../src/selfreview.js');
+  // Periods.
+  const y = sr.periodOf('2026');
+  assert.deepEqual([y.key, y.kind, y.label, new Date(y.start).getMonth(), new Date(y.end).getFullYear()], ['2026', 'year', '2026', 0, 2027]);
+  const h = sr.periodOf('2026-h2');
+  assert.deepEqual([h.key, h.label, new Date(h.start).getMonth(), new Date(h.end).getFullYear()], ['2026-H2', 'Second half of 2026', 6, 2027]);
+  assert.equal(sr.periodOf('2026-Q3').label, 'Q3 2026');
+  assert.throws(() => sr.periodOf('last year'), /a year \("2026"\)/);
+  const choices = sr.periodChoices(new Date(2026, 4, 15).getTime());
+  assert.equal(choices[0].key, '2026');
+  assert.ok(choices[0].current && !choices.some((c) => c.key === '2026-H2' || c.key === '2026-Q3'), 'no period that has not started');
+  assert.equal(sr.defaultPeriod(new Date(2026, 11, 1).getTime()), '2026');
+  assert.equal(sr.defaultPeriod(new Date(2026, 1, 1).getTime()), '2025');
+
+  // Your inputs.
+  assert.deepEqual(sr.valuesOf('- Customer first: start from the customer\n2. Ownership — act like an owner\nRaise the bar\n\n'), [
+    { name: 'Customer first', about: 'start from the customer' },
+    { name: 'Ownership', about: 'act like an owner' },
+    { name: 'Raise the bar', about: '' },
+  ]);
+  assert.deepEqual(sr.scaleOf('Exceeds\n- Meets\n\nBelow'), ['Exceeds', 'Meets', 'Below']);
+  const s = sr.cleanSettings({ values: ' A\nB ', scale: 'X\nY', emails: 'Pat@Acme.test, pat@acme.test\nother@x.io', folders: '~/projects\n~/projects', github: false });
+  assert.deepEqual([s.values, s.emails, s.folders, s.github], ['A\nB', ['pat@acme.test', 'other@x.io'], ['~/projects'], false]);
+  assert.throws(() => sr.cleanSettings({ emails: 'not an email@x' }), /no spaces/);
+  assert.deepEqual(sr.settingsOf({}).emails, []);
+
+  // git log: line counts from --numstat; no counts from --name-only (a partial clone).
+  const log = '\x1eaaa1\x1f2026-03-10T10:00:00+00:00\x1fPat@acme.test\x1fCart: retry\n\n3\t1\tsrc/cart.js\n10\t0\ttest/cart.test.js\n900\t0\tpackage-lock.json\n-\t-\tlogo.png\n\x1ebbb2\x1f2026-04-01T10:00:00+00:00\x1fpat@acme.test\x1fDocs\n\ndocs/a.md\n';
+  const [c1, c2] = sr.parseLog(log);
+  assert.deepEqual([c1.sha, c1.email, c1.files, c1.added, c1.removed, c1.tests, c1.areas.includes('src')], ['aaa1', 'pat@acme.test', 4, 13, 1, 1, true]);
+  assert.deepEqual([c2.files, c2.added, c2.removed], [1, null, null]);
+
+  // Joined across computers: each commit and pull request once; a full checkout's line counts win.
+  const p = sr.periodOf('2026');
+  const commit = (sha, date, extra = {}) => ({ sha, date, email: 'pat@acme.test', subject: `Change ${sha}`, files: 2, added: 10, removed: 2, tests: 0, areas: ['src'], ...extra });
+  const mac = { machine: 'mac', repos: [{ name: 'acme/shop', remote: 'git@github.com:acme/shop.git', commits: [commit('s1', '2026-02-01T00:00:00.000Z', { added: null, removed: null }), commit('s2', '2026-03-01T00:00:00.000Z', { tests: 1 }), commit('old', '2025-12-01T00:00:00.000Z')] }], github: { asked: true, merged: [{ title: 'Cart', url: 'https://gh/acme/shop/pull/1', repo: 'acme/shop', date: '2026-03-02T00:00:00Z' }], reviewed: [] }, app: null };
+  const office = { machine: 'office', imported: true, privateCommits: 2, repos: [{ name: 'acme/shop', remote: 'https://github.com/acme/shop', commits: [commit('s1', '2026-02-01T00:00:00.000Z', { added: 40, removed: 4 })] }, { name: 'corp/billing', remote: 'https://github.com/corp/billing', commits: [commit('b1', '2026-06-01T00:00:00.000Z')] }], github: { asked: true, merged: [{ title: 'Cart', url: 'https://gh/acme/shop/pull/1', repo: 'acme/shop', date: '2026-03-02T00:00:00Z' }], reviewed: [{ title: 'Theirs', url: 'https://gh/corp/billing/pull/9', repo: 'corp/billing', date: '2026-06-02T00:00:00Z', author: 'sam' }] }, app: { merged: [{ date: '2026-05-01T00:00:00Z', project: 'shop', title: 'Fix totals', link: 'https://gh/acme/shop/pull/2' }], roadblocks: [{ date: '2026-05-01T00:00:00Z', project: 'shop', title: 'Fix totals', blockers: ['No test data'], solved: true, how: 'Made fixtures' }], keptPrivate: 1 } };
+  const j = sr.joinFacts([mac, office], p);
+  const t = sr.totalsOf(j);
+  assert.deepEqual([t.commits, t.repos.length, t.prsMerged, t.reviewed, t.appMerged, t.roadblocks, t.solved], [3, 2, 1, 1, 1, 1, 1]);
+  const shop = t.repos.find((r) => r.name === 'acme/shop');
+  assert.deepEqual([shop.commits, shop.added, shop.removed, shop.linesOf, shop.withTests], [2, 50, 6, 2, 1], 'the office checkout counted the lines the partial clone could not');
+  const q1 = sr.totalsOf(sr.joinFacts([mac, office], sr.periodOf('2026-Q1')));
+  assert.equal(q1.commits, 2, 'a quarter keeps its own commits');
+  const ev = sr.evidenceMarkdown(j);
+  assert.match(ev, /From mac, office \(added from its export\)\./);
+  assert.match(ev, /\| \[acme\/shop\]\(https:\/\/github\.com\/acme\/shop\) \| 2 \| \+50 \/ −6 \| 1 \|/);
+  assert.match(ev, /Kept private, so not described here: 1 piece of work and 2 commits\./);
+  assert.match(ev, /You reviewed 1 pull request by others/);
+
+  // The review with the record only, from your inputs.
+  const inputs = sr.cleanSettings({ values: 'Customer first: start from the customer\nOwnership', scale: 'Exceeds\nMeets\nBelow', emails: 'pat@acme.test' });
+  const plain = sr.plainMarkdown(j, inputs, { who: 'Pat' });
+  for (const h2 of ['Accomplishments and contributions', 'Roadblocks and solutions', 'Company values', 'Strengths and development areas', 'Overall performance rating', 'Evidence']) assert.match(plain, new RegExp(`## ${h2}`));
+  assert.match(plain, /- \*\*Customer first\*\*: \(an example/);
+  assert.match(plain, /\*\*Fix totals\*\*: No test data\. Solved: Made fixtures/);
+  assert.match(plain, /Your scale: Exceeds · Meets · Below\. Your choice/);
+  assert.match(sr.plainMarkdown(j, sr.cleanSettings({})), /Add your company values in Your inputs/);
+
+  // The prompt: your values and scale, the facts; and the answer checked.
+  const prompt = sr.draftPrompt(j, inputs, { who: 'Pat' });
+  assert.match(prompt, /^Write a first draft of a self review for Pat, for 2026/);
+  assert.match(prompt, /<company_values>\n- Customer first: start from the customer\n- Ownership\n<\/company_values>/);
+  assert.match(prompt, /exactly as written: "Exceeds", "Meets", "Below"/);
+  assert.match(prompt, /No money amounts/);
+  assert.match(sr.draftPrompt(j, sr.cleanSettings({})), /No rating scale was given: leave "rating" null/);
+  const answer = (level) => JSON.stringify({ accomplishments: '### Cart\n- Retry [#1](https://gh/acme/shop/pull/1)', roadblocks: '- Test data', values: [{ value: 'customer first', examples: '- The cart' }, { value: 'Made up', examples: 'x' }], strengths: '- Steady', development: '- Reviews', rating: { level, why: 'Because.' } });
+  const d = sr.parseDraft(answer('meets'), inputs);
+  assert.deepEqual([d.rating.level, d.values.map((v) => v.value)], ['Meets', ['customer first']], 'a level from the scale, as written there; values only from yours');
+  assert.equal(sr.parseDraft(answer('Superb'), inputs).rating, null, 'a level not on the scale is dropped');
+  assert.throws(() => sr.parseDraft('Sorry, I cannot.', inputs), /no JSON|no review/);
+  assert.throws(() => sr.parseDraft('{"strengths": "x"}', inputs), /no review/);
+  const md = sr.draftMarkdown(j, inputs, d, { who: 'Pat', by: 'Claude Code' });
+  assert.match(md, /a first draft written by Claude Code/);
+  assert.match(md, /### Customer first\n\n- The cart/);
+  assert.match(md, /### Ownership\n\nNo example in the record; add one of your own\./);
+  assert.match(md, /Suggested: \*\*Meets\*\* \(of Exceeds · Meets · Below\)\. The rating is yours to choose\./);
+  assert.match(md, /## Evidence/);
+  assert.notEqual(sr.signatureOf(j), sr.signatureOf(sr.joinFacts([mac], p)), 'adding a computer changes what a draft was written from');
+});
+
+test('performance review: the app record keeps private work out, and names roadblocks and outcomes in the period', async () => {
+  const sr = await import('../src/selfreview.js');
+  const p = sr.periodOf('2026');
+  const ev = (event, agent_id, title, date = '2026-05-01T10:00:00Z') => ({ date, event, project: 'shop', agent_id, title, link: `https://gh/acme/shop/pull/${agent_id}` });
+  const agents = [
+    { agent: { id: 'a1', intent: 'Fix totals', brief: { status: 'done', updatedAt: '2026-05-01T10:00:00Z', solution: 'Made fixtures', results: { outcome: 'done', blockers: ['No test data'], delivered: ['Totals right in the cart'] } }, outcome: { status: 'agreed', what: 'errors a day', op: '<', target: 5, baseline: { value: 12 }, after: { value: 3, at: '2026-05-09T00:00:00Z' }, verdict: 'achieved' } }, project: 'shop' },
+    { agent: { id: 'a2', intent: 'Secret thing', idea: { private: true }, brief: { status: 'done', updatedAt: '2026-05-01T10:00:00Z', results: { blockers: ['x'], delivered: ['secret'] } } }, project: 'shop' },
+  ];
+  const events = [ev('pr_merged', 'a1', 'Fix totals'), ev('pr_merged', 'a2', 'Secret thing'), ev('agent_finished', 'a1', 'Fix totals'), ev('pr_merged', 'a1', 'Last year', '2025-05-01T00:00:00Z')];
+  const f = sr.appFacts({ p, events, agents, quality: [{ agentId: 'a1', mergedAt: '2026-05-01T10:00:00Z', title: 'Fix totals', url: 'u', after: { reverted: true } }] });
+  assert.deepEqual(f.merged.map((x) => x.title), ['Fix totals']);
+  assert.equal(f.finished.length, 0, 'finished with a merge is counted once, as merged');
+  assert.deepEqual(f.delivered.map((x) => x.text), ['Totals right in the cart']);
+  assert.deepEqual([f.roadblocks.length, f.roadblocks[0].solved, f.roadblocks[0].how], [1, true, 'Made fixtures']);
+  assert.deepEqual([f.outcomes[0].before, f.outcomes[0].after, f.outcomes[0].verdict], [12, 3, 'achieved']);
+  assert.deepEqual([f.afterwards[0].what, f.keptPrivate], ['was reverted', 1]);
+  assert.doesNotMatch(JSON.stringify(f), /Secret thing|secret/);
+});

@@ -1886,6 +1886,42 @@ Also `GET/PUT/DELETE /api/agents/<id>/outcome`, `POST /api/agents/<id>/outcome/m
 
 It is put together from what is already recorded, with no model call: the [work record](#work-record), the agents' briefs, [Quality](#quality-what-happened-after-the-merge) for the files and lines of merged pull requests, and [Value](#value) for the sentence on each piece and its estimated engineering hours. A line appears only when there is something to say: an agent that was removed keeps what was recorded as its pull request merged, and loses the rest.
 
+## Performance review: your self review for a year, a half or a quarter
+
+**Work record → Performance review**, or `agentmgr my-review`, drafts the self review a review form asks for, in its sections:
+
+| Section | From |
+| --- | --- |
+| Accomplishments and contributions | Your work grouped into themes, each with the pull request or commit that shows it |
+| Roadblocks and solutions | What got in the way (agents' recorded blockers, reverts and fixes after merging, and what your commits and pull requests say) and how it was solved |
+| Company values | One to three examples for each of your company's values, or a plain "no example in the record" |
+| Strengths and development areas | Patterns in the record, each development area with a concrete next step |
+| Overall performance rating | A suggested level from your scale, with the reasons. The rating is yours to choose |
+
+**Your inputs**, kept in `config.json` (`"selfReview"`) and editable at the top of the dialog:
+
+- **Company values:** one a line, with what it means after a colon if you like.
+- **Rating scale:** one level a line, best first ("Exceeds expectations", or "5 - Outstanding").
+- **The emails you commit with:** git's `user.email` to start with; add the others you have used.
+- **More folders to look in:** a repository, or a folder of them such as `~/projects`. The agents' folders and the app's repo copies are always looked in.
+- **GitHub:** the pull requests you merged and the ones you reviewed (`gh search`), unless turned off.
+
+**Where the facts come from.** Your commits on any branch over the period, in every repository found, read with `git log` (merges and the app's own checkpoints left out; lock files, vendored and built files, and single commits of more than 5000 lines are not counted as lines written). The app's partial copies of repositories give file counts but no line counts, so nothing is downloaded. GitHub, when allowed. And the app's own record: pull requests merged, tasks finished, what each delivered, blockers and how they were solved, what held up after merging, and [outcomes](#outcome-proof-did-it-do-what-it-was-for) measured after shipping.
+
+**Two computers, such as a work laptop and a home one.** On one, **Export this computer's facts** (`agentmgr my-review --export facts.json`); on the other, **Add facts from another computer…** (`--add facts.json`). Each commit and pull request is counted once, and a full checkout's line counts are used over a partial copy's. Nothing goes through the hub or the network: the file moves only when you move it.
+
+**The review.** It first shows the record sorted into the sections, with no model call. **Write a first draft** (`--draft`) words it with one tool-less call on your own engine, in the first person, citing a pull request or a short commit id for each claim. Development areas are kept honest and constructive, and a level not on your scale is dropped. The **Evidence** under it (commits per repository, pull requests, reviews, roadblocks, outcomes) is rebuilt each time, and when the record has changed since the draft, the page says so. **Copy**, **Download**, or **Save on this computer** (`~/.agentmanager/self-review/self-review-<period>.md`, or `--save`).
+
+- **Periods:** a calendar year (`2026`), a half (`2026-H2`) or a quarter (`2026-Q4`); this year and the two before. The default is the last year that ended, or this one from November on.
+- **Private work stays private.** Work that is [kept private](#kept-private-possibly-patentable-work-is-not-sent-out), and the commits on its branches, are counted, not described.
+- **Nothing is sent.** It is a draft for you to check and paste into your review form.
+
+```bash
+agentmgr my-review --values values.txt --scale "Exceeds,Meets,Below" --folders ~/projects
+agentmgr my-review --period 2026 --draft --save
+agentmgr my-review --period 2026-H2 --export office.json   # on the other computer: --add office.json
+```
+
 ## Value
 
 **Value** in the top bar (or `v`) shows what the work delivered with agents is worth, for you and for management: by **Day**, **Week**, **Month**, **Quarter** or **Year**, with bars for the last periods and the items behind each.
