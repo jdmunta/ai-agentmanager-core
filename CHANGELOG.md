@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.106.1 (2026-12-02)
+
+- **Icons in place of button words, for more room.** The terminal's bar shows its buttons as icons only (📎 Attach, ⌕ Find, ◫ Split, ⊞ Split screen, ⤢ Expand, ⛶ Full screen, ▶ Preview, 🎙 Talk, 🔗 Share); the words are in each tooltip and read out to screen readers. On a 1440px screen the bar no longer runs past the edge, cutting off Expand, Full screen and Hide terminal. Below 1100px wide the top bar shows ⏸, ⌕ and + for Hold, Go to and New agents, so on a phone the filter, Go to, New agents and the account menu share one row instead of two; and the terminal's bar, narrow next to the agent list on a tablet, wraps onto a second row instead of running off the side.
+
 ## 1.106.0 (2026-12-02)
 
 - **Search agents.** One search over every agent's work, closed agents too: what each was asked, said and did in its sessions, and its task, brief, documents, pull requests, reviews and notes. **☰ → Search agents…**, or type in **Go to** (⌘K) and pick **Search every agent for "…"**; `agentmgr search <words>` in a terminal. Every word must match within one message or one part of the record, and "quotes" keep a phrase together. Results are grouped by agent, newest first, with the words marked; a click opens the agent, and a hit in a running agent's conversation opens its terminal with Find set to the words. Nothing is sent and no model is called. Transcripts are read once and kept as text, then only what was added is read: on a real history of 280 MB of sessions, the first read took under a second and each search a few milliseconds.
