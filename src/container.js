@@ -53,13 +53,28 @@ const docker = (args, opts = {}) =>
 export async function dockerStatus(config = {}) {
   const { image } = isolationSettings(config);
   try {
-    const version = await docker(['version', '--format', '{{.Server.Version}}']);
-    const has = await docker(['image', 'inspect', image, '--format', '{{.Id}}']).then(() => true, () => false);
+    // A stopped or starting Docker Desktop can keep the client waiting: give up sooner than for real work.
+    const version = await docker(['version', '--format', '{{.Server.Version}}'], { timeout: 5000 });
+    const has = await docker(['image', 'inspect', image, '--format', '{{.Id}}'], { timeout: 5000 }).then(() => true, () => false);
     return { available: true, version, image, imageBuilt: has };
   } catch (err) {
-    return { available: false, version: null, image, imageBuilt: false, error: String(err.stderr || err.message).trim().split('\n')[0].slice(0, 200) };
+    const why = err.killed ? 'Docker did not answer within 5 seconds' : String(err.stderr || err.message).trim().split('\n')[0].slice(0, 200);
+    return { available: false, version: null, image, imageBuilt: false, error: why };
   }
 }
+
+// The last answer, kept a minute: Settings asks each time it opens, and Docker can be slow to say.
+let lastStatus = null;
+/** dockerStatus, from the last minute's answer when there is one for the same image. */
+export async function dockerStatusCached(config = {}, { maxAgeMs = 60_000 } = {}) {
+  const { image } = isolationSettings(config);
+  if (lastStatus && lastStatus.image === image && Date.now() - lastStatus.at < maxAgeMs) return lastStatus.promise;
+  const promise = dockerStatus(config);
+  lastStatus = { image, at: Date.now(), promise };
+  return promise;
+}
+/** Forget the last answer: after a build, or when the image changes. */
+export const forgetDockerStatus = () => (lastStatus = null);
 
 let building = null;
 /** Build the agent image from docker/agent.Dockerfile (a few minutes the first time). */

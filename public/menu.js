@@ -97,18 +97,24 @@ export function initMenu({ api, esc, toast, $ }) {
   $('#settings-btn').onclick = async () => {
     $('#settings-error').hidden = true;
     try {
-      const c = await api('GET', '/cleanup');
+      // All at once: the dialog waits for the quick ones only. Docker and the login service run
+      // programs that can be slow (Docker Desktop stopped or starting), so they fill in after it opens.
+      const get = (p) => api('GET', p).catch(() => null);
+      const local = !remote();
+      const slow = local ? [get('/isolation'), get('/service')] : [null, null];
+      const [c, rules, feats, rds, jdg, gr, auto, u, jr] = await Promise.all([api('GET', '/cleanup'), get('/rules'), get('/features'), get('/prereview'), get('/judge'), get('/ground-rules'), get('/autonomy'), get('/update'), local ? get('/jira') : null]);
       form.maxRunning.value = c.maxRunning ?? '';
       form.idleHours.value = c.idleHours ?? '';
       $('#settings-running').textContent = `Open now: ${c.running}.`;
       service = null;
-      showRules(await api('GET', '/rules').catch(() => null));
-      features = await api('GET', '/features').catch(() => null);
+      containers = null;
+      showRules(rules);
+      features = feats;
       $('#settings-features').hidden = !features;
       for (const k of FEATURE_KEYS) form[`feat_${k}`].checked = features?.features?.[k] !== false;
       form.me.value = features?.me ?? '';
-      rounds = await api('GET', '/prereview').catch(() => null);
-      judge = await api('GET', '/judge').catch(() => null);
+      rounds = rds;
+      judge = jdg;
       $('#settings-review').hidden = !rounds && !judge;
       for (const k of ['roundsOn', 'roundsMax', 'roundsCritics', 'roundsPr']) form[k].closest('label').hidden = !rounds;
       form.roundsOn.checked = Boolean(rounds?.enabled);
@@ -121,33 +127,41 @@ export function initMenu({ api, esc, toast, $ }) {
       form.judgeOn.closest('label').hidden = !judge;
       form.judgeOn.checked = Boolean(judge?.enabled);
       $('#settings-judge-state').textContent = judge?.enabled ? `${judge.calls} of ${judge.cap} calls today.` : '';
-      ground = await api('GET', '/ground-rules').catch(() => null);
+      ground = gr;
       $('#settings-ground').hidden = !ground;
       form.groundRules.value = ground?.text ?? '';
       form.groundTell.checked = false;
-      autonomy = await api('GET', '/autonomy').catch(() => null);
+      autonomy = auto;
       $('#settings-autonomy').hidden = !autonomy;
       form.autoLevel.value = autonomy?.level ?? 'ask';
       form.autoModels.value = modelList(autonomy);
       $('#settings-autonomy-state').textContent = autonomy ? `${autonomy.agents} agent${autonomy.agents === 1 ? '' : 's'} running without you now; ${autonomy.calls} of ${autonomy.dailyCalls} calls today${autonomy.lastModel ? `, last answered by ${autonomy.lastModel}` : ''}.` : '';
-      const u = await api('GET', '/update').catch(() => null);
       form.updateCheck.checked = u?.check !== false;
-      if (!remote()) {
-        jira = await api('GET', '/jira').catch(() => null);
+      $('#settings-containers').hidden = !local;
+      $('#settings-service').hidden = true;
+      if (local) {
+        jira = jr;
         form.jiraSite.value = jira?.site ?? '';
         form.jiraEmail.value = jira?.email ?? '';
         form.jiraToken.value = '';
         form.jiraToken.placeholder = jira?.hasToken ? 'saved (type to replace)' : '';
         dialog.querySelector('[data-jira-result]').textContent = '';
-        containers = await api('GET', '/isolation').catch(() => null);
-        showContainers();
         form.claudeToken.value = '';
-        form.claudeToken.placeholder = containers?.hasClaudeToken ? 'saved (type to replace)' : 'from claude setup-token';
-        form.containerDefault.checked = containers?.default === 'container';
-        service = await api('GET', '/service').catch(() => null);
-        $('#settings-service').hidden = !service?.supported;
-        form.startAtLogin.checked = Boolean(service?.installed);
-        $('#settings-service-state').textContent = service?.installed ? (service.loaded ? 'On: the login service is loaded.' : 'On; loads at the next login.') : 'Off now.';
+        $('#settings-containers-state').textContent = 'Checking Docker…';
+        $('#containers-build').disabled = true;
+        form.containerDefault.disabled = true;
+        slow[0].then((x) => {
+          containers = x;
+          showContainers();
+          form.claudeToken.placeholder = containers?.hasClaudeToken ? 'saved (type to replace)' : 'from claude setup-token';
+          form.containerDefault.checked = containers?.default === 'container';
+        });
+        slow[1].then((x) => {
+          service = x;
+          $('#settings-service').hidden = !service?.supported;
+          form.startAtLogin.checked = Boolean(service?.installed);
+          $('#settings-service-state').textContent = service?.installed ? (service.loaded ? 'On: the login service is loaded.' : 'On; loads at the next login.') : 'Off now.';
+        });
       }
       dialog.showModal();
     } catch (err) {
