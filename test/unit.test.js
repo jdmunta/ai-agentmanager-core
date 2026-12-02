@@ -4766,6 +4766,30 @@ test('update from the app: answers at once, then reports each step; a failure ke
   up.close();
 });
 
+test('update from the app, install now and restart later: agents keep running, a restart moves onto it when asked', async () => {
+  const { Updates } = await import('../src/update.js');
+  const logs = [];
+  const history = [];
+  const up = new Updates({ config: { updates: { check: false } }, log: (m) => logs.push(m), history: (h) => history.push(h) });
+  const info = { kind: 'npm', current: '1.0.0', latest: '1.2.0', newer: true, blocker: null };
+  const restarts = [];
+  let kept = 0;
+  const r = await up.apply({ check: async () => info, install: async () => ({ from: '1.0.0', to: '1.2.0', kind: 'npm' }), restart: (by) => restarts.push(by), restartAfter: false, beforeInstall: () => kept++ });
+  assert.deepEqual(r, { started: true, from: '1.0.0', to: '1.2.0' });
+  await new Promise((done) => setTimeout(done, 300));
+  const s = up.status();
+  assert.deepEqual([s.updating, s.progress.step, s.progress.restartAfter, s.newer, restarts.length, kept], [false, 'installed', false, false, 0, 1], 'installed, the page kept, and not restarted');
+  assert.deepEqual([s.pending.from, s.pending.to], ['1.0.0', '1.2.0']);
+  assert.ok(logs.includes('update: 1.0.0 → 1.2.0 installed; it is used from the next restart'));
+  assert.equal(history[0].restart, 'later');
+  // The restart, when asked: onto the installed version, counted as the update's.
+  assert.deepEqual(up.restartNow({ restart: (by) => restarts.push(by) }), { restarting: true });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.deepEqual(restarts, ['update']);
+  assert.ok(logs.includes('restart: asked from the app, onto 1.2.0 (installed earlier)'));
+  up.close();
+});
+
 test('AI News: release notes read from Markdown, OpenAI\'s page and GitHub releases; settings', async () => {
   const { parseDatedMarkdown, parseOpenAiChangelog, parseGithubReleases, dateOf, newsSettings, SOURCES } = await import('../src/news.js');
   assert.equal(dateOf('November 12, 2026  {% id="11-12-2026" %}'), '2026-11-12');

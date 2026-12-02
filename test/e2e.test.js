@@ -82,7 +82,7 @@ fs.writeFileSync(
 );
 
 const { startServer } = await import('../src/server.js');
-const { server, manager, live, hubLink, playbooks: pbs } = await startServer({ port, evalTimer: false }); // Evals set by hand aren't redone by the minute timer mid-test
+const { server, manager, live, hubLink, updates, playbooks: pbs } = await startServer({ port, evalTimer: false }); // Evals set by hand aren't redone by the minute timer mid-test
 const pbTick = () => pbs.tick();
 const base = `http://127.0.0.1:${port}`;
 
@@ -7353,6 +7353,33 @@ test('performance review: your inputs, your commits in a folder you add, a first
   assert.equal((await call('DELETE', `/self-review/draft?period=${year}`)).body.drafted, null);
   assert.deepEqual((await call('DELETE', '/self-review/others/office-laptop')).body.others, []);
   fs.rmSync(repo, { recursive: true, force: true });
+});
+
+test('install now, restart later: installed without a restart, the page this daemon serves kept as it was, the restart waiting', async () => {
+  // Never a real install here: the check and the install are stand-ins; the install rewrites a page file.
+  const probe = path.join(here, '..', 'public', `zz-kept-probe-${process.pid}.txt`);
+  fs.writeFileSync(probe, 'old page');
+  const real = updates.apply.bind(updates);
+  const restarts = [];
+  updates.apply = (o) => real({ ...o, check: async () => ({ kind: 'npm', current: '1.0.0', latest: '1.2.0', newer: true, blocker: null }), install: async () => (fs.writeFileSync(probe, 'new page'), { from: '1.0.0', to: '1.2.0', kind: 'npm' }), restart: (by) => restarts.push(by) });
+  try {
+    const r = (await call('POST', '/update', { restart: false })).body;
+    assert.deepEqual([r.started, r.to], [true, '1.2.0']);
+    const s = await waitFor(async () => {
+      const x = (await call('GET', '/update')).body;
+      return x.progress?.step === 'installed' && x;
+    }, 5000, 'installed');
+    assert.deepEqual([s.updating, s.pending.to, s.pending.from, restarts.length], [false, '1.2.0', '1.0.0', 0], 'installed, and nothing restarted');
+    assert.equal(fs.readFileSync(probe, 'utf8'), 'new page', 'the files on disk are the new version');
+    const page = await fetch(`${base}/${path.basename(probe)}`);
+    assert.equal(await page.text(), 'old page', 'this daemon still serves the page it started with');
+    assert.match(await (await fetch(`${base}/`)).text(), /<html/i, 'the page itself, from memory');
+  } finally {
+    updates.apply = real;
+    updates.pending = null;
+    updates.progress = null;
+    fs.rmSync(probe, { force: true });
+  }
 });
 
 test('work record: what the agents got done, appended to a CSV in agentmgr home, with a summary to copy', async () => {

@@ -194,7 +194,7 @@ export class Updates {
   }
 
   status() {
-    return { check: this.enabled, updating: Boolean(this.busy), progress: this.progress, ...(this.last ?? {}) };
+    return { check: this.enabled, updating: Boolean(this.busy), progress: this.progress, pending: this.pending ?? null, ...(this.last ?? {}) };
   }
 
   /** Restart without updating (About's Restart): the same restart an update ends with. */
@@ -203,8 +203,8 @@ export class Updates {
     if (this.restarting) return { restarting: true };
     this.restarting = true;
     setTimeout(() => (this.restarting = false), 120_000).unref?.(); // the restart didn't happen: let it be asked again
-    this.log('restart: asked from the app');
-    setTimeout(() => restart('app'), 200);
+    this.log(this.pending ? `restart: asked from the app, onto ${this.pending.to} (installed earlier)` : 'restart: asked from the app');
+    setTimeout(() => restart(this.pending ? 'update' : 'app'), 200);
     return { restarting: true };
   }
 
@@ -212,9 +212,11 @@ export class Updates {
    * Install the newest release, then restart onto it. Answers once it knows there is something to
    * install ({ started, from, to }); the install goes on in the background and status().progress
    * says where it is: step "install" (with the installer's last line and how many packages it
-   * fetched), "restart", or "failed" with the error.
+   * fetched), "restart", or "failed" with the error. `restartAfter: false` installs only: the
+   * step ends "installed", agents keep running on this version, and status().pending names the one
+   * a restart (restartNow) moves onto. `beforeInstall` runs first (the server keeps the page it serves).
    */
-  async apply({ restart = restartDetached, install = installUpdate, check = checkUpdate } = {}) {
+  async apply({ restart = restartDetached, install = installUpdate, check = checkUpdate, restartAfter = true, beforeInstall = () => {} } = {}) {
     if (this.busy) throw err(409, 'An update is already running');
     this.busy = true; // held through the check, so a second click can't start another
     let info;
@@ -230,8 +232,13 @@ export class Updates {
       if (info.blocker) throw err(409, info.blocker);
       return { upToDate: true, current: info.current };
     }
-    const p = { step: 'install', from: info.current, to: info.latest, kind: info.kind, startedAt: new Date().toISOString(), detail: '', fetched: 0, error: null };
+    const p = { step: 'install', from: info.current, to: info.latest, kind: info.kind, restartAfter, startedAt: new Date().toISOString(), detail: '', fetched: 0, error: null };
     this.progress = p;
+    try {
+      beforeInstall();
+    } catch (e) {
+      this.log(`update: ${e.message}`);
+    }
     this.busy = install({
       info,
       log: (m) => {
@@ -244,10 +251,16 @@ export class Updates {
       },
     })
       .then((r) => {
-        this.log(`update: ${r.from} → ${r.to} installed; restarting`);
         this.last = { ...(this.last ?? {}), current: r.to, newer: false };
-        Object.assign(p, { step: 'restart', detail: '', installedAt: new Date().toISOString() });
-        this.history({ kind: 'update', ok: true, from: r.from, to: r.to, ms: Date.parse(p.installedAt) - Date.parse(p.startedAt) });
+        Object.assign(p, { step: restartAfter ? 'restart' : 'installed', detail: '', installedAt: new Date().toISOString() });
+        this.history({ kind: 'update', ok: true, from: r.from, to: r.to, ms: Date.parse(p.installedAt) - Date.parse(p.startedAt), restart: restartAfter ? 'now' : 'later' });
+        if (!restartAfter) {
+          // The files on disk are the new version; this daemon, and its agents, go on as they are.
+          this.pending = { from: r.from, to: r.to, installedAt: p.installedAt };
+          this.log(`update: ${r.from} → ${r.to} installed; it is used from the next restart`);
+          return;
+        }
+        this.log(`update: ${r.from} → ${r.to} installed; restarting`);
         setTimeout(() => restart('update'), 200);
       })
       .catch((e) => {

@@ -656,6 +656,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   };
   const memory = new Memory({ manager, config });
   const updates = new Updates({ config, history: recordHistory });
+  // The page's files as this daemon started with them, once an update starts replacing them on disk.
+  let keptPage = null;
+  const keepPage = () => {
+    if (keptPage) return;
+    const files = new Map();
+    const walk = (dir, rel) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory()) walk(path.join(dir, e.name), `${rel}/${e.name}`);
+        else if (e.isFile()) files.set(`${rel}/${e.name}`, fs.readFileSync(path.join(dir, e.name)));
+      }
+    };
+    walk(path.join(__dirname, '..', 'public'), '');
+    keptPage = files;
+  };
   const engineUpdates = new EngineUpdates({ config, log: (m) => console.log(`[agentmgr] ${m}`), sessions: (ids, before) => manager.sessionsBefore(ids, before), history: recordHistory });
   let remoteServer = null;
   let remotePort = null;
@@ -766,6 +780,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   app.use('/vendor/dompurify', express.static(path.join(pkgDir('dompurify'), 'dist')));
   app.use('/vendor/mermaid', express.static(path.join(pkgDir('mermaid'), 'dist')));
   app.use('/vendor/novnc', express.static(pkgDir('@novnc/novnc')));
+  // Once an update starts installing, the page this daemon serves is kept as it is: the files on disk
+  // become the new version, which an open page (or one loaded before the restart) must not mix with
+  // this daemon. Kept in memory (about 2 MB) until the restart; the new daemon serves the new page.
+  app.use((req, res, next) => {
+    if (!keptPage || !['GET', 'HEAD'].includes(req.method)) return next();
+    let key;
+    try {
+      key = decodeURIComponent(req.path);
+    } catch {
+      return next();
+    }
+    const buf = keptPage.get(key.endsWith('/') ? `${key}index.html` : key);
+    if (!buf) return next();
+    res.type(path.extname(key.endsWith('/') ? 'index.html' : key) || 'html');
+    res.set('Cache-Control', 'no-cache');
+    return res.send(buf);
+  });
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   const api = express.Router();
@@ -1398,7 +1429,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Updating runs npm or git here and restarts the daemon, so only from this computer.
   api.get('/update', wrap(() => updates.status()));
   api.post('/update/check', wrap(async () => (await updates.refresh(), updates.status())));
-  api.post('/update', wrap(() => updates.apply()));
+  api.post('/update', wrap((req) => updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage })));
   const personOnly = (req, what) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
   };
@@ -2858,6 +2889,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   return {
     hunts,
     hubLink,
+    updates,
     server,
     manager,
     teams,
