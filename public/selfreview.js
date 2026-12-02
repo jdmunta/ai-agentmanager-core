@@ -17,6 +17,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     form.values.value = s.values;
     form.scale.value = s.scale;
     form.emails.value = s.emails.join(', ');
+    form.githubUsers.value = s.githubUsers.join(', ');
     form.folders.value = s.folders.join('\n');
     form.github.checked = s.github;
     const values = s.values.split('\n').filter((l) => l.trim()).length;
@@ -33,17 +34,19 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     const sel = $('#sr-period');
     sel.innerHTML = view.periods.map((p) => `<option value="${esc(p.key)}" ${p.key === period ? 'selected' : ''}>${esc(p.label)}${p.current ? ' (so far)' : ''}</option>`).join('');
     if (!report) {
-      $('#sr-body').innerHTML = '<p class="hint">Reading your commits, pull requests and the record…</p>';
+      $('#sr-body').innerHTML = '<p class="hint">Reading your commits, pull requests and the record, on this computer and on GitHub. The first time can take a minute or two; then it is kept for five minutes.</p>';
       $('#sr-note').textContent = '';
       return;
     }
     $('#sr-body').innerHTML = `<div class="md weekly-md">${md(report.markdown)}</div>`;
     const t = report.totals;
     const gh = report.github.find((g) => g.error)?.error;
+    const as = report.github.flatMap((g) => Object.entries(g.users ?? {}).filter(([, u]) => u.length).map(([host, u]) => `${u.join(', ')}${host === 'github.com' ? '' : ` on ${host}`}`));
     $('#sr-note').textContent = [
       report.writing ? `Writing a first draft${view.engine ? ` with ${view.engine}` : ''}: a few minutes. You can close this; it keeps going.` : '',
       report.error && !report.writing ? `The last draft did not work: ${report.error}.` : '',
       `${t.commits} commit${t.commits === 1 ? '' : 's'} in ${t.repos.length} repositor${t.repos.length === 1 ? 'y' : 'ies'}, with ${report.emails.join(', ') || 'no commit email'}. This computer looked in ${report.looked}${view.others.length ? `; facts added from ${view.others.map((o) => o.machine).join(', ')}` : ''}.`,
+      as.length ? `GitHub as ${as.join('; ')}.` : '',
       gh ? `GitHub: ${gh}.` : '',
       report.drafted ? `Drafted ${new Date(report.drafted.at).toLocaleString()}${report.drafted.stale ? '. The record has changed since: write it again to include what is new' : ''}; check each line against the evidence.` : 'The record only, sorted into the sections. Write a first draft to have it worded.',
       report.saved ? `Saved as ${report.file}.` : '',
@@ -108,7 +111,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     e.preventDefault();
     $('#sr-form-error').hidden = true;
     try {
-      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, emails: form.emails.value, folders: form.folders.value, github: form.github.checked });
+      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
       showInputs();
       $('#sr-inputs').open = false;
       toast('Saved your inputs');

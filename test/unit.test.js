@@ -10516,3 +10516,57 @@ test('performance review: the app record keeps private work out, and names roadb
   assert.deepEqual([f.afterwards[0].what, f.keptPrivate], ['was reverted', 1]);
   assert.doesNotMatch(JSON.stringify(f), /Secret thing|secret/);
 });
+
+test('performance review: from GitHub, your users and emails across repositories found first, then listed one by one; slowed down when told; nothing but reads', async () => {
+  const sr = await import('../src/selfreview.js');
+  assert.deepEqual(sr.repoRef('git@github.com:acme/shop.git'), { host: 'github.com', name: 'acme/shop' });
+  assert.deepEqual(sr.repoRef('https://x-token@ghe.corp.com/team/billing'), { host: 'ghe.corp.com', name: 'team/billing' });
+  assert.equal(sr.repoRef('/Users/pat/code'), null);
+  const p = sr.periodOf('2026');
+  const calls = [];
+  let limited = 1;
+  const tsv = (rows) => rows.map((r) => r.join('\t')).join('\n');
+  const run = async (args, host) => {
+    calls.push(`${host} ${args.join(' ')}`);
+    if (args[0] !== 'api' && args[0] !== 'search') throw new Error('only reads');
+    if (args[0] === 'api' && args.includes('-X') && args[args.indexOf('-X') + 1] !== 'GET') throw new Error('only reads');
+    if (args[1] === 'user') return host === 'github.com' ? 'pat\n' : 'pat-corp\n';
+    if (args[0] === 'search' && args[1] === 'prs' && args[2] === '--author') {
+      if (limited-- > 0) throw Object.assign(new Error('x'), { stderr: 'HTTP 403: You have exceeded a secondary rate limit.' });
+      return JSON.stringify(host === 'github.com' ? [{ title: 'Cart', url: 'https://github.com/acme/shop/pull/1', repository: { nameWithOwner: 'acme/shop' }, closedAt: '2026-03-02T00:00:00Z', author: { login: 'pat' } }] : []);
+    }
+    if (args[0] === 'search' && args[1] === 'prs') return JSON.stringify(host === 'github.com' ? [{ title: 'Theirs', url: 'https://github.com/acme/shop/pull/9', repository: { nameWithOwner: 'acme/shop' }, closedAt: '2026-04-02T00:00:00Z', author: { login: 'sam' } }, { title: 'Cart', url: 'https://github.com/acme/shop/pull/1', repository: { nameWithOwner: 'acme/shop' }, closedAt: '2026-03-02T00:00:00Z' }] : []);
+    if (args[1] === 'user/repos') return host === 'github.com' ? tsv([['acme/old', '2025-01-01T00:00:00Z'], ['pat/notes', '2026-05-01T00:00:00Z']]) : '';
+    if (args[0] === 'search' && args[1] === 'commits') return JSON.stringify(host === 'github.com' && args[2] === '--author-email' ? [{ repository: { fullName: 'friends/lib' } }] : []);
+    const m = /^repos\/(.+)\/commits$/.exec(args[3]);
+    if (m) {
+      const who = args[args.indexOf('-f') + 1].replace('author=', '');
+      const rows = { 'acme/shop': [['s1', '2026-03-01T10:00:00Z', 'pat@acme.test', 'Cart: retry'], ['s0', '2026-02-01T10:00:00Z', 'pat@acme.test', 'agentmgr checkpoint']], 'pat/notes': [['n1', '2026-05-01T10:00:00Z', 'pat@acme.test', 'Notes']], 'friends/lib': [['f1', '2026-06-01T10:00:00Z', 'pat@acme.test', 'Fix lib']], 'team/billing': [['b1', '2026-07-01T10:00:00Z', 'pat@corp.test', 'Retry invoices']] }[m[1]] ?? [];
+      return tsv(who === 'pat@acme.test' || who === 'pat' || who === 'pat-corp' ? rows : []);
+    }
+    return '';
+  };
+  const g = await sr.githubFacts(p, { emails: ['pat@acme.test'], repos: [{ host: 'github.com', name: 'acme/shop' }, { host: 'ghe.corp.com', name: 'team/billing' }], run, pace: 0, backoff: 0 });
+  assert.deepEqual(g.users, { 'github.com': ['pat'], 'ghe.corp.com': ['pat-corp'] }, 'the signed-in login on each host');
+  assert.deepEqual(g.errors, [], 'slowed down once, then read');
+  assert.deepEqual([g.merged.map((x) => x.url), g.reviewed.map((x) => x.title)], [['https://github.com/acme/shop/pull/1'], ['Theirs']]);
+  assert.deepEqual(g.repos.map((r) => [r.name, r.remote, r.commits.map((c) => c.sha)]), [
+    ['acme/shop', 'https://github.com/acme/shop', ['s1']],
+    ['friends/lib', 'https://github.com/friends/lib', ['f1']],
+    ['pat/notes', 'https://github.com/pat/notes', ['n1']],
+    ['team/billing', 'https://ghe.corp.com/team/billing', ['b1']],
+  ], "the agents' repositories, a merged pull request's, ones pushed to this year (not last year's), one a search found; on each host; checkpoints left out");
+  assert.equal(g.repos[0].commits[0].added, null, 'no line counts from GitHub');
+  assert.ok(!calls.some((c) => c.includes('acme/old/commits')), 'a repository last pushed before the period is not listed');
+  assert.ok(calls.every((c) => / (api|search) /.test(c)));
+  // Given users, those are asked instead.
+  const g2 = await sr.githubFacts(p, { users: ['pat-two'], repos: [], run, pace: 0, backoff: 0 });
+  assert.deepEqual(g2.users, { 'github.com': ['pat-two'] });
+  assert.ok(calls.some((c) => c.includes('users/pat-two/repos')), "another user's repositories are their public ones");
+
+  // Joined with a local checkout: one commit, the local line counts kept.
+  const local = { machine: 'mac', repos: [{ name: 'acme/shop', remote: 'git@github.com:acme/shop.git', commits: [{ sha: 's1', date: '2026-03-01T10:00:00.000Z', email: 'pat@acme.test', subject: 'Cart: retry', files: 2, added: 9, removed: 1, tests: 1, areas: ['src'] }] }], github: g, app: null };
+  const t = sr.totalsOf(sr.joinFacts([local], p));
+  assert.deepEqual([t.commits, t.repos.find((r) => r.name === 'acme/shop').added], [4, 9]);
+  assert.match(sr.evidenceMarkdown(sr.joinFacts([local], p)), /Read from GitHub as pat; pat-corp on ghe\.corp\.com\./);
+});

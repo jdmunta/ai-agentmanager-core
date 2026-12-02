@@ -994,9 +994,11 @@
             <textarea name="scale" rows="4" placeholder="Exceeds expectations&#10;Meets expectations&#10;Partially meets expectations&#10;Does not meet expectations"></textarea></label>
           <label>The emails you commit with <span class="hint">comma separated</span>
             <input name="emails" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+          <label>Your GitHub users <span class="hint">comma separated; empty: the one gh is signed in as</span>
+            <input name="githubUsers" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="octocat, octocat-work" /></label>
           <label>More folders to look in <span class="hint">one a line: a repository, or a folder of them, like ~/projects</span>
             <textarea name="folders" rows="2" placeholder="~/projects" spellcheck="false"></textarea></label>
-          <label class="check"><input type="checkbox" name="github" /> Ask GitHub for the pull requests I merged and reviewed</label>
+          <label class="check"><input type="checkbox" name="github" /> Ask GitHub for my commits and the pull requests I merged and reviewed, in any repository and in every one the agents worked on</label>
           <div class="sr-others">
             <strong>Other computers</strong>
             <span class="hint">Export this computer's facts there, and add the file here. Nothing goes over the network.</span>

@@ -1903,10 +1903,11 @@ It is put together from what is already recorded, with no model call: the [work 
 - **Company values:** one a line, with what it means after a colon if you like.
 - **Rating scale:** one level a line, best first ("Exceeds expectations", or "5 - Outstanding").
 - **The emails you commit with:** git's `user.email` to start with; add the others you have used.
+- **Your GitHub users:** the login `gh` is signed in as to start with; add others, such as a work account.
 - **More folders to look in:** a repository, or a folder of them such as `~/projects`. The agents' folders and the app's repo copies are always looked in.
-- **GitHub:** the pull requests you merged and the ones you reviewed (`gh search`), unless turned off.
+- **GitHub:** your commits and the pull requests you merged and reviewed, unless turned off.
 
-**Where the facts come from.** Your commits on any branch over the period, in every repository found, read with `git log` (merges and the app's own checkpoints left out; lock files, vendored and built files, and single commits of more than 5000 lines are not counted as lines written). The app's partial copies of repositories give file counts but no line counts, so nothing is downloaded. GitHub, when allowed. And the app's own record: pull requests merged, tasks finished, what each delivered, blockers and how they were solved, what held up after merging, and [outcomes](#outcome-proof-did-it-do-what-it-was-for) measured after shipping.
+**Where the facts come from.** Your commits on any branch over the period, in every repository found, read with `git log` (merges and the app's own checkpoints left out; lock files, vendored and built files, and single commits of more than 5000 lines are not counted as lines written). The app's partial copies of repositories give file counts but no line counts, so nothing is downloaded. From GitHub, when allowed, for each of your GitHub users and emails: the pull requests merged and reviewed, and your commits on the default branch of every repository the agents worked on, every repository of your merged pull requests, every one you pushed to in the period, and any a commit search finds; so a stale copy on this computer does not cut the history short, and work in repositories that are not on this computer counts too. An agent's repository on a company GitHub host is read from that host. The repositories are found first and then listed one by one with the API, a few at a time (commit searches by the thousand trip GitHub's limits); when GitHub asks to slow down, it waits and tries again. Only reads: nothing is posted. And the app's own record: pull requests merged, tasks finished, what each delivered, blockers and how they were solved, what held up after merging, and [outcomes](#outcome-proof-did-it-do-what-it-was-for) measured after shipping.
 
 **Two computers, such as a work laptop and a home one.** On one, **Export this computer's facts** (`agentmgr my-review --export facts.json`); on the other, **Add facts from another computer…** (`--add facts.json`). Each commit and pull request is counted once, and a full checkout's line counts are used over a partial copy's. Nothing goes through the hub or the network: the file moves only when you move it.
 
@@ -1917,7 +1918,7 @@ It is put together from what is already recorded, with no model call: the [work 
 - **Nothing is sent.** It is a draft for you to check and paste into your review form.
 
 ```bash
-agentmgr my-review --values values.txt --scale "Exceeds,Meets,Below" --folders ~/projects
+agentmgr my-review --values values.txt --scale "Exceeds,Meets,Below" --github-users octocat,octocat-work --folders ~/projects
 agentmgr my-review --period 2026 --draft --save
 agentmgr my-review --period 2026-H2 --export office.json   # on the other computer: --add office.json
 ```
