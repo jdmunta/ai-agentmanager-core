@@ -1869,6 +1869,7 @@ Also `GET/PUT/DELETE /api/agents/<id>/outcome`, `POST /api/agents/<id>/outcome/m
 | Numbers | Merged, opened, bugs fixed, issues filed, tasks finished and hours to merge, against the week before; and the estimated size in engineering hours |
 | Technical summary | Files and lines changed, the areas of the code touched, checks passed and commands recorded, tests tested, the average review scorecard, risks named and avoided, change requests, and the engines and models used |
 | Quality | How many of the week's merged pull requests held up, and the ones reverted or fixed afterwards |
+| Outcomes | The [outcomes](#outcome-proof-did-it-do-what-it-was-for) read after shipping in the period: achieved or not, with the number before and after against the target; and how many are still waiting to be read |
 | In progress | Open work by project: in review or in progress |
 | Blocked | What needs a decision or help, with what it waits for |
 

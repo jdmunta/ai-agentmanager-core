@@ -10384,3 +10384,34 @@ test('bughunt: a team hunt: a hunter per lens on a share of the limit, findings 
   assert.equal(hunts.list().hunts[0].last.status, 'done');
   assert.equal(hunts.list().findings.length, 1, 'not listed twice');
 });
+
+test('weekly summary: outcomes read after shipping in the period, against their targets; private ones not described', async () => {
+  const wk = await import('../src/weekly.js');
+  const { weekStart } = await import('../src/worklog.js');
+  const DAY = 86_400_000;
+  const now = new Date(2026, 10, 18, 12).getTime();
+  const start = weekStart(now);
+  const at = (d) => new Date(start + d * DAY + 36e5).toISOString();
+  const agent = (id, outcome, extra = {}) => ({ agent: { id, name: id, kind: 'task', intent: `Work ${id}`, brief: { status: 'done' }, prs: { p: { url: `https://github.com/acme/shop/pull/${id}`, state: 'MERGED' } }, outcome, ...extra }, view: { projectInfo: { name: 'shop' } } });
+  const read = (b, a, verdict, day = 2) => ({ status: 'agreed', what: 'checkout errors a day', op: '<', target: 5, days: 7, mergedAt: at(-5), baseline: { value: b, at: at(-6) }, after: { value: a, at: at(day) }, verdict });
+  const agents = [
+    agent('o1', read(12, 3, 'achieved')),
+    agent('o2', read(12, 11, 'not_achieved')),
+    agent('o3', read(12, 2, 'achieved', -3)), // read the week before: not this week's
+    agent('o4', { status: 'agreed', what: 'p95 ms', op: '<', target: 300, days: 7, mergedAt: at(1), baseline: { value: 400, at: at(0) }, after: null, verdict: null }),
+    agent('o5', { status: 'proposed', what: 'x', op: '<', target: 1 }),
+    agent('o6', read(9, 1, 'achieved'), { idea: { private: true } }),
+  ];
+  const f = wk.weeklyFacts({ start, events: [], agents, t: now });
+  assert.equal(f.outcomes.read.length, 3);
+  assert.deepEqual([f.outcomes.achieved, f.outcomes.waiting], [2, 1]);
+  const md = wk.weeklyMarkdown(f);
+  assert.match(md, /2 of 3 outcomes measured after shipping achieved/);
+  assert.match(md, /## Outcomes: did the work do what it was for\?/);
+  assert.match(md, /\*\*Achieved\*\*: \[Work o1\]\(https:\/\/github\.com\/acme\/shop\/pull\/o1\)\. checkout errors a day: 12 → 3 \(−75%\) \(target < 5\)/);
+  assert.match(md, /\*\*Not achieved\*\*: \[Work o2\]/);
+  assert.match(md, /- \(kept private\): Achieved/);
+  assert.match(md, /1 more outcome is waiting to be read/);
+  assert.doesNotMatch(md, /Work o3|Work o6/);
+  assert.equal(wk.weeklyFacts({ start, events: [], agents: [], t: now }).outcomes, null);
+});

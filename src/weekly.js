@@ -4,6 +4,7 @@
 //   Value (value.js)             - what each delivered piece is, and the engineering hours estimated
 //   the agents' own briefs       - how each piece was done, how it was checked, the risks named
 //   Quality (quality.js)         - how the week's merged pull requests held up
+//   Outcomes (outcome.js)        - the numbers read after work shipped, against their targets
 //   the agents as they are now   - what is in progress, and what is blocked
 // It is a technical summary: what was built and how it was verified. No money amounts are shown.
 // Work that is kept private (private.js) is counted but not described: no title and no link.
@@ -13,6 +14,7 @@ import path from 'node:path';
 import { paths } from './config.js';
 import { dayKey } from './budgets.js';
 import { keptPrivate } from './private.js';
+import { changeLine } from './outcome.js';
 import { totals as qualityTotals } from './quality.js';
 import { PERIODS, itemValue } from './value.js';
 import { weekStart } from './worklog.js';
@@ -198,6 +200,19 @@ export function weeklyFacts({ start, end = start + 7 * DAY, prevStart = start - 
   const qItems = (quality?.items ?? []).filter((it) => inWeek(it.mergedAt));
   const held = quality && qItems.length ? qualityTotals(qItems, quality.settings, t) : null;
 
+  // Outcomes read after shipping in this period, against what was agreed; and those still waiting.
+  const agreed = agents.filter(({ agent: a }) => a.outcome?.status === 'agreed');
+  const outcomes = agreed
+    .filter(({ agent: a }) => a.outcome.verdict && a.outcome.after?.at && inWeek(a.outcome.after.at))
+    .map(({ agent: a }) => {
+      const o = a.outcome;
+      const pr = Object.values(a.prs ?? {}).find((x) => x.state === 'MERGED' && x.source !== 'mentioned');
+      return hidden.has(a.id)
+        ? { title: PRIVATE, what: PRIVATE, link: null, verdict: o.verdict, private: true }
+        : { title: clip(String(a.intent ?? a.name).split('\n')[0], 120), what: o.what, target: `${o.op} ${o.target}`, change: changeLine(o.baseline, o.after), link: pr?.url ?? null, verdict: o.verdict };
+    });
+  const waiting = agreed.filter(({ agent: a }) => !a.outcome.verdict && a.outcome.mergedAt).length;
+
   const open = agents
     .filter(({ agent: a }) => a.kind === 'task' && !a.team && !(a.brief?.status === 'done' || a.brief?.results?.outcome === 'done'))
     .map(({ agent: a, view: v }) => {
@@ -230,9 +245,10 @@ export function weeklyFacts({ start, end = start + 7 * DAY, prevStart = start - 
     size,
     quality: held,
     problems: qItems.filter((it) => it.incidents?.length || it.after?.reverted || it.after?.fixes?.length).map((it) => ({ title: hidden.has(it.agentId) ? PRIVATE : clip(it.title), link: hidden.has(it.agentId) ? null : it.url, what: it.incidents?.length ? `caused ${it.incidents.length === 1 ? 'an incident' : `${it.incidents.length} incidents`} in production` : it.after?.reverted ? 'reverted' : 'fixed afterwards' })),
+    outcomes: outcomes.length || waiting ? { read: outcomes, achieved: outcomes.filter((o) => o.verdict === 'achieved').length, waiting } : null,
     blocked: open.filter((o) => o.state === 'blocked'),
     open: open.filter((o) => o.state !== 'blocked'),
-    keptPrivate: [...merged, ...finished, ...open].filter((e) => e.private).length,
+    keptPrivate: [...merged, ...finished, ...open, ...outcomes].filter((e) => e.private).length,
     projects: [...new Set([...merged, ...finished].map((e) => e.project))],
   };
 }
@@ -260,13 +276,14 @@ export function weeklyMarkdown(f, { who = '' } = {}) {
   const word = f.kind ?? 'week';
   const out = [`# ${KINDS[word]} summary: ${f.label}`, '', `${who ? `${who} · ` : ''}${f.complete ? `the ${word} as it ended` : `the ${word} so far`}`, ''];
   const done = f.merged.length + f.finished.length;
-  if (!done && !f.bugs.length && !r.prs_opened && !f.open.length && !f.blocked.length) return [...out, `Nothing was recorded this ${word}.`].join('\n');
+  if (!done && !f.bugs.length && !r.prs_opened && !f.open.length && !f.blocked.length && !f.outcomes?.read.length) return [...out, `Nothing was recorded this ${word}.`].join('\n');
 
   // One line a manager can repeat.
   const parts = [];
   if (r.prs_merged) parts.push(`${plural(r.prs_merged, 'pull request')} merged${f.projects.length > 1 ? ` across ${f.projects.length} projects` : f.projects.length === 1 ? ` in ${f.projects[0]}` : ''}`);
   if (f.finished.length) parts.push(`${plural(f.finished.length, 'more task')} finished`);
   if (r.bugs_fixed) parts.push(`${plural(r.bugs_fixed, 'bug')} fixed`);
+  if (f.outcomes?.read.length) parts.push(`${f.outcomes.achieved} of ${plural(f.outcomes.read.length, 'outcome')} measured after shipping achieved`);
   if (f.size) parts.push(`about ${f.size.hours} hours of engineering work delivered (an estimate)`);
   out.push(`## The ${word} in one line`, '', parts.length ? `${parts.join('; ')}.` : 'Work is in progress; nothing was delivered yet.', '');
 
@@ -304,6 +321,16 @@ export function weeklyMarkdown(f, { who = '' } = {}) {
     out.push('## Quality', '', f.quality.checked ? `${f.quality.held} of ${plural(f.quality.checked, 'merged pull request')} looked at held up${f.quality.watching ? ` (${f.quality.watching} still watched)` : ''}.${f.quality.unchecked ? ` ${f.quality.unchecked} not looked at yet.` : ''}` : 'The merged pull requests have not been looked at yet.');
     for (const x of f.problems) out.push(`- ${x.link ? `[${x.title}](${x.link})` : x.title}: ${x.what}`);
     out.push('');
+  }
+
+  const oc = f.outcomes;
+  if (oc) {
+    out.push('## Outcomes: did the work do what it was for?', '');
+    if (oc.read.length) out.push(`${oc.achieved} of ${plural(oc.read.length, 'outcome')} read after shipping ${oc.achieved === 1 ? 'was' : 'were'} achieved. Each is a number agreed before the work, read again from main after it merged.`, '');
+    const mark = { achieved: 'Achieved', not_achieved: 'Not achieved', unclear: 'Unclear' };
+    for (const o of oc.read) out.push(o.private ? `- ${PRIVATE}: ${mark[o.verdict]}` : `- **${mark[o.verdict]}**: ${o.link ? `[${o.title}](${o.link})` : o.title}. ${o.what}: ${o.change} (target ${o.target})`);
+    if (oc.read.length) out.push('');
+    if (oc.waiting) out.push(`${plural(oc.waiting, 'more outcome')} ${oc.waiting === 1 ? 'is' : 'are'} waiting to be read after ${oc.waiting === 1 ? 'its' : 'their'} work shipped.`, '');
   }
 
   if (f.open.length) out.push('## In progress', '', ...byProject(f.open, (e) => `${e.link ? `[${e.title}](${e.link})` : e.title} (${e.state})`));

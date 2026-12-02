@@ -57,7 +57,7 @@ import { ProposedIssues, issuesMarkdown } from './issues.js';
 import { MyActions } from './actions.js';
 import { designsMarkdown } from './designs.js';
 import { Reviews, reviewDraft, reviewMarkdown } from './reviews.js';
-import { CONTAINER_ENGINES, buildImage, claudeToken, dockerStatus, isBuilding, saveSecrets } from './container.js';
+import { CONTAINER_ENGINES, buildImage, claudeToken, dockerStatus, dockerStatusCached, isBuilding, saveSecrets } from './container.js';
 import { AgentkitReports } from './agentkit-reports.js';
 import { Builder } from './builder.js';
 import { Standup } from './standup.js';
@@ -1537,14 +1537,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   });
   // Isolation: Docker, the agent image, the Claude token for containers, and the default for new agents.
   let buildError = null;
-  const isolationView = async () => ({ ...(await dockerStatus(config)), building: isBuilding(), buildError, hasClaudeToken: Boolean(claudeToken()), engines: [...CONTAINER_ENGINES], default: config.isolation?.default ?? null });
-  api.get('/isolation', wrap(isolationView));
+  const isolationView = async ({ fresh = false } = {}) => ({ ...(await (fresh ? dockerStatus(config) : dockerStatusCached(config))), building: isBuilding(), buildError, hasClaudeToken: Boolean(claudeToken()), engines: [...CONTAINER_ENGINES], default: config.isolation?.default ?? null });
+  api.get('/isolation', wrap(() => isolationView()));
   api.post(
     '/isolation/build',
     wrap(async () => {
       buildError = null;
       buildImage(config).catch((err) => (buildError = err.message));
-      return isolationView();
+      return isolationView({ fresh: true });
     }),
   );
   api.put('/isolation/token', wrap(async (req) => (saveSecrets({ claudeOauthToken: String(req.body?.token ?? '').trim() || null }), isolationView())));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.103.1 (2026-12-01)
+
+- **Settings opens right away.** It used to wait for a dozen requests one after another, including a Docker check that could take up to 30 seconds when Docker Desktop is installed but stopped or starting. The requests now run together, the dialog opens when the quick ones are back, and Docker and Start at login fill in after it opens ("Checking Docker…"). The Docker check gives up after 5 seconds ("Docker did not answer within 5 seconds") and its answer is kept for a minute.
+- **Outcomes in the Weekly summary.** The week in one line says how many outcomes read after shipping were achieved, and a new Outcomes section lists each one, Achieved or Not achieved, with the number before and after against its target, and how many are still waiting to be read. Work that is kept private is listed without a description. A week with only outcome readings is no longer reported as having nothing recorded.
+
 ## 1.103.0 (2026-12-01)
 
 - **Outcome proof: did the work do what it was for?** One number the work should move ("checkout errors a day"), a read-only command that prints it, and a target (`< 5`), agreed with you. It is read before the work merges and again some days after (7 by default), in a checkout of main of its own, and the result is the number against the target: **Achieved**, **Not achieved** or **Unclear**. No model decides it. Tick **Measure the outcome after it ships** in New agent (`agentmgr add --outcome`) and the agent proposes one in its spec, or set your own from **More → Measure the outcome…** (`agentmgr outcome`). A missed outcome shows in Glance under To fix.
