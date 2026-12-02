@@ -66,6 +66,7 @@ import { Quality } from './quality.js';
 import { recordMarkdown } from './record.js';
 import { Weekly } from './weekly.js';
 import { SelfReview } from './selfreview.js';
+import { Search } from './search.js';
 import { queueMarkdown, readQueue } from './readfirst.js';
 import { blameMarkdown } from './blame.js';
 import { checklistMarkdown } from '../public/checklist.js';
@@ -442,6 +443,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // A self review for a year, a half or a quarter (selfreview.js): your commits in every repository,
   // GitHub, the app's record and other computers' exported facts, in a review form's sections. A draft.
   const selfReview = new SelfReview({ manager, store, worklog, quality, config, who: me, gitEmail: identity().then((i) => i.git?.email ?? null, () => null), log: (m) => console.log(`[agentmgr] ${m}`) });
+  // Search every agent's work (search.js): transcripts are read once, a minute after starting, so the first search is quick.
+  const search = new Search({ agents: () => store.list() });
+  setTimeout(() => search.warm().catch(() => {}), 60_000).unref?.();
   // AI News: the frontier labs' latest releases, summarized (news.js).
   let pushNews = () => {};
   const news = new News({
@@ -1430,6 +1434,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/update', wrap(() => updates.status()));
   api.post('/update/check', wrap(async () => (await updates.refresh(), updates.status())));
   api.post('/update', wrap((req) => updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage })));
+  // Updating by itself (update.js): the restart waits until no agent is working.
+  updates.startAuto({
+    beforeInstall: keepPage,
+    quiet: () => {
+      const working = store.list().filter((a) => manager.runtimes.get(a.id)?.pty && manager.runtimes.get(a.id).busy);
+      return working.length ? { ok: false, why: `${working.length === 1 ? `${working[0].name} is` : `${working.length} agents are`} working` } : { ok: true };
+    },
+  });
   const personOnly = (req, what) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
   };
@@ -1440,7 +1452,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.put(
     '/update',
     wrap((req) => {
-      saveConfig({ updates: updates.setCheck(req.body?.check !== false) });
+      const b = req.body ?? {};
+      if ('check' in b || !('auto' in b)) saveConfig({ updates: updates.setCheck(b.check !== false) });
+      if ('auto' in b) saveConfig({ updates: updates.setAuto(b.auto === true) });
       return updates.status();
     }),
   );
@@ -1727,6 +1741,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Weekly summary (weekly.js): a week's work and achievements on one page, for management. A draft: nothing is sent.
   api.get('/weekly', wrap((req) => weekly.report({ kind: String(req.query.kind ?? 'week'), current: req.query.current === '1' })));
   api.post('/weekly/save', wrap((req) => weekly.save({ kind: String(req.body?.kind ?? 'week'), current: req.body?.current === true })));
+  // Search (search.js): a word or phrase in every agent's conversations and record, closed agents too.
+  api.get('/search', wrap((req) => search.query(String(req.query.q ?? ''), { agent: req.query.agent ? manager.mustGet(String(req.query.agent)).id : null, project: req.query.project ? String(req.query.project) : null })));
   // Self review (selfreview.js): your inputs, the review for a period, a first draft worded on your engine,
   // and facts exported from or added from another computer. Nothing is sent to anyone.
   api.get('/self-review', wrap(() => selfReview.view()));
@@ -2829,6 +2845,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     budgets.close();
     playbooks.close();
     updates.close();
+    clearInterval(updates.autoTimer);
     const sharesClosed = shares.close();
     clearInterval(focusTick);
     slackbot.stop();

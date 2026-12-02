@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.106.0 (2026-12-02)
+
+- **Search agents.** One search over every agent's work, closed agents too: what each was asked, said and did in its sessions, and its task, brief, documents, pull requests, reviews and notes. **☰ → Search agents…**, or type in **Go to** (⌘K) and pick **Search every agent for "…"**; `agentmgr search <words>` in a terminal. Every word must match within one message or one part of the record, and "quotes" keep a phrase together. Results are grouped by agent, newest first, with the words marked; a click opens the agent, and a hit in a running agent's conversation opens its terminal with Find set to the words. Nothing is sent and no model is called. Transcripts are read once and kept as text, then only what was added is read: on a real history of 280 MB of sessions, the first read took under a second and each search a few milliseconds.
+- **Update by itself when every agent is waiting or stopped.** A setting in **☰ → Settings → Updates** (`agentmgr update --auto on`), off by default. A new release is installed as soon as it is found while agents go on working; the restart onto it waits until no agent is working, seen twice a minute apart so the gap between two turns isn't taken for it, and the agents resume after it. **Restart to use …** in the top bar says which agent it is waiting for. A failed install is not tried again for that release.
+- **Tests:** the check that a daemon stuck shutting down exits within its limit gave a busy CI runner too short a window to see it closing; the limit in that test is now 2.5 s instead of 1.5 s.
+
 ## 1.105.0 (2026-12-02)
 
 - **Install now, restart later.** The update window has a third choice next to **Update and restart**: **Install now, restart later** (`agentmgr update --no-restart`). It installs the new version and leaves the running daemon and its agents as they are, so work in the middle goes on. The top bar then shows **Restart to use …**: the restart takes seconds when the agents are at a good point (also **About → Restart**, or `agentmgr restart`), and they resume after it. Until the restart, the daemon serves the page it started with, kept in memory, so an open page doesn't load the new version's files against the old daemon; this also covers pages loaded while an ordinary update is installing.

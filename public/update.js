@@ -20,7 +20,7 @@ export function initUpdate({ api, esc, toast, $ }) {
       btn.title = `Version ${s.latest} is out (you have ${s.current}). Install it and restart now, or install now and restart later.`;
     } else if (pending) {
       btn.textContent = `Restart to use ${s.pending.to}`;
-      btn.title = `${s.pending.to} is installed; this is still ${s.pending.from} until a restart. Running agents resume after it.`;
+      btn.title = `${s.pending.to} is installed; this is still ${s.pending.from} until a restart. Running agents resume after it.${s.auto ? ` It restarts by itself once no agent is working${s.waitingFor ? ` (now ${s.waitingFor})` : ''}.` : ''}`;
     }
     $('#about-auto').checked = s?.check !== false;
     $('#about-install').hidden = !ready;

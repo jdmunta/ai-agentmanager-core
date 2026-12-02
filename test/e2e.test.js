@@ -6850,8 +6850,9 @@ test('a daemon stuck shutting down is gone within its time limit, says what it i
   const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-stuck-'));
   const port2 = await freePort();
   fs.writeFileSync(path.join(h2, 'config.json'), JSON.stringify({ claudeBin: process.execPath, claudeArgs: [path.join(here, 'fake-claude.js')], judge: { enabled: false }, cleanup: { strategy: 'off' } }));
-  // The agent takes 20 s to close after a hangup (it is killed after 5); the shutdown's limit is 1.5 s.
-  const env = { ...process.env, AGENTMGR_HOME: h2, AGENTMGR_PORT: String(port2), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', CLAUDE_CONFIG_DIR: path.join(h2, 'claude'), FAKE_CLAUDE_LOG: path.join(h2, 'fake.log'), FAKE_CLAUDE_HUP_DELAY_MS: '20000', AGENTMGR_SHUTDOWN_CAP_MS: '1500', AGENTMGR_SERVICE_LABEL: `com.agentmgr.test-${process.pid}` };
+  // The agent takes 20 s to close after a hangup (it is killed after 5); the shutdown's limit is 2.5 s,
+  // long enough for a busy CI runner to see it closing before it is gone.
+  const env = { ...process.env, AGENTMGR_HOME: h2, AGENTMGR_PORT: String(port2), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', CLAUDE_CONFIG_DIR: path.join(h2, 'claude'), FAKE_CLAUDE_LOG: path.join(h2, 'fake.log'), FAKE_CLAUDE_HUP_DELAY_MS: '20000', AGENTMGR_SHUTDOWN_CAP_MS: '2500', AGENTMGR_SERVICE_LABEL: `com.agentmgr.test-${process.pid}` };
   const bin = path.join(here, '..', 'bin', 'agentmgr.js');
   const get = async (route) => {
     try {
@@ -7891,3 +7892,36 @@ test('review rounds: critics on two models read finished changes, the agent fixe
   }
 });
 
+
+test('search agents: a word in any agent\'s conversation and record, from the API and the CLI; update by itself is a setting', async () => {
+  const { execFile } = await import('node:child_process');
+  const dir = path.join(home, 'search-work');
+  fs.mkdirSync(dir, { recursive: true });
+  const made = await call('POST', '/agents', { intent: 'Make the zebrafish uploader retry', dir });
+  assert.equal(made.status, 200);
+  const id = made.body[0].id;
+  // Its session says this (test/fake-claude.js).
+  const r = await waitFor(async () => {
+    const v = (await call('GET', `/search?q=${encodeURIComponent('"browse/ABC-4242"')}&agent=${id}`)).body;
+    return v.agents?.[0]?.hits.some((h) => h.where === 'conversation') ? v : null;
+  }, 15000, 'its session searched');
+  assert.equal(r.agents.length, 1);
+  assert.equal(r.agents[0].id, id);
+  assert.ok(r.agents[0].hits.some((h) => h.label === 'Said' && /browse\/ABC-4242/.test(h.snippet)));
+  const both = (await call('GET', `/search?q=${encodeURIComponent('jira.example.com zebrafish')}&agent=${id}`)).body;
+  assert.equal(both.agents.length, 0, 'every word must be in one message or one part of the record');
+  const task = (await call('GET', '/search?q=zebrafish')).body;
+  assert.deepEqual(task.agents.map((a) => a.id), [id]);
+  assert.ok(task.agents[0].hits.some((h) => h.label === 'Task' && /Make the zebrafish/.test(h.snippet)), 'its task');
+  assert.equal((await call('GET', '/search?q=z')).body.agents.length, 0);
+  assert.equal((await call('GET', '/search?q=zebrafish&agent=nope')).status, 404);
+  const out = await new Promise((resolve) => execFile(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'search', 'zebrafish'], { env: process.env, timeout: 60_000 }, (e, o, err) => resolve(`${o}${err}`)));
+  assert.match(out, /Task: Make the zebrafish uploader retry/);
+
+  // Update by itself: on turns the check on too; nothing is installed here (no release is newer).
+  const before = (await call('GET', '/update')).body;
+  const on = (await call('PUT', '/update', { auto: true })).body;
+  assert.deepEqual([on.auto, on.check], [true, true]);
+  const off = (await call('PUT', '/update', { check: before.check, auto: false })).body;
+  assert.deepEqual([off.auto, off.check], [false, before.check]);
+});

@@ -137,6 +137,7 @@ export function initMenu({ api, esc, toast, $ }) {
       form.autoModels.value = modelList(autonomy);
       $('#settings-autonomy-state').textContent = autonomy ? `${autonomy.agents} agent${autonomy.agents === 1 ? '' : 's'} running without you now; ${autonomy.calls} of ${autonomy.dailyCalls} calls today${autonomy.lastModel ? `, last answered by ${autonomy.lastModel}` : ''}.` : '';
       form.updateCheck.checked = u?.check !== false;
+      form.updateAuto.checked = u?.auto === true;
       $('#settings-containers').hidden = !local;
       $('#settings-service').hidden = true;
       if (local) {
@@ -220,7 +221,7 @@ export function initMenu({ api, esc, toast, $ }) {
     e.preventDefault();
     try {
       const c = await api('PUT', '/cleanup', { maxRunning: form.maxRunning.value.trim() || null, idleHours: form.idleHours.value.trim() || null });
-      await api('PUT', '/update', { check: form.updateCheck.checked }).catch(() => {});
+      await api('PUT', '/update', { check: form.updateCheck.checked || form.updateAuto.checked, auto: form.updateAuto.checked }).catch(() => {});
       if (features) {
         const want = Object.fromEntries(FEATURE_KEYS.map((k) => [k, form[`feat_${k}`].checked]));
         if (FEATURE_KEYS.some((k) => want[k] !== features.features[k]) || form.me.value.trim() !== (features.me ?? '')) {

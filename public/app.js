@@ -80,6 +80,7 @@ import { initProof, proofRows } from '/proof.js';
 import { initTimeline } from '/timeline.js';
 import { initWeekly } from '/weekly.js';
 import { initSelfReview } from '/selfreview.js';
+import { initSearch } from '/search.js';
 import { initReadFirst, readFirstRow } from '/readfirst.js';
 import { initGlance } from '/glance.js';
 import { checklistRows } from '/checklist.js';
@@ -473,9 +474,13 @@ const keysUi = initKeys({ $, esc, run: (act) => shortcut(act) });
 // Files on this computer: send one from this device, fetch one to it (files.js).
 initFiles({ api, esc, toast, ago, $ });
 // Go to (Ctrl+K): the agents that wait for you first.
+// Search agents: words in every agent's work (search.js); a hit in a running agent's conversation opens its terminal and finds it there.
+const searchUi = initSearch({ api, $, esc, toast: (m, ms) => toast(m, ms), openAgent: (id) => (showTab('agents'), select(id)), findInTerminal: (id, q) => agents.get(id)?.runtime?.running && (term.open(id), findInTerminal(id, q)) });
+$('#search-btn').onclick = () => searchUi.open();
 initPalette({
   $,
   esc,
+  searchAll: (q) => searchUi.open(q),
   select: (id) => (showTab('agents'), select(id)),
   agents: () =>
     [...agents.values()]
@@ -3213,6 +3218,25 @@ function select(id) {
 
 // ------------------------------------------------------------------ terminal
 
+/**
+ * Find `q` in an agent's terminal once it is open with its output: a search result from its
+ * conversation. Its earlier output may be gone from the terminal; then the find bar says None.
+ */
+function findInTerminal(id, q, tries = 20, typed = false) {
+  if (selectedId !== id) return;
+  const open = term.agentId === id && term.xterm && term.find;
+  if (open) {
+    const input = $('#term-find input');
+    // Once typed in, it is the person's: changed since, it is left alone.
+    if (typed && input.value !== q) return;
+    input.value = q;
+    typed = true;
+    term.find.open();
+    // Found, or its output has had time to come: done. Otherwise look again as it arrives.
+    if ($('#term-find .term-find-n').textContent !== 'None' || tries <= 0) return;
+  } else if (tries <= 0) return;
+  setTimeout(() => findInTerminal(id, q, tries - 1, typed), 250);
+}
 
 const term = {
   agentId: null,
