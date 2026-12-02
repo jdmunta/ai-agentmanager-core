@@ -10196,3 +10196,191 @@ test('find in a terminal: every place a word is, ignoring case, a wrapped line s
   assert.deepEqual(matchesIn(rows, 20, ''), []);
   assert.deepEqual(matchesIn(rows, 20, 'missing'), []);
 });
+
+test('outcome proof: the number read from a command, against a target, before and days after it merged', async () => {
+  const { parseTarget, numberIn, parseOutcome, cleanOutcome, verdictOf, changeLine, Outcomes, dueAt } = await import('../src/outcome.js');
+  assert.deepEqual(parseTarget('< 5'), { op: '<', value: 5 });
+  assert.deepEqual(parseTarget('>=99.5 %'), { op: '>=', value: 99.5 });
+  assert.deepEqual(parseTarget('== 1,200'), { op: '=', value: 1200 });
+  assert.equal(parseTarget('about 5'), null);
+  assert.equal(numberIn('Errors today: 12\n'), 12);
+  assert.equal(numberIn('p95 1,234.5 ms (from 2 hosts)'), 2, 'the last number printed counts');
+  assert.equal(numberIn('\x1b[32m-3\x1b[0m'), -3);
+  assert.equal(numberIn('none'), null);
+  const spec = '# Spec\n\n## Acceptance criteria\n- x\n\n## Outcome\n- Measure: checkout errors a day\n- Command: `./scripts/errors.sh --today`\n- Target: < 5\n- After: 10 days\n\n## Notes\n';
+  assert.deepEqual(parseOutcome(spec), { what: 'checkout errors a day', command: './scripts/errors.sh --today', op: '<', target: 5, days: 10 });
+  assert.equal(parseOutcome('## Outcome\n- Measure: none\n'), null, 'no command or target: nothing proposed');
+  assert.deepEqual(cleanOutcome({ what: ' load  time ', command: 'node bench.js', target: '<= 2' }), { what: 'load time', command: 'node bench.js', op: '<=', target: 2, days: 7 });
+  assert.throws(() => cleanOutcome({ what: 'x', command: 'rm -rf build && echo 1', target: '< 1' }), /not run/);
+  assert.throws(() => cleanOutcome({ what: 'x', command: 'echo 1', target: 'soon' }), /comparison/);
+  assert.throws(() => cleanOutcome({ what: 'x', command: 'echo 1', target: '< 1', days: 0 }), /1 to 90/);
+  const o = { op: '<', target: 5 };
+  assert.equal(verdictOf(o, { value: 3 }), 'achieved');
+  assert.equal(verdictOf(o, { value: 5 }), 'not_achieved');
+  assert.equal(verdictOf(o, { value: null }), 'unclear');
+  assert.equal(changeLine({ value: 12 }, { value: 3 }), '12 → 3 (−75%)');
+  assert.equal(changeLine(null, { value: 3 }), '3');
+
+  // The daemon's side, with a store and a command of its own: baseline now, after once due.
+  const agents = new Map([['a1', { id: 'a1', name: 'fix-errors', outcome: null, prs: {} }]]);
+  const manager = {
+    mustGet: (id) => agents.get(id) ?? (() => { throw new Error('no agent'); })(),
+    patch: (id, p) => agents.set(id, { ...agents.get(id), ...p }),
+  };
+  let value = 12;
+  const ran = [];
+  const outcomes = new Outcomes({
+    manager,
+    store: { list: () => [...agents.values()] },
+    run: async (command, { cwd }) => (ran.push({ command, cwd }), { ok: true, code: 0, tail: `errors: ${value}` }),
+    readSpec: () => spec,
+    mergedAt: (a) => (a.prs.merged ? '2026-11-01T00:00:00.000Z' : null),
+  });
+  assert.equal(outcomes.view('a1').status, 'proposed', "the agent's proposal, from its spec");
+  outcomes.agree('a1', { what: 'checkout errors a day', command: './scripts/errors.sh --today', target: '< 5', days: 10 });
+  assert.equal(agents.get('a1').outcome.from, 'agent', 'agreed as the agent wrote it');
+  await outcomes.running.get('a1');
+  assert.equal(agents.get('a1').outcome.baseline.value, 12);
+  await outcomes.tick(Date.parse('2026-11-05'));
+  assert.equal(agents.get('a1').outcome.mergedAt, null, 'not merged: nothing to read yet');
+  agents.get('a1').prs.merged = true;
+  await outcomes.tick(Date.parse('2026-11-05'));
+  assert.equal(agents.get('a1').outcome.mergedAt, '2026-11-01T00:00:00.000Z');
+  assert.equal(dueAt(agents.get('a1').outcome), '2026-11-11T00:00:00.000Z');
+  await outcomes.tick(Date.parse('2026-11-06'));
+  assert.equal(agents.get('a1').outcome.after, null, 'not due yet');
+  value = 2;
+  await outcomes.tick(Date.parse('2026-11-12'));
+  const done = agents.get('a1').outcome;
+  assert.equal(done.after.value, 2);
+  assert.equal(done.verdict, 'achieved');
+  assert.equal(done.history.length, 2);
+  assert.deepEqual(outcomes.summary().achieved.map((x) => x.change), ['12 → 2 (−83%)']);
+  assert.equal(ran.length, 2, 'read twice: before and after');
+});
+
+test('traceability: the chain from the request to the outcome, each point with the files its evidence names', async () => {
+  const { chainOf, chainMarkdown, namesFile } = await import('../src/traceability.js');
+  assert.equal(namesFile('fixed in src/cart.js and tested', 'src/cart.js'), true);
+  assert.equal(namesFile('see cart.js line 4', 'src/cart.js'), true);
+  assert.equal(namesFile('see minicart.js', 'src/cart.js'), false, 'part of another name');
+  const trace = {
+    source: 'agreed',
+    rows: [
+      { id: 'A1', text: 'Totals round to cents', status: 'met', evidence: 'cart.js rounds; cart.test.js covers 0.1+0.2', proof: [{ title: 'Unit tests', command: 'npm test', exit: 0, rerun: 'same' }], gap: null },
+      { id: 'A2', text: 'Errors are logged', status: 'unverified', evidence: '', proof: [], gap: 'nothing recorded for it' },
+    ],
+    counts: { points: 2, met: 1, notMet: 0, shown: 1, gaps: 1 },
+  };
+  const c = chainOf({
+    agent: { id: 'a1', name: 'fix-cart', intent: 'PROJ-7 Fix cart rounding' },
+    trace,
+    files: ['src/cart.js', 'test/cart.test.js', 'src/logger.js'],
+    prs: [{ url: 'https://github.com/o/r/pull/3', number: 3, state: 'MERGED' }, { url: 'https://github.com/o/r/pull/9', source: 'mentioned' }],
+    issue: { key: 'PROJ-7', url: null, title: 'Cart rounding' },
+    outcome: { status: 'agreed', what: 'rounding errors a day', op: '<', target: 1, days: 7, baseline: { value: 9 }, after: { value: 4 }, verdict: 'not_achieved' },
+  });
+  assert.deepEqual(c.rows[0].code, ['src/cart.js']);
+  assert.deepEqual(c.rows[0].tests, ['test/cart.test.js']);
+  assert.deepEqual(c.changes.untraced, ['src/logger.js']);
+  assert.equal(c.prs.length, 1, "only its own pull requests");
+  assert.deepEqual(c.gaps, ['A2: nothing recorded for it', '1 changed file no point names', 'The outcome was not achieved: 9 → 4 (−56%) against < 1']);
+  const md = chainMarkdown(c);
+  for (const s of ['## 1. Request', 'PROJ-7', '**A1** Totals round to cents', 'Code: `src/cart.js`', 'Tests: `test/cart.test.js`', '`npm test` (exit 0), same result run again', '`src/logger.js`', '#3', '**Not achieved**', '## Gaps']) assert.ok(md.includes(s), s);
+});
+
+test('bughunt: a team hunt: a hunter per lens on a share of the limit, findings put together and checked once', async () => {
+  const { BugHunts, LENSES, TEAM, hunterPrompt, mergeTeam, normalizeFindings, sameBug, splitBudget, teamLenses } = await import('../src/bughunt.js');
+  // Lenses: the default three, or 2 to 5 known ones; each hunter is told its own.
+  assert.deepEqual(teamLenses(undefined), TEAM.lenses);
+  assert.deepEqual(teamLenses(['security', 'bogus', 'security', 'contracts']), ['security', 'contracts']);
+  assert.throws(() => teamLenses(['security']), /2 to 5 lenses/);
+  assert.equal(teamLenses(Object.keys(LENSES)).length, 5);
+  const p = hunterPrompt('/f', { path: '', focus: 'module', lens: 'security', team: 3 });
+  assert.match(p, /one of 3 hunters/);
+  assert.match(p, /Your lens: Security and data: untrusted input/);
+  assert.doesNotMatch(hunterPrompt('/f', { path: '', focus: 'module' }), /Your lens/);
+  assert.equal(splitBudget(5, 3), 1.66);
+  assert.equal(splitBudget(3, 3), 1);
+
+  // The same bug: same file and nearly the same line, a few lines apart in some of the same words,
+  // or much the same words; another file never. Seen in a real team run: in a small file, a bug a
+  // few lines away in other words is another bug.
+  const a = { title: 'Upload retries forever on a dead server', file: 'src/upload.js', line: 42, severity: 'high', confidence: 0.9, evidence: { type: 'test' } };
+  assert.equal(sameBug(a, { ...a, title: 'No give-up when the server is down', line: 44 }), true);
+  assert.equal(sameBug(a, { ...a, title: 'First retry has no backoff', line: 46 }), false);
+  assert.equal(sameBug(a, { ...a, title: 'Upload never stops on a dead collector', line: 47 }), true);
+  assert.equal(sameBug(a, { ...a, title: 'Wrong content type', line: 90 }), false);
+  assert.equal(sameBug(a, { ...a, title: 'upload retries forever when the server is dead', line: 200 }), true);
+  assert.equal(sameBug(a, { ...a, file: 'src/other.js' }), false);
+  assert.equal(sameBug({ ...a, file: null }, { ...a, file: null, line: null }), true);
+
+  // Put together: told by the one with a failing test, at the worst severity, found-by-two first.
+  const merged = mergeTeam([
+    { agentId: 'h1', lens: 'correctness', findings: [a, { title: 'Off by one in paging', file: 'src/page.js', line: 3, severity: 'medium', confidence: 0.8, evidence: { type: 'test' } }] },
+    { agentId: 'h2', lens: 'errors', findings: [{ ...a, title: 'Never gives up on a dead server', line: 44, severity: 'critical', confidence: 0.6, evidence: { type: 'trace' } }] },
+    { agentId: 'h3', lens: 'security', findings: [{ title: 'Token in the log', file: 'src/log.js', line: 1, severity: 'critical', confidence: 0.7, evidence: { type: 'test' } }] },
+  ]);
+  assert.deepEqual(
+    merged.map((m) => [m.title, m.severity, m.hunters, m.lenses, m.foundBy, m.evidence.type]),
+    [
+      ['Upload retries forever on a dead server', 'critical', 2, ['correctness', 'errors'], 'h1', 'test'],
+      ['Token in the log', 'critical', 1, ['security'], 'h3', 'test'],
+      ['Off by one in paging', 'medium', 1, ['correctness'], 'h1', 'test'],
+    ],
+  );
+
+  // Not by chaining: near the near one (44 is 2 from 42, 46 is 2 from 44) is not the same bug.
+  const chain = mergeTeam([
+    { agentId: 'h1', lens: 'correctness', findings: [a] },
+    { agentId: 'h2', lens: 'errors', findings: [{ ...a, title: 'Spins when the report cannot be serialized', line: 44 }, { ...a, title: 'First retry has no backoff', line: 46, severity: 'low' }] },
+  ]);
+  assert.deepEqual(chain.map((m) => [m.line, m.hunters]), [[42, 2], [46, 1]]);
+
+  // A run: three hunters at once, one run at a time; merged once all are done.
+  const agents = new Map();
+  const store = { data: {}, save() {}, list: () => [...agents.values()], get: (id) => agents.get(id) ?? null };
+  const manager = {
+    on() {},
+    off() {},
+    resolveProject: (k) => (k === 'app' ? { key: 'app' } : null),
+    create(o) {
+      const x = { id: `h${agents.size + 1}`, name: o.name, intent: o.intent, project: o.project, hunting: o.hunting, desired: 'running', workdir: null };
+      agents.set(x.id, x);
+      return x;
+    },
+    patch: (id, fields) => Object.assign(agents.get(id), fields),
+    stop: (id) => (agents.get(id).desired = 'stopped'),
+  };
+  const asked = [];
+  const judge = { ask: async (key) => (asked.push(key), { real: true, confidence: 0.9, severity: 'high', reason: 'yes' }) };
+  const replies = { correctness: { findings: [{ ...a, why: 'no limit', evidence: { type: 'test', detail: 'FAIL' } }] }, errors: { findings: [{ ...a, title: 'Never gives up on a dead server', line: 44, why: 'loops', evidence: { type: 'trace', detail: 'x' } }] }, security: { findings: [] } };
+  const hunts = new BugHunts({ manager, store, judge, read: (id) => normalizeFindings(replies[agents.get(id).hunting.lens]) });
+  assert.throws(() => hunts.add({ project: 'app', team: true, maxUsd: 1 }), /at least \$1\.5/);
+  const h = hunts.add({ project: 'app', team: true, maxUsd: 3 });
+  const r = hunts.run(h.id);
+  assert.equal(r.agents.length, 3);
+  assert.deepEqual(r.agents.map((x) => [agents.get(x.id).budgetUsd, agents.get(x.id).hunting.lens, agents.get(x.id).hunting.team]), [[1, 'correctness', 3], [1, 'errors', 3], [1, 'security', 3]]);
+  assert.match(agents.get(r.agents[1].id).intent, /error handling and failure paths lens$/);
+  assert.throws(() => hunts.run(h.id), /one at a time/);
+  assert.deepEqual(await hunts.ingest(r.agents[0].id), { waiting: 2 });
+  assert.equal(hunts.list().running.team.filter((m) => m.status === 'done').length, 1);
+  assert.equal(asked.length, 0, 'nothing checked until all are done');
+  await hunts.ingest(r.agents[2].id);
+  // The last one ends without saying done (stopped): the sweep takes it in.
+  agents.get(r.agents[1].id).desired = 'stopped';
+  await hunts.sweep();
+  const list = hunts.list();
+  assert.equal(list.running, null);
+  assert.deepEqual(list.findings.map((f) => [f.title, f.hunters, f.lenses, f.status]), [['Upload retries forever on a dead server', 2, ['correctness', 'errors'], 'open']]);
+  assert.equal(asked.length, 1, 'the judge checks the merged finding once');
+  assert.deepEqual([list.hunts[0].last.found, list.hunts[0].last.kept, list.hunts[0].running], [1, 1, false]);
+  assert.equal(list.hunts[0].last.team[0].findings, undefined, 'raw findings not kept');
+  // A deleted hunter doesn't hold a run up.
+  const r2 = hunts.run(h.id);
+  for (const x of r2.agents.slice(0, 2)) await hunts.ingest(x.id);
+  agents.delete(r2.agents[2].id);
+  await hunts.sweep();
+  assert.equal(hunts.list().hunts[0].last.status, 'done');
+  assert.equal(hunts.list().findings.length, 1, 'not listed twice');
+});

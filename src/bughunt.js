@@ -11,6 +11,12 @@
 // judge reviews the change against the finding, and what holds up is opened as a draft pull
 // request for you to review. Nothing is merged. A fix that doesn't hold up stays in the list with
 // the reason (and, when you asked for it, is filed as an issue so it isn't lost).
+//
+// A hunt can run as a team: several hunters at once on the same scope, each told its own lens
+// (correctness, failure paths, security…), on an equal share of the cost limit. When all of them
+// are done, their findings are put together: the same bug found by two hunters is one finding,
+// marked with how many found it and ranked first. Then the judge checks each one once, as for a
+// single hunter.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -34,6 +40,15 @@ export const KINDS = {
   performance: 'Performance that breaks under load',
 };
 export const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+// A team's lenses, in the order a team of a given size takes them.
+export const LENSES = {
+  correctness: { label: 'Correctness and edge cases', focus: 'wrong results and edge cases: empty, huge or unusual inputs, boundaries and off-by-one, inputs arriving together' },
+  errors: { label: 'Error handling and failure paths', focus: 'what happens when things fail: I/O and network errors, timeouts, partial failure, retries, errors swallowed or reported wrongly, cleanup on the way out' },
+  security: { label: 'Security and data', focus: 'untrusted input reaching queries, commands, paths or HTML; authentication and authorization; secrets in code or logs; data lost or corrupted' },
+  concurrency: { label: 'Concurrency and state', focus: 'races, state changed from two places, ordering assumptions, deadlocks, state left inconsistent after a crash or restart' },
+  contracts: { label: 'API contracts and compatibility', focus: 'callers and callees that disagree: changed signatures, return shapes, status codes, config or file formats, and old data or clients that still use the old shape' },
+};
+export const TEAM = { min: 2, max: 5, lenses: ['correctness', 'errors', 'security'] };
 export const SCHEDULES = { manual: 'Only when you press Hunt now', nightly: 'Every night (1–5am), when no hunt is running' };
 export const STATUSES = ['open', 'fixing', 'pr', 'done', 'filed', 'notbug', 'snoozed', 'dropped'];
 
@@ -43,6 +58,8 @@ const KEEP_AT = 0.6;
 // Fix automatically: at most this many pull requests a run, and never for less than this each.
 export const MAX_AUTO_PRS = 3;
 const MIN_FIX_USD = 0.5;
+// A team hunter's share of the cost limit is at least this.
+const MIN_HUNTER_USD = 0.5;
 const err = (status, message) => Object.assign(new Error(message), { status });
 const clip = (s, n) => {
   const t = String(s ?? '').trim();
@@ -68,8 +85,12 @@ export function hunterPrompt(file, h) {
         ? `Look at what changed in ${where} since commit ${h.since}: "git log --oneline ${h.since}..HEAD -- ${h.path || '.'}" and "git diff ${h.since}..HEAD -- ${h.path || '.'}". Read enough of the code around each change to judge it.`
         : `Look at what changed in ${where} in the last 14 days: "git log --since=14.days --oneline -- ${h.path || '.'}" and the diffs of those commits. Read enough of the code around each change to judge it.`
       : `Go through ${where}, a part at a time. ${h.covered?.length ? `Earlier runs covered: ${h.covered.slice(-40).join(', ')}. Start with what they didn't, or what changed since.` : 'Start with the code that matters most: entry points, shared state, I/O and error paths.'} Note in "covered" what you went through.`;
+  const lens = LENSES[h.lens];
   return [
     `You are hunting for bugs in this repository for the user, in the background. Scope: ${where}. Looking for: ${kinds}.`,
+    lens
+      ? `You are one of ${h.team ?? 'several'} hunters on this at once, each with a lens of its own; the others cover the rest, so go deep on yours. Your lens: ${lens.label}: ${lens.focus}. Report a bug outside it only when it is serious and you can prove it.`
+      : null,
     scope,
     "Don't change the code: never commit, push, open pull requests or edit files in the repository. You may build, run the tests, and write new test files to prove a bug (outside the repository's own test folders if you can, or delete them afterwards). The user decides what to fix.",
     'Report only real bugs: behaviour that is wrong for some input, timing or state the code can actually get into. Not style, naming, missing comments, refactoring ideas or speculation. ' +
@@ -92,7 +113,9 @@ export function hunterPrompt(file, h) {
       '  "notes": "<what you checked and found fine, in a few lines>"\n' +
       '}',
     'When you are done, set your status as done in the brief, with how many bugs you found in one line.',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 const lineOf = (v) => (Number.isInteger(v) && v > 0 ? v : null);
@@ -149,6 +172,80 @@ export function fingerprint(huntKey, f) {
     .sort()
     .join(' ');
   return crypto.createHash('sha1').update(`${huntKey}|${f.file ?? ''}|${words}`).digest('hex').slice(0, 12);
+}
+
+/** A team's lenses from what was asked: known ones, no repeats, 2 to 5; the default three otherwise. */
+export function teamLenses(list) {
+  const picked = [...new Set((Array.isArray(list) ? list : []).filter((k) => LENSES[k]))];
+  if (!picked.length) return [...TEAM.lenses];
+  if (picked.length < TEAM.min || picked.length > TEAM.max) throw err(400, `A team has ${TEAM.min} to ${TEAM.max} lenses, one hunter each`);
+  return picked;
+}
+
+/** Each hunter's share of the run's cost limit, in whole cents. */
+export function splitBudget(maxUsd, n) {
+  return Math.floor((Number(maxUsd) / Math.max(1, n)) * 100) / 100;
+}
+
+const titleWords = (t) => new Set(String(t ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 2));
+const overlap = (a, b) => {
+  const x = titleWords(a);
+  const y = titleWords(b);
+  if (!x.size || !y.size) return 0;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both / (x.size + y.size - both);
+};
+const normFile = (f) => String(f ?? '').replace(/\\/g, '/').replace(/^\.?\/+/, '').toLowerCase();
+
+/**
+ * Two hunters' findings are the same bug: in the same file, on nearly the same line, or a few
+ * lines apart and told in some of the same words, or told in much the same words; without a file,
+ * told in much the same words. Line nearness alone isn't enough further apart: in a small file,
+ * two bugs a few lines apart are often different bugs.
+ */
+export function sameBug(a, b) {
+  const fa = normFile(a.file);
+  const fb = normFile(b.file);
+  const words = overlap(a.title, b.title);
+  if (fa && fb) {
+    if (fa !== fb) return false;
+    const apart = a.line && b.line ? Math.abs(a.line - b.line) : null;
+    if (apart !== null && apart <= 2) return true;
+    if (apart !== null && apart <= 8 && words >= 0.2) return true;
+    return words >= 0.4;
+  }
+  return words >= 0.6;
+}
+
+const SEV_RANK = (s) => (SEVERITIES.includes(s) ? SEVERITIES.indexOf(s) : SEVERITIES.length);
+
+/**
+ * A team's findings put together. `parts` are [{ agentId, lens, findings }]. The same bug found by
+ * several hunters is one: told by the one with the best evidence (a failing test, then the surest),
+ * at the worst severity any gave it, with the lenses and hunters that found it. Ranked: found by
+ * more hunters first, then by severity, then by how sure.
+ */
+export function mergeTeam(parts) {
+  const groups = [];
+  for (const p of parts) {
+    for (const f of p.findings ?? []) {
+      // Against the first of each group, not any of it: near the near one is not always the same bug.
+      const g = groups.find((x) => sameBug(x.members[0].f, f));
+      const m = { f, lens: p.lens, agentId: p.agentId };
+      if (g) g.members.push(m);
+      else groups.push({ members: [m] });
+    }
+  }
+  const better = (a, b) => (a.evidence.type === 'test') - (b.evidence.type === 'test') || a.confidence - b.confidence || SEV_RANK(b.severity) - SEV_RANK(a.severity);
+  return groups
+    .map(({ members }) => {
+      const best = members.reduce((a, b) => (better(b.f, a.f) > 0 ? b : a));
+      const severity = members.map((m) => m.f.severity).sort((a, b) => SEV_RANK(a) - SEV_RANK(b))[0];
+      const hunters = [...new Set(members.map((m) => m.agentId))];
+      return { ...best.f, severity, lenses: [...new Set(members.map((m) => m.lens).filter(Boolean))], hunters: hunters.length, hunterIds: hunters, foundBy: best.agentId, all: members.map((m) => m.f) };
+    })
+    .sort((a, b) => b.hunters - a.hunters || SEV_RANK(a.severity) - SEV_RANK(b.severity) || b.confidence - a.confidence);
 }
 
 /** The judge's question: does this finding hold up against the code? */
@@ -324,6 +421,7 @@ export class BugHunts {
     this.judge = judge;
     this.log = log;
     this.checking = new Set();
+    this.merging = new Set();
     this.onFinished = (agent) => {
       if (agent?.hunting) this.ingest(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
       else if (agent && this.autoFinding(agent.id)) this.settle(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
@@ -368,6 +466,9 @@ export class BugHunts {
     if (!SEVERITIES.includes(fixAt)) throw err(400, `Fix automatically from ${SEVERITIES.join(', ')}`);
     const flag = (k) => Boolean(input[k] ?? prev[k] ?? false);
     const testCommand = clip(input.testCommand ?? prev.testCommand ?? '', 300) || null;
+    const team = flag('team');
+    const lenses = team ? teamLenses(input.lenses ?? prev.lenses) : prev.lenses ?? null;
+    if (team && splitBudget(raw, lenses.length) < MIN_HUNTER_USD) throw err(400, `A team of ${lenses.length} needs a cost limit of at least $${MIN_HUNTER_USD * lenses.length} (each hunter gets an equal share)`);
     return {
       project,
       path: p,
@@ -380,6 +481,8 @@ export class BugHunts {
       fixAt,
       fileIssues: flag('fileIssues'),
       testCommand,
+      team,
+      lenses,
     };
   }
 
@@ -410,24 +513,46 @@ export class BugHunts {
     return this.store.list().find((a) => a.hunting && a.desired === 'running' && !a.hunting.ingestedAt) ?? null;
   }
 
-  /** Start a run: a read-only agent on the hunt's project, capped at the hunt's cost limit. */
+  /**
+   * Start a run: a read-only agent on the hunt's project, capped at the hunt's cost limit. A team
+   * hunt starts one per lens at once, each on an equal share of the limit.
+   */
   run(id, { by = 'you' } = {}) {
     const h = this.mustHunt(id);
     const busy = this.runningAgent();
     if (busy) throw err(409, `A hunt is running already (${busy.name}); one at a time`);
-    const hunting = { huntId: h.id, path: h.path, focus: h.focus, kinds: h.kinds, since: h.focus === 'changes' ? h.lastSha : null, covered: h.focus === 'module' ? h.covered : [], by };
-    const agent = this.manager.create({
-      project: h.project,
-      intent: `Bug hunt: ${h.name} (${h.focus === 'changes' ? 'recent changes' : 'whole module'})`,
-      name: `hunt-${h.name}`.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40),
-      hunting,
-    });
-    this.manager.patch(agent.id, { budgetUsd: h.maxUsd });
-    h.runs.unshift({ agentId: agent.id, at: now(), by, status: 'running' });
+    if (this.merging.size) throw err(409, "A team hunt's findings are being checked; one at a time");
+    const base = { huntId: h.id, path: h.path, focus: h.focus, kinds: h.kinds, since: h.focus === 'changes' ? h.lastSha : null, covered: h.focus === 'module' ? h.covered : [], by };
+    const what = h.focus === 'changes' ? 'recent changes' : 'whole module';
+    const slug = (t) => t.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40);
+    if (!h.team) {
+      const agent = this.manager.create({ project: h.project, intent: `Bug hunt: ${h.name} (${what})`, name: slug(`hunt-${h.name}`), hunting: base });
+      this.manager.patch(agent.id, { budgetUsd: h.maxUsd });
+      h.runs.unshift({ agentId: agent.id, at: now(), by, status: 'running' });
+      h.runs.splice(MAX_RUNS);
+      this.store.save();
+      this.log(`bughunt: ${h.name}: started ${agent.name}`);
+      return { hunt: this.view(h), agent: { id: agent.id, name: agent.name } };
+    }
+    const lenses = teamLenses(h.lenses);
+    const each = splitBudget(h.maxUsd, lenses.length);
+    const runId = crypto.randomBytes(3).toString('hex');
+    const team = [];
+    for (const lens of lenses) {
+      const agent = this.manager.create({
+        project: h.project,
+        intent: `Bug hunt: ${h.name} (${what}), ${LENSES[lens].label.toLowerCase()} lens`,
+        name: slug(`hunt-${h.name}-${lens}`),
+        hunting: { ...base, runId, lens, team: lenses.length },
+      });
+      this.manager.patch(agent.id, { budgetUsd: each });
+      team.push({ agentId: agent.id, name: agent.name, lens, status: 'running' });
+    }
+    h.runs.unshift({ runId, agentId: team[0].agentId, team, at: now(), by, status: 'running', budgetUsd: each });
     h.runs.splice(MAX_RUNS);
     this.store.save();
-    this.log(`bughunt: ${h.name}: started ${agent.name}`);
-    return { hunt: this.view(h), agent: { id: agent.id, name: agent.name } };
+    this.log(`bughunt: ${h.name}: a team of ${team.length} started (${lenses.join(', ')}), up to $${each} each`);
+    return { hunt: this.view(h), agent: { id: team[0].agentId, name: team[0].name }, agents: team.map((t) => ({ id: t.agentId, name: t.name, lens: t.lens })) };
   }
 
   /**
@@ -437,6 +562,7 @@ export class BugHunts {
   async ingest(agentId) {
     const agent = this.store.get(agentId);
     if (!agent?.hunting || agent.hunting.ingestedAt || this.checking.has(agentId)) return null;
+    if (agent.hunting.runId) return this.ingestMember(agent);
     this.checking.add(agentId);
     try {
       const h = this.hunts.find((x) => x.id === agent.hunting.huntId) ?? null;
@@ -487,6 +613,82 @@ export class BugHunts {
   }
 
   /**
+   * A team hunter is done: what it found is kept with its run, and it is stopped. Once every hunter
+   * of the run is done, the findings are put together and checked (mergeRun).
+   */
+  async ingestMember(agent) {
+    const h = this.hunts.find((x) => x.id === agent.hunting.huntId) ?? null;
+    const run = h?.runs.find((r) => r.runId === agent.hunting.runId) ?? null;
+    const got = this.read(agent.id);
+    const member = run?.team.find((m) => m.agentId === agent.id);
+    if (member) Object.assign(member, { status: 'done', doneAt: now(), found: got?.findings.length ?? 0, wrote: Boolean(got), findings: got?.findings ?? [], notes: got?.notes ?? null, headSha: got?.headSha ?? null, covered: got?.covered ?? [] });
+    this.manager.patch(agent.id, { hunting: { ...agent.hunting, ingestedAt: now() } });
+    this.store.save();
+    try {
+      this.manager.stop(agent.id);
+    } catch {}
+    this.log(`bughunt: ${agent.name}: ${got?.findings.length ?? 0} found (${agent.hunting.lens} lens)`);
+    if (h && run && run.team.every((m) => m.status === 'done')) return this.mergeRun(h, run);
+    return { waiting: run ? run.team.filter((m) => m.status !== 'done').length : 0 };
+  }
+
+  /**
+   * A team run's findings put together (mergeTeam), each new one checked by the judge once, and
+   * listed with the lenses that found it. Then Fix automatically, as for a single hunter.
+   */
+  async mergeRun(h, run) {
+    if (run.status !== 'running' || this.merging.has(run.runId)) return null;
+    this.merging.add(run.runId);
+    try {
+      run.status = 'checking';
+      const huntKey = `${h.project}|${h.path}`;
+      const merged = mergeTeam(run.team.map((m) => ({ agentId: m.agentId, lens: m.lens, findings: m.findings ?? [] })));
+      const judgeAs = this.store.get(run.team[0].agentId) ?? { id: run.team[0].agentId };
+      let found = 0;
+      let kept = 0;
+      for (const m of merged) {
+        // Already on the list (in any hunter's words), or you said it isn't a bug: not again.
+        if (m.all.some((f) => this.findings.some((x) => x.id === fingerprint(huntKey, f)))) continue;
+        const { all, hunterIds, ...f } = m;
+        const id = fingerprint(huntKey, f);
+        found += 1;
+        const by = this.store.get(f.foundBy) ?? judgeAs;
+        const check = this.judge
+          ? await this.judge.ask(`hunt:${id}`, by, checkPrompt(f, snippetOf(by.workdir, f.file, f.line)), (d) => typeof d.real === 'boolean').catch(() => null)
+          : null;
+        const ok = keep(f, check);
+        if (ok) kept += 1;
+        this.findings.unshift({
+          id,
+          huntId: h.id,
+          project: h.project,
+          ...f,
+          severity: check?.real && SEVERITIES.includes(check.severity) ? check.severity : f.severity,
+          check: check ? { real: check.real, confidence: check.confidence, reason: clip(check.reason, 600) } : null,
+          status: ok ? 'open' : 'dropped',
+          runId: run.runId,
+          hunterIds,
+          at: now(),
+        });
+      }
+      this.findings.splice(MAX_FINDINGS);
+      const sha = run.team.map((m) => m.headSha).find(Boolean);
+      if (sha) h.lastSha = sha;
+      const covered = run.team.flatMap((m) => m.covered ?? []);
+      if (covered.length) h.covered = [...new Set([...h.covered, ...covered])].slice(-200);
+      // The raw findings were only needed to put them together.
+      for (const m of run.team) delete m.findings;
+      const notes = run.team.filter((m) => m.notes).map((m) => `${LENSES[m.lens]?.label ?? m.lens}: ${m.notes}`).join('\n');
+      Object.assign(run, { status: 'done', doneAt: now(), found, kept, dropped: found - kept, notes: notes || null, wrote: run.team.some((m) => m.wrote) });
+      this.store.save();
+      this.log(`bughunt: ${h.name}: the team's ${kept} kept of ${found} new`);
+      return h.autoFix ? { found, kept, fixing: this.autoFix(h, run.team.map((m) => m.agentId)) } : { found, kept };
+    } finally {
+      this.merging.delete(run.runId);
+    }
+  }
+
+  /**
    * Runs that ended without saying done (stopped, out of budget): their findings are taken in too.
    * Likewise automatic fixes: one that stopped is settled as it stands.
    */
@@ -497,6 +699,18 @@ export class BugHunts {
       if (a.hunting && !a.hunting.ingestedAt) {
         if (ended) await this.ingest(a.id).catch(() => {});
       } else if (ended && this.autoFinding(a.id)) await this.settle(a.id).catch(() => {});
+    }
+    // A team run whose hunters are all done, or gone (deleted), or one cut short by a restart
+    // while its findings were checked: put together and checked now. Findings listed already
+    // aren't added twice.
+    for (const h of this.hunts) {
+      const run = h.runs[0];
+      if (!run?.team || run.status === 'done' || this.merging.has(run.runId)) continue;
+      for (const m of run.team) if (m.status !== 'done' && !this.store.get(m.agentId)) Object.assign(m, { status: 'done', doneAt: now(), found: 0, gone: true });
+      if (run.team.every((m) => m.status === 'done')) {
+        run.status = 'running';
+        await this.mergeRun(h, run).catch((e) => this.log(`bughunt: ${e.message}`));
+      }
     }
   }
 
@@ -511,13 +725,15 @@ export class BugHunts {
    * shared between them. Returns the ids of the findings being fixed.
    */
   autoFix(h, hunterId) {
+    // A team run: its hunters, and what they spent between them.
+    const hunters = Array.isArray(hunterId) ? hunterId : [hunterId];
     const rank = (s) => SEVERITIES.indexOf(s);
     const picked = this.findings
-      .filter((f) => f.foundBy === hunterId && f.status === 'open' && rank(f.severity) <= rank(h.fixAt ?? 'high'))
+      .filter((f) => hunters.includes(f.foundBy) && f.status === 'open' && rank(f.severity) <= rank(h.fixAt ?? 'high'))
       .sort((a, b) => rank(a.severity) - rank(b.severity))
       .slice(0, MAX_AUTO_PRS);
     if (!picked.length) return [];
-    const spent = Number(this.manager.get?.(hunterId)?.costUsd) || 0;
+    const spent = hunters.reduce((n, id) => n + (Number(this.manager.get?.(id)?.costUsd) || 0), 0);
     const each = Math.floor(((h.maxUsd - spent) / picked.length) * 100) / 100;
     const started = [];
     for (const f of picked) {
@@ -684,9 +900,14 @@ export class BugHunts {
   }
 
   view(h) {
-    const agent = h.runs[0] ? this.store.get(h.runs[0].agentId) : null;
+    const last = h.runs[0] ?? null;
+    const live = (id) => {
+      const a = this.store.get(id);
+      return Boolean(a?.hunting && !a.hunting.ingestedAt && a.desired === 'running');
+    };
+    const running = last?.team ? last.status !== 'done' && (last.status === 'checking' || last.team.some((m) => live(m.agentId))) : Boolean(last && live(last.agentId));
     const open = this.findings.filter((f) => f.huntId === h.id && f.status === 'open').length;
-    return { ...h, covered: undefined, coveredCount: h.covered.length, open, running: Boolean(agent?.hunting && !agent.hunting.ingestedAt && agent.desired === 'running'), last: h.runs[0] ?? null };
+    return { ...h, covered: undefined, coveredCount: h.covered.length, open, running, last };
   }
 
   /** Findings, snoozed ones back once their time comes; the hunts; what's running. */
@@ -699,13 +920,23 @@ export class BugHunts {
       }
       if (f.status === 'fixing' && f.fixAgentId && !this.store.get(f.fixAgentId)) f.status = 'open';
     }
-    const running = this.runningAgent();
+    const agent = this.runningAgent();
+    // A team: each hunter with its lens and whether it is done; then checking, once all are.
+    const run = this.hunts.map((h) => h.runs[0]).find((r) => r?.team && r.status !== 'done' && (r.status === 'checking' || r.team.some((m) => m.agentId === agent?.id)));
+    const running = run
+      ? { id: run.team.find((m) => m.status !== 'done')?.agentId ?? run.team[0].agentId, name: `a team of ${run.team.length}`, huntId: this.hunts.find((h) => h.runs[0] === run)?.id, checking: run.status === 'checking', team: run.team.map((m) => ({ id: m.agentId, name: m.name, lens: m.lens, status: m.status, found: m.found ?? null })) }
+      : agent
+        ? { id: agent.id, name: agent.name, huntId: agent.hunting.huntId }
+        : null;
     const rank = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
     return {
       hunts: this.hunts.map((h) => this.view(h)),
-      findings: [...this.findings].sort((a, b) => rank[a.severity] - rank[b.severity] || String(b.at).localeCompare(String(a.at))).map((f) => ({ ...f, hunt: this.hunts.find((h) => h.id === f.huntId)?.name ?? null })),
-      running: running ? { id: running.id, name: running.name, huntId: running.hunting.huntId } : null,
+      // Worst first; of the same severity, those more of a team's hunters found, then the newest.
+      findings: [...this.findings].sort((a, b) => rank[a.severity] - rank[b.severity] || (b.hunters ?? 1) - (a.hunters ?? 1) || String(b.at).localeCompare(String(a.at))).map((f) => ({ ...f, hunt: this.hunts.find((h) => h.id === f.huntId)?.name ?? null })),
+      running,
       focus: FOCUS,
+      lenses: Object.fromEntries(Object.entries(LENSES).map(([k, l]) => [k, l.label])),
+      team: TEAM,
       kinds: KINDS,
       schedules: SCHEDULES,
     };

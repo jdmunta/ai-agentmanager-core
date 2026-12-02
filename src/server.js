@@ -71,6 +71,8 @@ import { checklistMarkdown } from '../public/checklist.js';
 import { Echo } from './echo.js';
 import { calibration, calibrationLines, calibrationMarkdown, cleanGuess } from './calibration.js';
 import { NightWatch, nightMarkdown, nightSettings } from './nightwatch.js';
+import { Outcomes } from './outcome.js';
+import { chainMarkdown, chainOf } from './traceability.js';
 import { glance, glanceLine, glanceMarkdown } from '../public/glance.js';
 import { traceMarkdown, traceOf } from './trace.js';
 import { timelineMarkdown, timelineOf } from './timeline.js';
@@ -409,6 +411,24 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Night watch: merged work's recorded commands run again against the latest main (nightwatch.js). Off until turned on.
   const nightWatch = new NightWatch({ manager, store, quality, run: runCheck, config, log: (m) => console.log(`[agentmgr] ${m}`) });
   setInterval(() => nightWatch.tick(), 10 * 60_000).unref();
+  // Outcome proof: the number the work was for, read before it merges and some days after (outcome.js).
+  const outcomes = new Outcomes({
+    manager,
+    store,
+    run: runCheck,
+    readSpec: (a) => readSpecDoc(a.id, 'spec')?.markdown ?? '',
+    // When its own pull request merged: Quality's record, else the first time it was seen merged.
+    mergedAt: (a) => {
+      const ours = Object.values(a.prs ?? {}).filter((p) => p.source !== 'mentioned' && p.state === 'MERGED');
+      if (!ours.length) return null;
+      const item = quality.view().items.find((it) => it.agentId === a.id && it.mergedAt);
+      return item?.mergedAt ?? ours.map((p) => p.mergedAt).filter(Boolean).sort()[0] ?? new Date().toISOString();
+    },
+    held,
+    log: (m) => console.log(`[agentmgr] ${m}`),
+  });
+  manager.outcomes = outcomes;
+  setInterval(() => outcomes.tick().catch(() => {}), 10 * 60_000).unref();
   // Bug echo: a lesson accepted, the agents at work in that repository checked for the same mistake (echo.js).
   const echo = new Echo({ manager, standards, review, log: (m) => console.log(`[agentmgr] ${m}`) });
   const echoLesson = (key, lesson) => {
@@ -888,6 +908,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   };
   api.post('/agents/:id/acceptance/agree', wrap((req) => (person(req), manager.agreeAcceptance(req.params.id, req.body?.points))));
   api.post('/agents/:id/acceptance/skip', wrap((req) => (person(req), manager.skipAcceptance(req.params.id))));
+  // Outcome proof (outcome.js): what is measured, read before and after it ships. Yours to agree on.
+  api.get('/agents/:id/outcome', wrap((req) => outcomes.view(req.params.id)));
+  api.put('/agents/:id/outcome', wrap((req) => (person(req), outcomes.agree(req.params.id, req.body ?? {}))));
+  api.delete('/agents/:id/outcome', wrap((req) => (person(req), outcomes.remove(req.params.id))));
+  api.post('/agents/:id/outcome/measure', wrap(async (req) => (person(req), outcomes.measure(req.params.id, ['baseline', 'after'].includes(req.body?.which) ? req.body.which : null))));
+  api.get('/outcomes', wrap(() => outcomes.summary()));
+  // Traceability (traceability.js): request → what done means → code and tests → checks → pull request → outcome.
+  api.get(
+    '/agents/:id/traceability',
+    wrap(async (req) => {
+      const a = manager.mustGet(req.params.id);
+      const p = manager.proof.forScore(a);
+      const files = await review.get(a.id).then((d) => (d?.files ?? []).map((f) => f.path ?? f), () => []);
+      const c = chainOf({ agent: a, trace: traceOf(a, p.entries, p.rerun), files, prs: Object.values(a.prs ?? {}), issue: manager.issueOf(a), outcome: outcomes.view(a.id) });
+      return req.query.format === 'md' ? { markdown: chainMarkdown(c) } : c;
+    }),
+  );
   // Proof (proof.js): what the agent recorded of its checks. Running the commands again is the
   // person's call: they were written by the agent, and here they run without its permission prompts.
   api.get('/agents/:id/proof', wrap((req) => {

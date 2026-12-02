@@ -327,6 +327,7 @@ With Remote Control on (`"remoteControlAtStartup": true` in `~/.claude/settings.
   - scheduled playbooks;
   - GitHub triggers;
   - nightly bug hunts;
+  - outcome readings after work ships;
   - the assistant's checks;
   - team handoffs;
   - agents resumed after a limit resets, or after a restart.
@@ -1725,6 +1726,12 @@ In **Review changes**, each added line has a **?**. It shows the moment in the a
 
 An agent asked to fix login that starts rewriting payments is not stuck; it is wandering. The areas of code it changes (a folder such as `src/payments`) are set against what it was asked and planned: its intent, spec, plan and brief. An area none of them names, changed in more than a line or two, shows in Glance and its Results as drifting. Tests, docs and config never count. **Allow** puts an area in scope; **Pull it back** tells it to stay within the task. `agentmgr fence <agent> [--allow <area> | --pull]`. No model is asked.
 
+## Bug hunts
+
+**Bugs → Hunts → + New hunt** sets up an agent that looks for bugs in a project, or one folder of it, in the background: in what changed since its last run, or the whole module a part at a time. It runs when you press **Hunt now**, or every night between 1 and 5, one hunt at a time, and stops at the hunt's cost limit. The hunter never commits, pushes or edits the repository. Each bug it reports needs evidence (a failing test, or the path through the code from an input to the wrong result), and the AI judge checks each one independently; only those that hold up are listed, worst first. **Fix** starts an agent on one, **File it** opens a filled-in issue, **Not a bug** keeps it from coming back, **Snooze** hides it until later. With **Fix automatically**, the serious ones are fixed by an agent each, on its own branch, and come as draft pull requests once their test, the suite and the judge agree; nothing is merged.
+
+**A team hunt.** Tick **Hunt as a team** and pick 2 to 5 lenses (Correctness and edge cases, Error handling and failure paths, Security and data by default; also Concurrency and state, API contracts and compatibility). A run then starts a hunter per lens at once, each told to go deep on its own and each on an equal share of the cost limit ($6 for three: $2 each). The findings come in when all of them are done. A bug two hunters found (the same file a few lines apart, or told in much the same words) is one finding, told with the best evidence either gave and at the worse severity, and marked **found by 2 hunters** with their lenses; of bugs of the same severity, those come first. The judge then checks each finding once. A hunter that stops early, or that you delete, doesn't hold the run up. Also `POST /api/hunts` with `"team": true, "lenses": ["correctness", "security"]`.
+
 ## Bug echo
 
 Accepting a lesson in a repository's standards gives it to every later agent there. Bug echo also checks the agents already at work: a model reads each one's diff against the lesson, and one that repeats the mistake shows in Glance with where, to **Tell it** or mark **Not the same**. Off with `"echo": { "enabled": false }` in config.json.
@@ -1826,6 +1833,29 @@ In an agent's **Proof** dialog under **What done means, traced**, or `agentmgr t
 - what is missing: nothing recorded, checked by reading only, a different result when run again, or not met.
 
 A point with a gap stands out and counts in the [Read first](#read-first-where-your-attention-goes) ranking. `agentmgr trace` exits with 1 when a point has a gap. It joins what the scorecard and the proof already hold, with no model call. A point is matched to a check by the id its section starts with ("A2 ...") or by the same wording.
+
+## Traceability: from the request to the outcome
+
+**More → Traceability** on an agent's page, or `agentmgr trace <agent> --full`, shows its work as one chain to follow, or to hand to someone who audits it:
+
+1. **Request:** what was asked, with its ticket when it has one.
+2. **What done means:** each point (agreed, or the scorecard's criteria), with what the scorecard found and its evidence, the changed code and test files that evidence or its recorded checks name, the checks themselves, and its gap from the [requirement trace](#requirement-trace-from-each-point-of-what-done-means-to-what-shows-it).
+3. **Changes:** how many files changed and how many are tests, and the changed files no point names: changes nobody asked for in words.
+4. **Pull request:** its own, with its state.
+5. **Outcome:** what was measured after it shipped (below).
+
+The gaps are listed at the end. **Copy as Markdown** gives the same for an audit or a pull request. A point is linked to a file only when its evidence or its checks name it; nothing is guessed and no model is called. `agentmgr trace --full` exits with 1 when there is a gap. Also `GET /api/agents/<id>/traceability` (`?format=md`).
+
+## Outcome proof: did it do what it was for?
+
+Acceptance, proof and the scorecard check the change before it merges. A task like "cut checkout errors" can pass all of them and still not move anything for users. An outcome is the one number the work was for, read before and after it ships:
+
+- **Ask for it.** Tick **Measure the outcome after it ships** in New agent (or `agentmgr add --outcome`). The agent adds an **Outcome** section to its spec: what is measured, a read-only command that prints the number (a script, a query of logs or metrics, a `curl` of a stats endpoint), the target (`< 5`, `>= 99.5`) and how many days after the merge to read it again (7 unless there is a reason). Or set your own on any agent: **More → Measure the outcome…**, or `agentmgr outcome <agent> --what "…" --command "…" --target "< 5"`.
+- **Agree.** The **Outcome** row in the agent's brief opens it; change what you like and **Agree and read the baseline** (`agentmgr outcome <agent> --agree`). The number is read right away as the baseline.
+- **Read again after it ships.** Once its pull request has merged, the same command runs again after those days, and the result is the number against your target: **Achieved**, **Not achieved**, or **Unclear** when the command gave no number. It shows in the brief, in Traceability, and in Glance under To fix when it was not achieved. **Read it now** reads it any time.
+- **How it runs.** In a checkout of main of its own, from the repository root, so the agent's folder and your working copy are left alone; the last number the command prints counts. A command that changes things is refused, as for [Night watch](#night-watch). Nothing runs while [Hold](#hold-stop-what-goes-on-by-itself) is on. No model decides the result.
+
+Also `GET/PUT/DELETE /api/agents/<id>/outcome`, `POST /api/agents/<id>/outcome/measure`, and `GET /api/outcomes` for every agent's.
 
 ## Weekly summary: the week's work and achievements, for management
 

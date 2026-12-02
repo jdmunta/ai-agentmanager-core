@@ -56,6 +56,10 @@ export function glanceOf(a) {
   for (const c of a.conflicts ?? []) out.fix.push(`Changes the same files as ${c.agent?.name ?? 'another agent'}`);
   // Merged, and its recorded checks no longer pass on the latest main (nightwatch.js).
   if (a.nightWatch?.status === 'broken') out.fix.push(`No longer holds on main: ${clip(a.nightWatch.broken.join('; '), 100)}${a.nightWatch.suspects?.[0] ? ` (since ${clip(`${a.nightWatch.suspects[0].sha} ${a.nightWatch.suspects[0].subject}`, 80)})` : ''}`);
+  // Shipped, and the number it was for did not move as agreed (outcome.js).
+  const shipped = a.outcome?.status === 'agreed' ? a.outcome : null;
+  if (shipped?.verdict === 'not_achieved') out.fix.push(`Outcome not achieved: ${clip(shipped.what, 80)} is ${shipped.after?.value} (was ${shipped.baseline?.value ?? '?'}), target ${shipped.op} ${shipped.target}`);
+  if (shipped?.verdict === 'unclear') out.fix.push(`Outcome unclear: the command for ${clip(shipped.what, 80)} gave no number`);
   // Repeats a mistake a lesson of the repository was learned from (echo.js).
   for (const e of Object.values(a.echoes ?? {}).filter((e) => e.repeats && e.state === 'open')) out.fix.push(`Repeats a past mistake: ${clip(e.lesson, 100)}${e.where ? ` (at ${e.where})` : ''}`);
   // Changing code outside what it was asked and planned (fence.js).

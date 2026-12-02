@@ -357,6 +357,7 @@ export async function main(argv) {
     .option('--plan', 'while a repo URL clones, plan the task with Claude (moves into the repo when ready)')
     .option('--no-design-doc', 'no design doc for this agent (on by default: "designDoc" in config.json)')
     .option('--acceptance', 'agree on what done means first: the agent writes its points and waits for "agentmgr acceptance <agent> --agree"')
+    .option('--outcome', 'measure the outcome after it ships: the agent proposes the number and its command; agree with "agentmgr outcome <agent> --agree"')
     .option('--autonomy <level>', 'how far it goes without you: ask (the default), run (you agree on what done means, then routine questions are answered and nudges sent for you), pr (and its pull request is opened), merge (and merged when everything says ready)')
     .option('--demo-page', 'make a sample demo page of the change, published as an Artifact')
     .option('--benchmarks', 'micro benchmarks of the changed code, before and after')
@@ -388,6 +389,7 @@ export async function main(argv) {
         plan: opts.plan,
         designDoc: cmd.getOptionValueSource('designDoc') === 'cli' ? opts.designDoc : undefined,
         acceptance: opts.acceptance || undefined,
+        outcome: opts.outcome || undefined,
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
         benchmarks: opts.benchmarks || undefined,
@@ -841,14 +843,49 @@ export async function main(argv) {
     .command('trace')
     .description('Requirement trace: each point of what done means for an agent, followed to what shows it: whether the scorecard found it met and its evidence, the checks the agent recorded for it (command, exit code, and whether it held when run again), and what is missing. Exit 1 when a point has a gap.')
     .argument('<agent>')
+    .option('--full', 'the whole chain: the request and its ticket, each point with the changed code and tests its evidence names, changed files no point names, the pull request and the outcome')
     .option('--json', 'print JSON')
     .action(async (ref, o) => {
       await daemon();
       const a = await resolveAgent(ref);
-      const t = await api('GET', `/agents/${a.id}/trace`);
+      const route = o.full ? 'traceability' : 'trace';
+      const t = await api('GET', `/agents/${a.id}/${route}`);
       if (o.json) console.log(JSON.stringify(t, null, 2));
-      else console.log((await api('GET', `/agents/${a.id}/trace?format=md`)).markdown);
-      if (t.counts.gaps) process.exitCode = 1;
+      else console.log((await api('GET', `/agents/${a.id}/${route}?format=md`)).markdown);
+      if (o.full ? t.gaps.length : t.counts.gaps) process.exitCode = 1;
+    });
+
+  program
+    .command('outcome')
+    .description('Outcome proof: the one number an agent\'s work is for, read by a command before it merges and again some days after, against a target you agree on. Achieved, not achieved or unclear; no model decides it. Exit 1 when not achieved.')
+    .argument('<agent>')
+    .option('--what <text>', 'what is measured, e.g. "checkout errors a day"')
+    .option('--command <cmd>', 'a read-only command that prints the number (the last number it prints counts), run from the repository root in a checkout of main')
+    .option('--target <cmp>', 'the target, e.g. "< 5" or ">= 99.5"')
+    .option('--days <n>', 'read again this many days after it merges (default 7)')
+    .option('--agree', "agree on the agent's proposal as it is")
+    .option('--measure', 'read the number now (the baseline until it merges, after that the reading after it shipped)')
+    .option('--off', 'stop measuring it')
+    .option('--json', 'print JSON')
+    .action(async (ref, o) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      let v = await api('GET', `/agents/${a.id}/outcome`);
+      if (o.off) v = await api('DELETE', `/agents/${a.id}/outcome`);
+      else if (o.what || o.command || o.target || o.days || o.agree) {
+        const base = v.status === 'agreed' || v.status === 'proposed' ? v : {};
+        const t = o.target ? /^\s*(<=|>=|<|>|=)\s*(.+)$/.exec(o.target) : null;
+        if (o.target && !t) throw new Error('The target is a comparison and a number, like "< 5"');
+        v = await api('PUT', `/agents/${a.id}/outcome`, { what: o.what ?? base.what, command: o.command ?? base.command, op: t ? t[1] : base.op, target: t ? t[2] : base.target, days: o.days !== undefined ? Number(o.days) : base.days });
+      }
+      if (o.measure) v = await api('POST', `/agents/${a.id}/outcome/measure`);
+      if (o.json) console.log(JSON.stringify(v, null, 2));
+      else {
+        const { outcomeMarkdown } = await import('./outcome.js');
+        process.stdout.write(outcomeMarkdown(v, a.name));
+        if (v.status === 'proposed') console.log(dim(`Agree: agentmgr outcome ${a.slug ?? a.id} --agree`));
+      }
+      if (v.verdict === 'not_achieved') process.exitCode = 1;
     });
 
   program

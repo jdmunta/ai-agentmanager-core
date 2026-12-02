@@ -74,6 +74,7 @@ import { initFiles } from '/files.js';
 import { initUpdateView, updateHtml, updateWaits } from '/announce.js';
 import { morph } from '/morph.js';
 import { acceptanceRow, acceptanceWaits, initAcceptance } from '/acceptance.js';
+import { initOutcome, initTraceability, outcomeRow } from '/outcomeui.js';
 import { autoNeedHtml, autonomyNeeds, autonomyRow, initAutonomy, needsPermissionHint } from '/autonomy.js';
 import { initProof, proofRows } from '/proof.js';
 import { initTimeline } from '/timeline.js';
@@ -229,6 +230,8 @@ async function act(fn, okMsg) {
 
 const reviewUi = initReview({ api, esc, toast, agents, $ });
 const acceptUi = initAcceptance({ dialog: $('#accept-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
+const outcomeUi = initOutcome({ dialog: $('#outcome-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
+const traceUi = initTraceability({ dialog: $('#trace-dialog'), api, esc, toast, agentOf: (id) => agents.get(id), openOutcome: (id) => outcomeUi.open(id) });
 const proofUi = initProof({ dialog: $('#proof-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id) });
 // Timeline: the agent's asks closed and pull requests, dated, from its start to now.
 const timelineUi = initTimeline({ dialog: $('#timeline-dialog'), api, esc, toast, agentOf: (id) => agents.get(id) });
@@ -1224,6 +1227,7 @@ function briefPanel(a) {
     return `<div class="card brief">
       <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${rv.button}</span></h3>
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
+      ${noRepo(a) ? '' : outcomeRow(a, esc)}
       ${noRepo(a) ? '' : autonomyRow(a, esc)}
       ${planRow(a)}
       ${planStepsHtml(a, esc, { open: stepsOpen.has(a.id) })}
@@ -1245,6 +1249,7 @@ function briefPanel(a) {
   return `<div class="card brief">
     <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${rv.button}</span></h3>
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
+      ${noRepo(a) ? '' : outcomeRow(a, esc)}
     ${noRepo(a) ? '' : autonomyRow(a, esc)}
     ${planRow(a)}
     ${planStepsHtml(a, esc, { open: stepsOpen.has(a.id) })}
@@ -2967,6 +2972,8 @@ function renderDetail() {
             <button data-act="security" class="desk-only" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Security audit with this agent: it maps where untrusted input comes in, follows it through the code, checks each finding a second time, and writes a report beside its session: the attack surface, findings by severity with evidence and fixes, and what was not covered. It changes no code until you ask for fixes">Security audit${a.specDocs?.security ? ' <span class="count">report</span>' : ''}</button>
             <button data-act="reverse" class="desk-only" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Reverse engineer with this agent and REA's tools: name a target (an app's folder, a binary, a website) and what you want to understand. It investigates in its session and writes a report beside it: how it works with animated diagrams, the evidence, what could not be determined, and a plan to build your own version">Reverse engineer${a.specDocs?.reverse ? ' <span class="count">report</span>' : ''}</button>
             <button data-act="mcp" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="The MCP servers and tools Claude Code has in this agent's folder; run one in its session or once in the workspace">MCP tools</button>
+            ${noRepo(a) ? '' : '<button data-act="trace" title="Its work as one chain: the request, what done means point by point with the code, tests and checks behind each, the pull request, and the outcome after it shipped">Traceability</button>'}
+            ${noRepo(a) ? '' : `<button data-act="outcome-open" title="The one number this work is for, read before it merges and again days after">${a.outcome ? 'Outcome' : 'Measure the outcome…'}</button>`}
             <button data-act="fork" ${a.workdir && a.git?.branch ? '' : 'disabled'} title="A new agent with this one's code and conversation, in its own worktree, to try another approach">Fork</button>
             <button data-act="refresh" title="Re-scan git, PRs and transcripts">Refresh</button>
             <button data-act="keep" class="${a.keep ? 'on' : ''}" title="${a.keep ? 'Kept: clean up never closes or deletes it. Click to let clean up handle it again' : 'Clean up never closes or deletes an agent marked Keep'}">${a.keep ? 'Kept' : 'Keep'}</button>
@@ -3605,6 +3612,8 @@ const term = {
 $('#term-close').onclick = () => term.close();
 $('#term-fit').onclick = () => term.refit();
 $('#term-find-open').onclick = () => (term.ensure(), term.find.open());
+// The find bar sits just under the terminal's bar, however tall that is.
+new ResizeObserver(() => ($('#term-find').style.top = `${$('.term-bar').offsetHeight + 6}px`)).observe($('.term-bar'));
 
 // ------------------------------------------------------------------ resizing, expanding, full screen
 
@@ -4673,6 +4682,10 @@ $('#detail-body').addEventListener('click', async (e) => {
       return openPlan(a.id);
     case 'accept-open':
       return acceptUi.open(a.id);
+    case 'outcome-open':
+      return outcomeUi.open(a.id);
+    case 'trace':
+      return traceUi.open(a.id);
     case 'idea-allow':
     case 'idea-keep':
     case 'idea-reset':
@@ -5099,6 +5112,7 @@ $('#new-form').addEventListener('submit', async (e) => {
         plan: Boolean(f.get('plan')),
         planReview: Boolean(f.get('planReview')),
         acceptance: Boolean(f.get('acceptance')),
+        outcome: Boolean(f.get('outcome')),
         autonomy: f.get('autonomy') || undefined,
         designDoc: Boolean(f.get('designDoc')),
       demoPage: Boolean(f.get('demoPage')),
@@ -5134,6 +5148,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       plan: Boolean(f.get('plan')),
       planReview: Boolean(f.get('planReview')),
       acceptance: Boolean(f.get('acceptance')),
+      outcome: Boolean(f.get('outcome')),
       autonomy: f.get('autonomy') || undefined,
       designDoc: Boolean(f.get('designDoc')),
       start: Boolean(f.get('start')),

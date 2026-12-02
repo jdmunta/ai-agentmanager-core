@@ -606,9 +606,9 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 #term-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; color: #8b93a7; }
 .term-bar > .term-tabs { flex-shrink: 0; max-width: 70%; }
 .terminal { flex: 1; padding: 6px 8px; min-height: 0; position: relative; }
-/* Find in the terminal (termfind.js), over its top right (on a phone, over the bar); ↓ Latest over its
-   bottom right, when scrolled up. */
-.term-find { position: absolute; top: 6px; right: 14px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }
+/* Find in the terminal (termfind.js), over its top right, under the bar (app.js sets how far down; on a
+   phone, over the bar); ↓ Latest over its bottom right, when scrolled up. */
+.term-find { position: absolute; top: 48px; right: 14px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }
 .term-find[hidden], .term-latest[hidden] { display: none; }
 .term-find input { width: 180px; padding: 4px 8px; border: 1px solid #30363d; border-radius: 6px; background: #0f1117; color: #c9d1d9; }
 .term-find-n { min-width: 4.5em; color: #8b93a7; font-size: 12px; text-align: center; white-space: nowrap; }
@@ -791,8 +791,7 @@ button.head-close.head-close { font-size: 0; min-width: 30px; }
   .term-bar > .term-tabs { order: 4; } .term-bar > #term-attach { order: 5; } .term-bar > #term-fit { order: 6; } .term-bar > #term-find-open { order: 7; }
   .term-wrap:not(.bar-open) .term-bar > .term-tabs, .term-wrap:not(.bar-open) #term-attach, .term-wrap:not(.bar-open) #term-fit, .term-wrap:not(.bar-open) #term-find-open { display: none; }
   /* The find bar across the top, its input big enough that the phone doesn't zoom in on it. */
-  .detail.with-term .term-main { position: static; }
-  .detail.with-term .term-find { top: env(safe-area-inset-top); left: 0; right: 0; border: 0; border-bottom: 1px solid #30363d; border-radius: 0; box-shadow: none; padding: 6px 8px; }
+  .detail.with-term .term-find { top: env(safe-area-inset-top) !important; left: 0; right: 0; border: 0; border-bottom: 1px solid #30363d; border-radius: 0; box-shadow: none; padding: 6px 8px; }
   .term-find input { flex: 1; min-width: 0; width: auto; font-size: 16px; }
   .term-wrap.bar-open .term-more { background: #262c38; }
   .wide-label { display: none; }
@@ -1336,7 +1335,7 @@ form.dropping { outline: 2px dashed var(--accent, #6b8cff); outline-offset: 4px;
 
 /* Split view: the terminal (or a browser tab, or Code) on the left, a pane on the right. */
 .term-split { flex: 1; display: flex; min-height: 0; min-width: 0; }
-.term-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.term-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .split-pane { flex: none; width: 0; }
 .split-pane::after { top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
 .split-pane[hidden], .side-pane[hidden] { display: none !important; }
@@ -2272,6 +2271,8 @@ table.issues tr.kb-on td:first-child { box-shadow: inset 3px 0 0 var(--accent); 
 tr.bug-detail td { padding: 4px 12px 14px; font-size: 13px; }
 tr.bug-detail pre { white-space: pre-wrap; max-height: 280px; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
 .hunt-running { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--accent, currentColor); font-size: 13px; }
+.hunt-running p { margin: 0 0 4px; }
+.hunt-team { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .hunt-form { padding: 8px 0; }
 .hunt-form h3 { margin: 0; font-size: 15px; }
 .hunt-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; }
@@ -2616,3 +2617,40 @@ body.held .toast { bottom: 76px; }
 .design-proposal ul { list-style: none; padding: 0; }
 .design-parts li { margin: 3px 0; }
 @media (max-width: 760px) { .design-grid { grid-template-columns: minmax(0, 1fr); } .design-edit textarea { min-height: 40vh; } }
+
+/* Outcome proof and traceability (outcomeui.js). */
+.out-what { color: var(--muted); }
+.tag.out-achieved, b.out-achieved, .out-verdict.out-achieved b { color: var(--green); }
+.tag.out-not_achieved, b.out-not_achieved, .out-verdict.out-not_achieved b { color: var(--red); }
+.tag.out-unclear, b.out-unclear, .out-verdict.out-unclear b { color: var(--yellow); }
+.out-form { display: grid; gap: 10px; margin: 8px 0; }
+.out-form label { display: grid; gap: 4px; }
+.out-form input, .out-form select { width: 100%; box-sizing: border-box; }
+.out-target { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.out-target label { display: flex; align-items: center; gap: 6px; }
+.out-target input[name="target"] { width: 110px; }
+.out-target input[name="days"] { width: 64px; }
+.out-readings { border-collapse: collapse; margin: 8px 0; }
+.out-readings th, .out-readings td { padding: 4px 12px 4px 0; text-align: left; }
+.trace-dialog { width: min(760px, 94vw); }
+.trc-chain { list-style: none; margin: 8px 0; padding: 0; }
+.trc-step { display: flex; gap: 12px; position: relative; padding-bottom: 14px; }
+.trc-step:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--border); }
+.trc-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 13px; background: var(--border); color: var(--text); }
+.trc-step.ok .trc-n { background: var(--green); color: #fff; }
+.trc-step.warn .trc-n { background: var(--yellow); color: #fff; }
+.trc-step.bad .trc-n { background: var(--red); color: #fff; }
+.trc-c { flex: 1; min-width: 0; }
+.trc-c h3 { margin: 4px 0 6px; font-size: 14px; }
+.trc-c p { margin: 4px 0; }
+.trc-intent { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.trc-points { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.trc-points > li { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.trc-points > li.gap { border-color: var(--yellow); }
+.trc-files, .trc-proof { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: 12px; }
+.trc-files code { padding: 1px 6px; border-radius: 4px; background: var(--border); }
+.trc-files code.trc-test { outline: 1px solid var(--green); }
+.trc-gap { margin-top: 4px; color: var(--yellow); font-size: 13px; }
+.trc-gaps { padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; }
+.trc-gaps ul { margin: 4px 0 0; padding-left: 18px; }
+.trc-none { color: var(--green); }

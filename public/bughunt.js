@@ -2,7 +2,9 @@
 // or a folder of it, recent changes or the whole module, by hand or every night, with a cost
 // limit per run). Each finding opens to its evidence; Fix starts an agent on it, File it opens a
 // filled-in issue, Not a bug keeps it from coming back, Snooze hides it until later. A hunt can
-// fix the serious ones itself: those come as draft pull requests, under Draft PRs.
+// fix the serious ones itself: those come as draft pull requests, under Draft PRs. A hunt can be
+// a team: a hunter per lens at once, their findings put together, each marked with the lenses that
+// found it.
 
 import { holdWhilePicking, rowKeys } from './rowkeys.js';
 import { expandButton, expandable } from './expand.js';
@@ -63,6 +65,9 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     if (b) b.classList.toggle('hunting', Boolean(data?.running));
   }
 
+  const lensName = (k) => data?.lenses?.[k] ?? k;
+  // A team's finding: how many hunters found it, and with which lenses.
+  const foundBy = (f) => (f.lenses?.length ? ` · found by ${f.hunters > 1 ? `${f.hunters} hunters` : 'one hunter'} (${f.lenses.map(lensName).join(', ')})` : '');
   const count = (k) => (k === 'hunts' ? data.hunts.length : data.findings.filter((f) => f.status === k).length);
   const where = (f) => (f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : '');
 
@@ -97,18 +102,19 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
             ${f.fix ? `<p><b>Suggested fix.</b> ${esc(f.fix)}</p>` : ''}
             ${f.auto?.check ? `<p class="hint">The fix was reviewed by the AI judge: ${esc(f.auto.check.reason ?? '')} (${Math.round(f.auto.check.confidence * 100)}%).</p>` : ''}
             ${f.issueUrl ? `<p class="hint">Filed: <a href="${esc(f.issueUrl)}" target="_blank" rel="noopener">${esc(f.issueUrl)}</a></p>` : ''}
-            <p class="hint">${f.check ? `Second check: ${f.check.real ? 'holds up' : 'does not hold up'} (${Math.round(f.check.confidence * 100)}%). ${esc(f.check.reason ?? '')}` : 'Second check: not asked (the AI judge is off); kept because a test fails.'} Found ${esc(ago(f.at))} by the ${esc(f.hunt ?? '')} hunt${f.foundBy ? ` · <button class="link" data-bug-agent="${esc(f.foundBy)}">its session</button>` : ''}.</p>
+            <p class="hint">${f.check ? `Second check: ${f.check.real ? 'holds up' : 'does not hold up'} (${Math.round(f.check.confidence * 100)}%). ${esc(f.check.reason ?? '')}` : 'Second check: not asked (the AI judge is off); kept because a test fails.'} Found ${esc(ago(f.at))} by the ${esc(f.hunt ?? '')} hunt${f.lenses?.length ? `, ${f.hunters > 1 ? `by ${f.hunters} of its hunters independently` : 'by one of its hunters'} (${esc(f.lenses.map(lensName).join(', '))})` : ''}${f.foundBy ? ` · <button class="link" data-bug-agent="${esc(f.foundBy)}">its session</button>` : ''}.</p>
           </td></tr>`
         : '';
     return `<tr data-row-id="${esc(f.id)}" class="bug-${esc(f.severity)}">
       <td class="nowrap"><span class="bug-sev ${esc(f.severity)}">${esc(SEV[f.severity] ?? f.severity)}</span></td>
-      <td><div class="today-title">${esc(f.title)}</div><div class="hint">${esc(where(f))}${f.evidence?.type === 'test' ? ' · a test fails' : ''}${esc(auto)}${f.snoozeUntil ? ` · until ${esc(new Date(f.snoozeUntil).toLocaleString())}` : ''}</div></td>
+      <td><div class="today-title">${esc(f.title)}</div><div class="hint">${esc(where(f))}${f.evidence?.type === 'test' ? ' · a test fails' : ''}${esc(foundBy(f))}${esc(auto)}${f.snoozeUntil ? ` · until ${esc(new Date(f.snoozeUntil).toLocaleString())}` : ''}</div></td>
       <td class="nowrap today-acts">${acts}</td>
     </tr>${full}`;
   }
 
   function huntForm(h) {
-    const p = h ?? { focus: 'changes', schedule: 'manual', maxUsd: 5, kinds: [], path: '', project: projects[0]?.shortcut ?? '', autoFix: false, fixAt: 'high', fileIssues: false, testCommand: '' };
+    const p = h ?? { focus: 'changes', schedule: 'manual', maxUsd: 5, kinds: [], path: '', project: projects[0]?.shortcut ?? '', autoFix: false, fixAt: 'high', fileIssues: false, testCommand: '', team: false, lenses: null };
+    const lenses = p.lenses?.length ? p.lenses : data.team.lenses;
     return `<form class="hunt-form alerts-body" data-hunt-form="${esc(h?.id ?? 'new')}">
       <h3>${h ? `Edit ${esc(h.name)}` : 'New hunt'}</h3>
       <div class="row three">
@@ -123,6 +129,11 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
         <label>Cost limit per run ($) <input name="maxUsd" type="number" min="0.5" max="500" step="0.5" value="${esc(p.maxUsd)}" /></label>
       </div>
       <p class="hint">The hunter reads the code and runs the tests on its own copy; it never commits or pushes. One hunt runs at a time, and it stops at the cost limit.</p>
+      <fieldset><legend>Team</legend>
+        <label class="check"><input type="checkbox" name="team" ${p.team ? 'checked' : ''} /> Hunt as a team: a hunter for each lens below, at once</label>
+        <div class="hunt-kinds">${Object.entries(data.lenses).map(([k, label]) => `<label class="check"><input type="checkbox" name="lens" value="${k}" ${lenses.includes(k) ? 'checked' : ''} /> ${esc(label)}</label>`).join('')}</div>
+        <p class="hint">${data.team.min} to ${data.team.max} lenses. Each hunter goes deep on its lens, on an equal share of the cost limit. When all are done, a bug two of them found is one finding, marked with how many found it and listed first; the second check then looks at each finding once.</p>
+      </fieldset>
       <fieldset><legend>Fix automatically</legend>
         <label class="check"><input type="checkbox" name="autoFix" ${p.autoFix ? 'checked' : ''} /> Fix the bugs it finds, from
           <select name="fixAt" class="small">${Object.entries(SEV).map(([k, label]) => `<option value="${k}" ${(p.fixAt ?? 'high') === k ? 'selected' : ''}>${esc(label)}${k === 'critical' ? ' only' : ' and up'}</option>`).join('')}</select>,
@@ -139,9 +150,10 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     if (editing) return huntForm(editing === 'new' ? null : data.hunts.find((h) => h.id === editing));
     const rows = data.hunts
       .map((h) => {
-        const last = h.last ? `${h.last.status === 'running' ? 'running now' : `${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`} · ${ago(h.last.at)}` : 'not run yet';
+        const last = h.last ? `${h.last.status === 'running' ? 'running now' : h.last.status === 'checking' ? 'checking what the team found' : `${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`} · ${ago(h.last.at)}` : 'not run yet';
+        const team = h.team ? ` · a team of ${(h.lenses ?? data.team.lenses).length} (${(h.lenses ?? data.team.lenses).map(lensName).join(', ')})` : '';
         return `<tr data-hunt="${esc(h.id)}">
-          <td><div class="today-title">${esc(h.name)}</div><div class="hint">${esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}</div></td>
+          <td><div class="today-title">${esc(h.name)}</div><div class="hint">${esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''}${esc(team)} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}</div></td>
           <td class="hint">${esc(last)}${h.open ? ` · ${h.open} open` : ''}</td>
           <td class="nowrap today-acts"><button class="small primary" data-bug="run" ${data.running ? 'disabled title="A hunt is running; one at a time"' : 'title="Start a run now"'}>Hunt now</button> <button class="small" data-bug="edit">Edit</button> <button class="small ${sure === h.id ? 'danger' : ''}" data-bug="delete">${sure === h.id ? 'Delete it?' : 'Delete'}</button></td>
         </tr>`;
@@ -172,7 +184,13 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
         ${expandButton(dialog)}
         <button class="small head-close" data-bug="close" title="Close (Esc)">Close</button>
       </div>
-      ${data.running ? `<p class="hunt-running">Hunting now: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. Its findings come in when it's done.</p>` : ''}
+      ${data.running?.team
+        ? `<div class="hunt-running"><p>${data.running.checking ? 'The team is done: putting its findings together and checking each.' : `A team of ${data.running.team.length} is hunting. Its findings come in when all are done.`}</p><ul class="hunt-team">${data.running.team
+            .map((m) => `<li><button class="link" data-bug-agent="${esc(m.id)}">${esc(lensName(m.lens))}</button> <span class="hint">${m.status === 'done' ? `done · ${m.found ?? 0} found` : 'hunting'}</span></li>`)
+            .join('')}</ul></div>`
+        : data.running
+          ? `<p class="hunt-running">Hunting now: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. Its findings come in when it's done.</p>`
+          : ''}
       ${filter === 'hunts'
         ? huntsHtml()
         : rows.length
@@ -254,7 +272,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     try {
       if (what === 'run') {
         const r = await api('POST', `/hunts/${id}/run`, {});
-        toast?.(`${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
+        toast?.(r.agents?.length > 1 ? `A team of ${r.agents.length} is hunting. Their findings come in when all are done.` : `${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
       } else if (what === 'edit') {
         editing = id;
         sure = null;
@@ -285,7 +303,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     e.preventDefault();
     document.activeElement?.blur?.();
     const fd = new FormData(form);
-    const input = { project: fd.get('project'), path: fd.get('path'), name: fd.get('name'), focus: fd.get('focus'), kinds: fd.getAll('kind'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), autoFix: fd.get('autoFix') === 'on', fixAt: fd.get('fixAt'), fileIssues: fd.get('fileIssues') === 'on', testCommand: fd.get('testCommand') };
+    const input = { project: fd.get('project'), path: fd.get('path'), name: fd.get('name'), focus: fd.get('focus'), kinds: fd.getAll('kind'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), autoFix: fd.get('autoFix') === 'on', fixAt: fd.get('fixAt'), fileIssues: fd.get('fileIssues') === 'on', testCommand: fd.get('testCommand'), team: fd.get('team') === 'on', lenses: fd.getAll('lens') };
     try {
       const id = form.dataset.huntForm;
       await api(id === 'new' ? 'POST' : 'PUT', id === 'new' ? '/hunts' : `/hunts/${id}`, input);
