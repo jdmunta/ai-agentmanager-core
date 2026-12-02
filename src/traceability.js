@@ -9,7 +9,7 @@
 import { traceLine } from './trace.js';
 import { changeLine, VERDICT_LABEL } from './outcome.js';
 
-const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs|e2e)\/|[._-](test|spec)\.[a-z]+$|_test\.go$|Tests?\.(java|kt|cs)$|(^|\/)test_[^/]*\.py$/i;
+export const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs|e2e)\/|[._-](test|spec)\.[a-z]+$|_test\.go$|Tests?\.(java|kt|cs)$|(^|\/)test_[^/]*\.py$/i;
 const lower = (s) => String(s ?? '').toLowerCase();
 
 /** Whether `text` names `file`: its path, or its file name standing as a word. */

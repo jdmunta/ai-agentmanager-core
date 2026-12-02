@@ -65,6 +65,7 @@ import { Value, valueSlack } from './value.js';
 import { Quality } from './quality.js';
 import { recordMarkdown } from './record.js';
 import { Weekly } from './weekly.js';
+import { SelfReview } from './selfreview.js';
 import { queueMarkdown, readQueue } from './readfirst.js';
 import { blameMarkdown } from './blame.js';
 import { checklistMarkdown } from '../public/checklist.js';
@@ -438,6 +439,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   };
   // A week's work and achievements on one page, for management (weekly.js); written as a draft file when the week is over.
   const weekly = new Weekly({ manager, store, worklog, value, quality, who: me, config });
+  // A self review for a year, a half or a quarter (selfreview.js): your commits in every repository,
+  // GitHub, the app's record and other computers' exported facts, in a review form's sections. A draft.
+  const selfReview = new SelfReview({ manager, store, worklog, quality, config, who: me, gitEmail: identity().then((i) => i.git?.email ?? null, () => null), log: (m) => console.log(`[agentmgr] ${m}`) });
   // AI News: the frontier labs' latest releases, summarized (news.js).
   let pushNews = () => {};
   const news = new News({
@@ -742,6 +746,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     }
     next();
   });
+  // Another computer's facts for a self review can run to megabytes: a year of commits.
+  app.use('/api/self-review/others', express.json({ limit: '40mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   // Package root, found from its entry point (not every package exports package.json).
@@ -1690,6 +1696,17 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Weekly summary (weekly.js): a week's work and achievements on one page, for management. A draft: nothing is sent.
   api.get('/weekly', wrap((req) => weekly.report({ kind: String(req.query.kind ?? 'week'), current: req.query.current === '1' })));
   api.post('/weekly/save', wrap((req) => weekly.save({ kind: String(req.body?.kind ?? 'week'), current: req.body?.current === true })));
+  // Self review (selfreview.js): your inputs, the review for a period, a first draft worded on your engine,
+  // and facts exported from or added from another computer. Nothing is sent to anyone.
+  api.get('/self-review', wrap(() => selfReview.view()));
+  api.put('/self-review/settings', wrap((req) => selfReview.change(req.body ?? {})));
+  api.get('/self-review/report', wrap(async (req) => (await worklog.record().catch(() => {}), selfReview.report(String(req.query.period ?? '')))));
+  api.post('/self-review/draft', wrap((req) => selfReview.write(String(req.body?.period ?? ''))));
+  api.delete('/self-review/draft', wrap((req) => selfReview.forget(String(req.query.period ?? ''))));
+  api.post('/self-review/save', wrap((req) => selfReview.save(String(req.body?.period ?? ''))));
+  api.get('/self-review/facts', wrap((req) => selfReview.localFacts(String(req.query.period ?? ''))));
+  api.post('/self-review/others', wrap((req) => selfReview.addImport(req.body)));
+  api.delete('/self-review/others/:machine', wrap((req) => selfReview.removeImport(req.params.machine)));
   api.get('/worklog', wrap(async (req) => (await worklog.record(), worklog.view({ days: Number(req.query.days ?? 30) || 0 }))));
   api.get('/worklog/summary', wrap(async (req) => {
     await worklog.record();

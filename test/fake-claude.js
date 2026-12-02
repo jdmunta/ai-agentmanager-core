@@ -163,6 +163,22 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       if (!ok || JSON.stringify(facts).includes('#plainstandup')) return process.exit(1);
       return json({ intro: `Spoken intro for ${facts.length}.`, agents: facts.map((f) => ({ id: f.id, text: `Spoken: ${f.name} ${f.needs.length ? 'needs you.' : 'is fine.'}` })) });
     }
+    if (input.startsWith('Write a first draft of a self review')) {
+      // Self review: themes from the facts, an example per value, the first level of the scale; "#nodraft" fails it.
+      const facts = JSON.parse(section('facts') || '{}');
+      if (!ok || JSON.stringify(facts).includes('#nodraft')) return process.exit(1);
+      const values = (section('company_values') || '').split('\n').map((l) => l.replace(/^- /, '').split(':')[0].trim()).filter(Boolean);
+      const scale = /from this scale, exactly as written: (.+?), with the reasons/.exec(input)?.[1].match(/"([^"]+)"/g)?.map((x) => x.slice(1, -1)) ?? [];
+      const repos = (facts.repositories ?? []).map((r) => r.repo);
+      return json({
+        accomplishments: `### Built ${repos.join(', ') || 'nothing'}\n- ${facts.totals?.commits ?? 0} commits`,
+        roadblocks: (facts.roadblocks ?? []).map((r) => `- ${r.title}: solved`).join('\n'),
+        values: [...values.map((v) => ({ value: v, examples: `- Shown in ${repos[0] ?? 'the work'}` })), { value: 'Not a value', examples: 'x' }],
+        strengths: '- Ships steadily',
+        development: '- More tests',
+        rating: scale.length ? { level: input.includes('#badlevel') ? 'Superhuman' : scale[0], why: 'Steady delivery.' } : null,
+      });
+    }
     if (input.startsWith('Summarize these AI release notes')) {
       // AI News: a summary for each entry; "#nosummary" in an entry fails the call.
       const entries = JSON.parse(section('entries') || '[]');

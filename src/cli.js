@@ -1001,6 +1001,59 @@ export async function main(argv) {
     });
 
   program
+    .command('my-review')
+    .description("Your performance self review for a year, a half or a quarter: accomplishments and contributions, roadblocks and solutions, company values, strengths and development areas, and an overall rating, from your commits in every repository, your GitHub pull requests, the app's record and other computers' facts. Set your company values, rating scale, commit emails and folders with the options below (kept in config.json). A draft: nothing is sent.")
+    .option('-p, --period <key>', 'the period: 2026, 2026-H2 or 2026-Q4 (default: the last year)')
+    .option('--draft', 'word a first draft on your own engine (one call; takes a few minutes)')
+    .option('--values <file>', 'your company values, one a line ("Name: what it means"), from a file')
+    .option('--scale <levels>', 'your rating scale, best first, comma separated ("Exceeds,Meets,Below")')
+    .option('--emails <list>', 'the emails you commit with, comma separated (default: git user.email)')
+    .option('--folders <list>', 'more folders to look in for repositories, comma separated')
+    .option('--no-github', 'do not ask GitHub for your pull requests')
+    .option('--export <file>', "write this computer's facts for the period to a file, to add on another computer")
+    .option('--add <file>', "add facts exported on another computer")
+    .option('--save', 'also write it to ~/.agentmanager/self-review/self-review-<period>.md')
+    .option('-o, --out <file>', 'write it to this file')
+    .option('--json', 'print the totals as JSON')
+    .action(async (o) => {
+      await daemon();
+      const change = {};
+      if (o.values) change.values = fs.readFileSync(o.values, 'utf8');
+      if (o.scale) change.scale = o.scale.split(',').map((x) => x.trim()).join('\n');
+      if (o.emails) change.emails = o.emails;
+      if (o.folders) change.folders = o.folders;
+      if (o.github === false) change.github = false;
+      if (Object.keys(change).length) await api('PUT', '/self-review/settings', change);
+      if (o.add) {
+        const v = await api('POST', '/self-review/others', JSON.parse(fs.readFileSync(o.add, 'utf8')));
+        process.stderr.write(dim(`Added. Facts from: ${v.others.map((x) => x.machine).join(', ')}\n`));
+      }
+      const period = o.period || (await api('GET', '/self-review')).defaultPeriod;
+      if (o.export) {
+        fs.writeFileSync(o.export, JSON.stringify(await api('GET', `/self-review/facts?period=${encodeURIComponent(period)}`)));
+        return process.stderr.write(dim(`This computer's facts for ${period} written to ${o.export}. On the other computer: agentmgr my-review --add ${path.basename(o.export)}\n`));
+      }
+      if (o.draft) {
+        process.stderr.write(dim('Writing a first draft on your engine; this takes a few minutes…\n'));
+        await api('POST', '/self-review/draft', { period });
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 5000));
+          const r = await api('GET', `/self-review/report?period=${encodeURIComponent(period)}`);
+          if (!r.writing) {
+            if (r.error) throw new Error(`Not drafted: ${r.error}`);
+            break;
+          }
+        }
+      }
+      const r = o.save ? await api('POST', '/self-review/save', { period }) : await api('GET', `/self-review/report?period=${encodeURIComponent(period)}`);
+      if (o.out) fs.writeFileSync(o.out, r.markdown);
+      if (o.json) return console.log(JSON.stringify({ period: r.period, totals: r.totals, drafted: r.drafted }, null, 2));
+      console.log(r.markdown);
+      if (o.save) process.stderr.write(dim(`\nSaved as ${r.file}\n`));
+      if (o.out) process.stderr.write(dim(`\nWritten to ${o.out}\n`));
+    });
+
+  program
     .command('worklog')
     .description('Work record: pull requests opened and merged, bugs fixed, issues filed, agents finished; also appended to ~/.agentmanager/worklog.csv')
     .option('-d, --days <n>', 'the last n days (0: all time)', '30')

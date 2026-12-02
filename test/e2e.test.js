@@ -7297,6 +7297,64 @@ test('weekly summary: this week on one page, with what merged; saved as a file w
   await call('DELETE', `/agents/${a.id}`);
 });
 
+test('performance review: your inputs, your commits in a folder you add, a first draft against your scale, facts from another computer added, saved; nothing is sent', async () => {
+  // A repository with your commits over the year, and one by someone else.
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'am-review-'));
+  const git = (args, date) => execFileSync('git', args, { cwd: repo, env: { ...process.env, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) } });
+  git(['init', '-q', '-b', 'main']);
+  git(['remote', 'add', 'origin', 'git@github.com:acme/review-shop.git']);
+  const year = new Date().getFullYear() - 1;
+  for (const [i, who] of [[1, 'pat@acme.test'], [2, 'pat@acme.test'], [3, 'sam@acme.test']]) {
+    fs.writeFileSync(path.join(repo, `f${i}.js`), `${i}\n`);
+    git(['add', '-A']);
+    git(['-c', `user.email=${who}`, '-c', 'user.name=x', 'commit', '-qm', `Change ${i}`], `${year}-0${i * 2}-10T10:00:00`);
+  }
+  const v = (await call('PUT', '/self-review/settings', { values: 'Customer first: start from the customer\nOwnership', scale: 'Exceeds\nMeets\nBelow', emails: 'PAT@acme.test', folders: repo, github: true })).body;
+  assert.deepEqual([v.settings.emails, v.settings.folders, v.settings.github], [['pat@acme.test'], [repo], true]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).selfReview.scale, 'Exceeds\nMeets\nBelow', 'kept in config.json');
+  assert.ok(v.periods.some((p) => p.key === String(year)) && v.periods.some((p) => p.key === `${year}-Q2`));
+  assert.equal((await call('PUT', '/self-review/settings', { emails: 'a b' })).status, 400);
+
+  const r = (await call('GET', `/self-review/report?period=${year}`)).body;
+  assert.deepEqual([r.totals.commits, r.totals.repos.map((x) => x.name), r.drafted, r.github[0].asked], [2, ['acme/review-shop'], null, false], "your two commits, not Sam's; GitHub is off in tests");
+  assert.match(r.markdown, new RegExp(`^# Self review: ${year}`));
+  assert.match(r.markdown, /\| \[acme\/review-shop\]\(https:\/\/github\.com\/acme\/review-shop\) \| 2 \|/);
+  assert.equal((await call('GET', `/self-review/report?period=${year}-Q1`)).body.totals.commits, 1);
+  assert.equal((await call('GET', '/self-review/report?period=someday')).status, 400);
+
+  // A first draft, on the engine; the rating from your scale.
+  assert.equal((await call('POST', '/self-review/draft', { period: String(year) })).body.writing, true);
+  const drafted = await waitFor(async () => {
+    const x = (await call('GET', `/self-review/report?period=${year}`)).body;
+    return !x.writing && x;
+  }, 20_000, 'the draft');
+  assert.equal(drafted.error, null);
+  assert.match(drafted.markdown, /### Built acme\/review-shop/);
+  assert.match(drafted.markdown, /### Customer first\n\n- Shown in acme\/review-shop/);
+  assert.match(drafted.markdown, /Suggested: \*\*Exceeds\*\* \(of Exceeds · Meets · Below\)/);
+  assert.doesNotMatch(drafted.markdown, /Not a value/, 'a value you did not give is dropped');
+  assert.equal(drafted.drafted.stale, false);
+
+  // Another computer's facts: exported there, added here; this computer's own file is refused.
+  const facts = (await call('GET', `/self-review/facts?period=${year}`)).body;
+  assert.equal(facts.version, 1);
+  assert.equal((await call('POST', '/self-review/others', facts)).status, 400);
+  const other = { ...facts, machine: 'office-laptop', repos: [{ name: 'corp/billing', remote: 'https://github.com/corp/billing', commits: [{ sha: 'c'.repeat(40), date: `${year}-05-01T10:00:00.000Z`, email: 'pat@corp.test', subject: 'Retry invoices', files: 2, added: 30, removed: 1, tests: 1, areas: ['src'] }] }] };
+  assert.deepEqual((await call('POST', '/self-review/others', other)).body.others.map((o) => o.machine), ['office-laptop']);
+  const joined = (await call('GET', `/self-review/report?period=${year}`)).body;
+  assert.deepEqual([joined.totals.commits, joined.drafted.stale], [3, true], 'the draft was written before: the page says so');
+  assert.match(joined.markdown, /From .*, office-laptop \(added from its export\)\./);
+  assert.match(joined.markdown, /corp\/billing/, 'the evidence under the draft is as it is now');
+
+  // Saved when asked; back to the record; the other computer removed.
+  const saved = (await call('POST', '/self-review/save', { period: String(year) })).body;
+  assert.equal(saved.file, path.join(home, 'self-review', `self-review-${year}.md`));
+  assert.equal(fs.readFileSync(saved.file, 'utf8'), saved.markdown);
+  assert.equal((await call('DELETE', `/self-review/draft?period=${year}`)).body.drafted, null);
+  assert.deepEqual((await call('DELETE', '/self-review/others/office-laptop')).body.others, []);
+  fs.rmSync(repo, { recursive: true, force: true });
+});
+
 test('work record: what the agents got done, appended to a CSV in agentmgr home, with a summary to copy', async () => {
   const v = (await call('GET', '/worklog?days=0')).body;
   assert.equal(v.files.events, path.join(home, 'worklog.csv'));

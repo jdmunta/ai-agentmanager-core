@@ -79,6 +79,7 @@ import { autoNeedHtml, autonomyNeeds, autonomyRow, initAutonomy, needsPermission
 import { initProof, proofRows } from '/proof.js';
 import { initTimeline } from '/timeline.js';
 import { initWeekly } from '/weekly.js';
+import { initSelfReview } from '/selfreview.js';
 import { initReadFirst, readFirstRow } from '/readfirst.js';
 import { initGlance } from '/glance.js';
 import { checklistRows } from '/checklist.js';
@@ -261,6 +262,7 @@ initSpend({ api, esc, toast, $ });
 const goalsUi = initGoals({ api, esc, toast, $, ago: (t) => ago(t), getProjects: () => projectsState, rerender: () => renderBacklog() });
 initWorklog({ api, esc, toast, $ });
 initWeekly({ api, esc, toast, $, md: (t) => md(t) });
+initSelfReview({ api, esc, toast, $, md: (t) => md(t) });
 const understandUi = initUnderstand({ $, esc, api, toast: (m, ms) => toast(m, ms), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), agentOf: (id) => agents.get(id) });
 const readFirstUi = initReadFirst({ $, esc, md: (t) => md(t), ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), projectOf: (a) => a.projectInfo?.name ?? null, api, toast: (m, ms) => toast(m, ms), understand: (id) => understandUi.open(id) });
 const glanceUi = initGlance({ $, esc, ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), readFirst: () => readFirstUi.open(), api });
