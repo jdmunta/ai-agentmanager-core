@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.105.0 (2026-12-02)
+
+- **Install now, restart later.** The update window has a third choice next to **Update and restart**: **Install now, restart later** (`agentmgr update --no-restart`). It installs the new version and leaves the running daemon and its agents as they are, so work in the middle goes on. The top bar then shows **Restart to use …**: the restart takes seconds when the agents are at a good point (also **About → Restart**, or `agentmgr restart`), and they resume after it. Until the restart, the daemon serves the page it started with, kept in memory, so an open page doesn't load the new version's files against the old daemon; this also covers pages loaded while an ordinary update is installing.
+
 ## 1.104.1 (2026-12-02)
 
 - **Performance review reads your work from GitHub too.** A new input, **Your GitHub users** (the login `gh` is signed in as to start with; add a work account), next to the commit emails. For each user and email: the pull requests merged and reviewed, and your commits in every repository the agents worked on, every repository of your merged pull requests, every one you pushed to in the period, and any a commit search finds. A stale copy on this computer no longer cuts the history short, and repositories that are not on this computer count. An agent's repository on a company GitHub host is read from that host. Repositories are found first and then listed one by one with the API, a few at a time, waiting when GitHub asks to slow down. Each commit is counted once, with a local checkout's line counts when there is one.

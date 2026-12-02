@@ -4522,6 +4522,7 @@ export async function main(argv) {
     .command('update')
     .description('Install the newest release and restart onto it (agents resume); a git checkout moves to the newest release tag')
     .option('--check', 'only say whether a newer release exists')
+    .option('--no-restart', 'install only: agents keep running on this version until you restart (agentmgr restart)')
     .option('--auto-check <on|off>', 'whether the daemon checks for a new release twice a day (shown in the app)')
     .action(async (opts) => {
       const up = await import('./update.js');
@@ -4535,12 +4536,26 @@ export async function main(argv) {
       if (!info.newer) return console.log(`${green('✓')} ${info.current} is the newest release`);
       if (info.blocker) throw new Error(`${info.latest} is available, but: ${info.blocker}`);
       if (opts.check) return console.log(`${yellow(info.latest)} is available (you have ${info.current}); install it: agentmgr update`);
+      // Install only, with the daemon running: the daemon installs it, so the app knows a restart is waiting.
+      if (opts.restart === false && (await health())?.pid) {
+        const r = await api('POST', '/update', { restart: false });
+        if (r.upToDate) return console.log(`${green('✓')} ${r.current} is the newest release`);
+        console.log(dim(`Installing ${r.to}; agents keep running on ${r.from}`));
+        for (;;) {
+          await new Promise((res) => setTimeout(res, 2000));
+          const st = await api('GET', '/update');
+          const p = st.progress;
+          if (p?.step === 'failed') throw new Error(`${p.error}${p.manual ? `\nBy hand: ${p.manual}` : ''}`);
+          if (p?.step === 'installed') return console.log(`${green('✓')} installed ${p.to} (agents keep running on ${p.from}). When they are at a good point: agentmgr restart`);
+        }
+      }
       // A line per package npm fetches, as a count that moves while a long install runs.
       let fetched = 0;
       const onLine = (line) => /^npm http /.test(line) && process.stdout.isTTY && process.stdout.write(`\r${dim(`  ${++fetched} packages fetched`)}`);
       const r = await up.installUpdate({ info, log: (m) => console.log(dim(m)), onLine }).finally(() => fetched && process.stdout.write('\n'));
       console.log(`${green('✓')} installed ${r.to} (was ${r.from})`);
       if (!(await health())) return console.log(dim('The daemon is not running; it starts on the new version next time'));
+      if (opts.restart === false) return console.log(dim(`Agents keep running on ${r.from}. When they are at a good point: agentmgr restart`));
       outliveTerminal();
       // The new version's own restart, not the copy of it loaded in this process.
       const { spawnSync } = await import('node:child_process');
