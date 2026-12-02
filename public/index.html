@@ -190,16 +190,16 @@
             <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach, Fit and Find">⋯</button>
             <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide<span class="wide-label"> terminal</span></button>
           </div>
+          <form id="term-find" class="term-find" role="search" hidden autocomplete="off">
+            <input type="search" placeholder="Find" aria-label="Find in the terminal" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
+            <span class="term-find-n" aria-live="polite"></span>
+            <button type="button" class="ghost small" data-find="prev" title="The one before (Enter)" aria-label="Previous">↑</button>
+            <button type="button" class="ghost small" data-find="next" title="The next (Shift+Enter)" aria-label="Next">↓</button>
+            <button type="button" class="ghost small" data-find="close" title="Close (Esc)" aria-label="Close">✕</button>
+          </form>
           <div id="signin-bar" class="signin-bar" hidden></div>
           <div class="term-split" id="term-split">
             <div class="term-main" id="term-main">
-            <form id="term-find" class="term-find" role="search" hidden autocomplete="off">
-              <input type="search" placeholder="Find" aria-label="Find in the terminal" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
-              <span class="term-find-n" aria-live="polite"></span>
-              <button type="button" class="ghost small" data-find="prev" title="The one before (Enter)" aria-label="Previous">↑</button>
-              <button type="button" class="ghost small" data-find="next" title="The next (Shift+Enter)" aria-label="Next">↓</button>
-              <button type="button" class="ghost small" data-find="close" title="Close (Esc)" aria-label="Close">✕</button>
-            </form>
             <div id="terminal" class="terminal">
               <button type="button" id="term-latest" class="term-latest" hidden title="Back to the newest output">↓ Latest</button>
             </div>
@@ -360,6 +360,10 @@
         <label class="check">
           <input type="checkbox" name="acceptance" />
           Agree on what done means first <span class="hint">(the agent writes three to six points you can check and waits; you change them and agree, and its work is checked against them)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="outcome" />
+          Measure the outcome after it ships <span class="hint">(the agent proposes one number this work should move and the command that reads it; you agree, and it is read before the merge and again days after)</span>
         </label>
         <label>
           Without you <span class="hint">how far each agent goes before it needs you; routine questions are answered from what is already decided, and each answer shows in your inbox</span>
@@ -1041,6 +1045,20 @@
       <h2 id="acc-title">What done means</h2>
       <div id="acc-body"></div>
       <div class="dialog-actions" id="acc-actions"></div>
+    </dialog>
+
+    <dialog id="outcome-dialog" class="update-dialog accept-dialog" aria-label="Outcome">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
+      <h2 id="out-title">Outcome</h2>
+      <div id="out-body"></div>
+      <div class="dialog-actions" id="out-actions"></div>
+    </dialog>
+
+    <dialog id="trace-dialog" class="update-dialog trace-dialog" aria-label="Traceability">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
+      <h2 id="trc-title">Traceability</h2>
+      <div id="trc-body"></div>
+      <div class="dialog-actions"><button type="button" class="small" data-trc="copy">Copy as Markdown</button><button type="button" class="small primary" data-trc="close">Close</button></div>
     </dialog>
 
     <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">

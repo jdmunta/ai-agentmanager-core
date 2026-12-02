@@ -3202,6 +3202,50 @@ test('bughunt: fix automatically: the high finding gets its own fix agent, prove
   }
 });
 
+test('bughunt: a team hunt runs a hunter per lens at once, and the same bug found twice is one finding, listed first', async () => {
+  const origin = makeOrigin('teamhunted');
+  assert.equal((await call('POST', '/projects', { shortcut: 'teamhunted', repo: `file://${origin}`, base: 'main' })).status, 200);
+  assert.equal((await call('POST', '/hunts', { project: 'teamhunted', team: true, lenses: ['security'] })).status, 400, 'a team has two lenses or more');
+  assert.equal((await call('POST', '/hunts', { project: 'teamhunted', team: true, maxUsd: 1 })).status, 400, 'too little for three hunters');
+  const h = (await call('POST', '/hunts', { project: 'teamhunted', path: 'src', team: true, maxUsd: 3 })).body;
+  assert.deepEqual([h.team, h.lenses], [true, ['correctness', 'errors', 'security']]);
+  const run = await call('POST', `/hunts/${h.id}/run`);
+  assert.equal(run.status, 200, JSON.stringify(run.body));
+  assert.deepEqual(run.body.agents.map((a) => a.lens), ['correctness', 'errors', 'security']);
+  assert.equal((await call('POST', `/hunts/${h.id}/run`)).status, 409, 'one at a time');
+  for (const a of run.body.agents) assert.equal((await agentNow(a.id)).budgetUsd, 1, 'an equal share of the limit');
+  await waitFor(async () => readLog(process.env.FAKE_CLAUDE_LOG).some((l) => l.args.join(' ').includes('Your lens: Security and data')), 20000, 'each hunter is told its lens');
+
+  const got = await waitFor(async () => {
+    const r = (await call('GET', '/hunts')).body;
+    return r.findings.some((f) => f.huntId === h.id) ? r : null;
+  }, 30000, 'the team findings in');
+  const mine = got.findings.filter((f) => f.huntId === h.id);
+  // Upload: found by the correctness and failure-path hunters, told with the failing test, at the
+  // worst severity either gave; the token leak by the security hunter; the traced race isn't kept.
+  assert.deepEqual(
+    mine.map((f) => [f.title, f.status, f.severity, f.hunters, f.lenses]),
+    [
+      ['Upload retries forever on a dead server', 'open', 'critical', 2, ['correctness', 'errors']],
+      ['Token written to the log in plain text', 'open', 'high', 1, ['security']],
+      ['Maybe a race in the cache', 'dropped', 'medium', 1, ['correctness']],
+    ],
+  );
+  const last = got.hunts.find((x) => x.id === h.id).last;
+  assert.deepEqual([last.status, last.found, last.kept], ['done', 3, 2]);
+  assert.deepEqual(last.team.map((m) => [m.lens, m.status, m.found]), [['correctness', 'done', 2], ['errors', 'done', 1], ['security', 'done', 1]]);
+  assert.equal(got.running, null);
+  assert.ok(Object.keys(got.lenses).includes('contracts'));
+
+  // A second run finds the same bugs again: none is listed twice, in any hunter's words.
+  const run2 = await call('POST', `/hunts/${h.id}/run`);
+  assert.equal(run2.status, 200, JSON.stringify(run2.body));
+  await waitFor(async () => (await call('GET', '/hunts')).body.hunts.find((x) => x.id === h.id).last.status === 'done', 30000, 'second team run done');
+  const after = (await call('GET', '/hunts')).body;
+  assert.equal(after.findings.filter((f) => f.huntId === h.id).length, 3, 'nothing reported twice');
+  assert.equal((await call('DELETE', `/hunts/${h.id}`)).status, 200);
+});
+
 test('module benchmarks: a Jira issue in a benchmarked module gets its benchmarks, its numbers reach Today and the Speed view', async () => {
   const http = await import('node:http');
   const { briefDir } = await import('../src/brief.js');

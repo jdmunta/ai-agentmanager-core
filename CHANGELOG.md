@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.103.0 (2026-12-01)
+
+- **Outcome proof: did the work do what it was for?** One number the work should move ("checkout errors a day"), a read-only command that prints it, and a target (`< 5`), agreed with you. It is read before the work merges and again some days after (7 by default), in a checkout of main of its own, and the result is the number against the target: **Achieved**, **Not achieved** or **Unclear**. No model decides it. Tick **Measure the outcome after it ships** in New agent (`agentmgr add --outcome`) and the agent proposes one in its spec, or set your own from **More → Measure the outcome…** (`agentmgr outcome`). A missed outcome shows in Glance under To fix.
+- **Traceability:** **More → Traceability** (`agentmgr trace <agent> --full`) shows an agent's work as one chain: the request and its ticket; each point of what done means with its evidence, the changed code and tests that evidence names, its checks and its gap; the changed files no point names; the pull request; and the outcome. **Copy as Markdown** for an audit or a pull request.
+- **Team bug hunts:** tick **Hunt as a team** on a hunt and pick 2 to 5 lenses (correctness and edge cases, error handling and failure paths, security and data by default; also concurrency and state, API contracts). A run starts one hunter per lens at once, each on an equal share of the cost limit. When all are done, the same bug found by several hunters becomes one finding, with the best evidence and the worst severity given, marked **found by N hunters** and listed first among bugs of its severity; the judge then checks each once. In a trial on a small repository with three planted bugs, three hunters each found all three, for $1.47 in all.
+- **Fixed:** since 1.102.0, with a Browser tab open in an agent's terminal, its notes box could not take focus (a layout side effect of the terminal's Find bar).
+
 ## 1.102.1 (2026-11-30)
 
 - **An update or restart no longer hangs on a daemon stuck shutting down:** with many agents open, an older daemon could wait forever on one that never reported closing, and the update window stayed on Restarting. Now each agent's close finishes even then, the daemon saves and exits after a minute however its shutdown is going (the log says which step was stuck), and a restart, `agentmgr shutdown` or a new daemon stops one still at it after two minutes; its agents resume. This also gets an update from an older version past a stuck shutdown, since the restart runs on the new version.

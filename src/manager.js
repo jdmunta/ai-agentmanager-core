@@ -149,6 +149,7 @@ import { reviewPath, reviewerPrompt } from './reviews.js';
 import { findingsPath, fixPath, fixerPrompt, hunterPrompt } from './bughunt.js';
 import { reminderFor, reminderSettings } from './reminders.js';
 import { combine, factLines, facts as scoreFacts, improveMessage, scorecardMarkdown, scorecardPrompt } from './scorecard.js';
+import { outcomePrompt } from './outcome.js';
 import { acceptanceAgreedPrompt, acceptancePrompt, agreedMessage, cleanPoints, counts as acceptanceCounts, parseCriteria, results as acceptanceResults, SKIPPED_MESSAGE } from './acceptance.js';
 import { CLAIM_TEXTS, claimsMarkdown, claimsPrompt, combineClaims, parseClaims, totals as claimTotals } from './claims.js';
 import { CONTAINER_ENGINES, claudeToken, containerName, containerRunning, engineMounts, gitCommonDir, removeContainer, runArgs, stopContainer } from './container.js';
@@ -795,6 +796,7 @@ export class AgentManager extends EventEmitter {
     plan = false,
     planReview,
     acceptance,
+    outcome,
     autonomy,
     designDoc,
     demoPage,
@@ -903,6 +905,8 @@ export class AgentManager extends EventEmitter {
       planReview: !general && !team && !builds && !reviewing && !hunting && (planReview ?? this.config.planReview ?? false) ? { status: 'writing' } : null,
       // Agree on what done means first (acceptance.js): the agent drafts the points and waits. null = not asked.
       acceptance: !general && !team && !builds && !reviewing && !hunting && (acceptance ?? (level !== 'ask' ? true : this.config.acceptance) ?? false) ? { status: 'writing', wait: true, points: [] } : null,
+      // Measure the outcome after it ships (outcome.js): the agent proposes the number and how to read it. null = not asked.
+      outcome: !general && !team && !builds && !reviewing && !hunting && outcome ? { status: 'asked' } : null,
       // Runs without you past that point: { level, log, seen } (autonomy.js). null = asks, as before.
       autonomy: level !== 'ask' ? { level, log: [], seen: {} } : null,
       // Write and publish a design doc (Google Doc + Artifact) after the plan, updated at the end.
@@ -986,6 +990,11 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The Jira issue (or other tracker key) an agent works on, or null. */
+  /** Its ticket: { key, url, title }, or null. */
+  issueOf(agent) {
+    return agent ? issueOf({ ...agent, bugs: Object.values(agent.bugs ?? {}) }) : null;
+  }
+
   issueKey(agent) {
     return agent ? issueOf({ ...agent, bugs: Object.values(agent.bugs ?? {}) })?.key ?? null : null;
   }
@@ -2245,6 +2254,13 @@ export class AgentManager extends EventEmitter {
       writableDir ??= path.dirname(file);
       if (agent.acceptance.status === 'agreed') prompts.push(acceptanceAgreedPrompt(agent.acceptance.points));
       else if (this.acceptanceWaits(agent)) prompts.push(acceptancePrompt(file, { planReview: Boolean(agent.planReview) && agent.planReview.status !== 'approved' }));
+    }
+    // The outcome to measure after it ships: the agent proposes it in its spec (outcome.js).
+    if (agent.outcome?.status === 'asked' && task) {
+      fs.mkdirSync(briefDir(agent.id), { recursive: true });
+      const file = path.join(fs.realpathSync(briefDir(agent.id)), path.basename(specPath(agent.id)));
+      writableDir ??= path.dirname(file);
+      prompts.push(outcomePrompt(file));
     }
     // Its changes are reviewed in rounds before a pull request (prereview.js): it leaves opening one to that.
     if (withBrief && !planning && this.preReview?.instructs(agent)) prompts.push(preReviewPrompt());
