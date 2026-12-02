@@ -1008,8 +1008,9 @@ export async function main(argv) {
     .option('--values <file>', 'your company values, one a line ("Name: what it means"), from a file')
     .option('--scale <levels>', 'your rating scale, best first, comma separated ("Exceeds,Meets,Below")')
     .option('--emails <list>', 'the emails you commit with, comma separated (default: git user.email)')
+    .option('--github-users <list>', 'your GitHub logins, comma separated (default: the one gh is signed in as)')
     .option('--folders <list>', 'more folders to look in for repositories, comma separated')
-    .option('--no-github', 'do not ask GitHub for your pull requests')
+    .option('--no-github', 'do not ask GitHub for your commits and pull requests')
     .option('--export <file>', "write this computer's facts for the period to a file, to add on another computer")
     .option('--add <file>', "add facts exported on another computer")
     .option('--save', 'also write it to ~/.agentmanager/self-review/self-review-<period>.md')
@@ -1021,6 +1022,7 @@ export async function main(argv) {
       if (o.values) change.values = fs.readFileSync(o.values, 'utf8');
       if (o.scale) change.scale = o.scale.split(',').map((x) => x.trim()).join('\n');
       if (o.emails) change.emails = o.emails;
+      if (o.githubUsers) change.githubUsers = o.githubUsers;
       if (o.folders) change.folders = o.folders;
       if (o.github === false) change.github = false;
       if (Object.keys(change).length) await api('PUT', '/self-review/settings', change);

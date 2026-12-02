@@ -82,13 +82,13 @@ export function defaultPeriod(t = Date.now()) {
 
 // ---------------------------------------------------------------- your inputs
 
-export const SETTINGS_DEFAULTS = { values: '', scale: '', emails: [], folders: [], github: true };
+export const SETTINGS_DEFAULTS = { values: '', scale: '', emails: [], githubUsers: [], folders: [], github: true };
 
 /** Your inputs from config.json, tidied. */
 export function settingsOf(config = {}) {
   const s = { ...SETTINGS_DEFAULTS, ...config.selfReview };
   const list = (v) => (Array.isArray(v) ? v : lines(v)).map((x) => String(x).trim()).filter(Boolean);
-  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), emails: list(s.emails), folders: list(s.folders), github: s.github !== false };
+  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
 }
 
 /** What was sent, checked: { values, scale, emails, folders, github }. Throws with a status. */
@@ -98,12 +98,15 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   if ('values' in input) out.values = String(input.values ?? '').trim();
   if ('scale' in input) out.scale = String(input.scale ?? '').trim();
   if ('emails' in input) out.emails = [...new Set(list(input.emails).map((e) => e.toLowerCase()))];
+  if ('githubUsers' in input) out.githubUsers = [...new Set(list(input.githubUsers).map((u) => u.replace(/^@/, '')))];
   if ('folders' in input) out.folders = [...new Set(list(input.folders))];
   if ('github' in input) out.github = input.github === true || input.github === 'on';
   if (out.values.length > 6000) throw err(400, 'Company values: at most 6000 characters');
   if (out.scale.length > 2000) throw err(400, 'Rating scale: at most 2000 characters');
   if (out.emails.length > 20) throw err(400, 'At most 20 commit emails');
   if (out.emails.some((e) => e.length > 200 || /\s/.test(e))) throw err(400, 'A commit email has no spaces');
+  if (out.githubUsers.length > 10) throw err(400, 'At most 10 GitHub users');
+  if (out.githubUsers.some((u) => !/^[A-Za-z0-9](?:[A-Za-z0-9-_]{0,38})$/.test(u))) throw err(400, 'A GitHub user is a login, like octocat');
   if (out.folders.length > 50) throw err(400, 'At most 50 folders');
   return out;
 }
@@ -125,8 +128,8 @@ export const scaleOf = (text) => lines(text).map((l) => l.replace(/^[-*•]\s*/,
 
 // ---------------------------------------------------------------- git
 
-const exec = (cmd, args, { cwd, timeout = 120_000 } = {}) =>
-  new Promise((resolve, reject) => execFile(cmd, args, { cwd, timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_NO_LAZY_FETCH: '1' } }, (e, stdout, stderr) => (e ? reject(Object.assign(e, { stderr })) : resolve(String(stdout)))));
+const exec = (cmd, args, { cwd, timeout = 120_000, env = {} } = {}) =>
+  new Promise((resolve, reject) => execFile(cmd, args, { cwd, timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_NO_LAZY_FETCH: '1', ...env } }, (e, stdout, stderr) => (e ? reject(Object.assign(e, { stderr })) : resolve(String(stdout)))));
 const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The repository a folder is in, once: its shared .git folder, its top folder and its name. */
@@ -209,20 +212,116 @@ export async function commitsIn(repo, emails, p) {
 
 // ---------------------------------------------------------------- GitHub
 
-/** The pull requests you merged, and those you reviewed, over the period (gh search). */
-export async function githubFacts(p, { bin = ghBin() } = {}) {
-  if (process.env.AGENTMGR_NO_GH) return { asked: false, error: 'GitHub is off here (AGENTMGR_NO_GH)', merged: [], reviewed: [] };
-  const range = `${new Date(p.start).toISOString().slice(0, 10)}..${new Date(p.end - DAY).toISOString().slice(0, 10)}`;
-  const search = async (who) => JSON.parse(await exec(bin, ['search', 'prs', who, '@me', '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author'], { timeout: 90_000 }));
-  try {
+/** A remote's host and "owner/repo": https://host/o/r(.git) or git@host:o/r(.git); else null. */
+export function repoRef(url) {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|(?:ssh:\/\/)?git@)([^/:]+)[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(String(url ?? '').trim());
+  return m ? { host: m[1].toLowerCase(), name: m[2] } : null;
+}
+
+const day = (t) => new Date(t).toISOString().slice(0, 10);
+const ghCommit = (sha, date, email, message) => ({ sha, date: new Date(date).toISOString(), email: String(email ?? '').toLowerCase(), subject: clip(String(message ?? '').split('\n')[0], 200), files: 0, added: null, removed: null, tests: 0, areas: [] });
+
+/** Run gh on a host (GH_HOST), answering its output. */
+export const ghRun = (args, host, { bin = ghBin() } = {}) => exec(bin, args, { timeout: 120_000, env: host && host !== 'github.com' ? { GH_HOST: host } : {} });
+
+/**
+ * From GitHub, over the period, on github.com and the hosts of `repos`: the pull requests each of
+ * your GitHub users merged and reviewed, and your commits. Searching commits by the thousand trips
+ * GitHub's limits, so the repositories are found first (the agents' `repos`, those of your merged
+ * pull requests, those you pushed to in the period, and one small search per user and email),
+ * then each one's commits by each user and email are listed with the API, a few at a time, from its
+ * default branch (so a stale copy on this computer does not cut the history short).
+ * `users`: logins (none: the one gh is signed in as on each host). Errors are kept, not thrown.
+ */
+export async function githubFacts(p, { users = [], emails = [], repos = [], run = ghRun, pace = 2500, backoff = 60_000, maxRepos = 150, parallel = 4 } = {}) {
+  const none = { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], repos: [] };
+  if (process.env.AGENTMGR_NO_GH) return { ...none, error: 'GitHub is off here (AGENTMGR_NO_GH)' };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const hosts = [...new Set(['github.com', ...repos.map((r) => r.host)])];
+  const errors = [];
+  const merged = new Map();
+  const reviewed = new Map();
+  const out = [];
+  const usersBy = {};
+  const since = new Date(p.start).toISOString();
+  const until = new Date(p.end).toISOString();
+  for (const host of hosts) {
+    // Searches are paced (GitHub allows few a minute); told to slow down, wait and try again, twice.
+    let last = 0;
+    const call = async (args) => {
+      for (let tries = 0; ; tries++) {
+        if (args[0] === 'search') {
+          await sleep(Math.max(0, last + pace - Date.now()));
+          last = Date.now();
+        }
+        try {
+          return await run(args, host);
+        } catch (e) {
+          const why = clip(String(e.stderr || e.message).trim().split('\n')[0], 200);
+          if (/rate limit/i.test(why) && tries < 2) {
+            await sleep(backoff);
+            continue;
+          }
+          if (!errors.includes(`${host}: ${why}`)) errors.push(`${host}: ${why}`);
+          return null;
+        }
+      }
+    };
+    const json = async (args) => {
+      const o = await call(args);
+      return o ? JSON.parse(o) : [];
+    };
+    let logins = users;
+    let me = null;
+    me = (await call(['api', 'user', '--jq', '.login']))?.trim() || null;
+    if (!logins.length) logins = me ? [me] : [];
+    usersBy[host] = logins;
+    const names = new Map(); // lower → owner/repo
+    const note = (name) => name && !names.has(name.toLowerCase()) && names.set(name.toLowerCase(), name);
+    for (const r of repos.filter((x) => x.host === host)) note(r.name);
+    // Pull requests: merged by you, and others' you reviewed.
+    const range = `${day(p.start)}..${day(p.end - DAY)}`;
     const pr = (x) => ({ title: clip(x.title, 200), url: x.url, repo: x.repository?.nameWithOwner ?? '', date: x.closedAt, author: x.author?.login ?? '' });
-    const merged = (await search('--author')).map(pr);
-    const mine = new Set(merged.map((x) => x.url));
-    const reviewed = (await search('--reviewed-by')).map(pr).filter((x) => !mine.has(x.url));
-    return { asked: true, error: null, merged, reviewed };
-  } catch (e) {
-    return { asked: true, error: clip(String(e.stderr || e.message).split('\n')[0], 200), merged: [], reviewed: [] };
+    for (const login of logins) {
+      for (const x of await json(['search', 'prs', '--author', login, '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author'])) {
+        merged.set(x.url, pr(x));
+        note(x.repository?.nameWithOwner);
+      }
+      for (const x of await json(['search', 'prs', '--reviewed-by', login, '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author'])) reviewed.set(x.url, pr(x));
+    }
+    // Repositories pushed to in the period: yours and your organizations' (the signed-in user), others' public ones.
+    for (const login of logins) {
+      const list = login === me ? ['api', 'user/repos', '-X', 'GET', '-f', 'affiliation=owner,collaborator,organization_member', '-f', 'sort=pushed', '-f', 'per_page=100', '--paginate', '--jq', '.[] | [.full_name, .pushed_at] | @tsv'] : ['api', `users/${login}/repos`, '-X', 'GET', '-f', 'sort=pushed', '-f', 'per_page=100', '--paginate', '--jq', '.[] | [.full_name, .pushed_at] | @tsv'];
+      for (const l of lines(await call(list))) {
+        const [name, pushed] = l.split('\t');
+        if (Date.parse(pushed) >= p.start) note(name);
+      }
+    }
+    // One small search per user and email, for repositories none of the above names.
+    for (const who of [...logins.map((l) => ['--author', l]), ...emails.map((e) => ['--author-email', e])]) {
+      for (const x of await json(['search', 'commits', ...who, '--author-date', range, '--limit', '100', '--json', 'repository'])) note(x.repository?.fullName);
+    }
+    // Each repository's commits by each of you, a few repositories at a time.
+    const queue = [...names.values()].slice(0, maxRepos);
+    if (names.size > maxRepos) errors.push(`${host}: only the first ${maxRepos} of ${names.size} repositories were read`);
+    const worker = async () => {
+      for (let name = queue.shift(); name; name = queue.shift()) {
+        const commits = new Map();
+        for (const who of [...logins, ...emails]) {
+          const o = await call(['api', '-X', 'GET', `repos/${name}/commits`, '-f', `author=${who}`, '-f', `since=${since}`, '-f', `until=${until}`, '-f', 'per_page=100', '--paginate', '--jq', '.[] | select((.parents | length) <= 1) | [.sha, .commit.author.date, (.commit.author.email // ""), (.commit.message | split("\n")[0])] | @tsv']);
+          for (const l of lines(o)) {
+            const [sha, date, email, subject] = l.split('\t');
+            const c = sha && date ? ghCommit(sha, date, email, subject) : null;
+            if (c && inRange(c.date, p) && !/^agentmgr checkpoint/.test(c.subject)) commits.set(sha, c);
+          }
+        }
+        if (commits.size) out.push({ name, remote: `https://${host}/${name}`, commits: [...commits.values()] });
+      }
+    };
+    await Promise.all(Array.from({ length: parallel }, worker));
   }
+  for (const u of merged.keys()) reviewed.delete(u);
+  return { asked: true, error: errors[0] ?? null, errors, users: usersBy, merged: [...merged.values()], reviewed: [...reviewed.values()], repos: out.sort((x, y) => x.name.localeCompare(y.name)) };
 }
 
 // ---------------------------------------------------------------- the app's record
@@ -287,14 +386,14 @@ export function joinFacts(list, p) {
   const machines = [];
   for (const f of list) {
     machines.push({ machine: f.machine, gathered: f.gathered, imported: Boolean(f.imported) });
-    for (const r of f.repos ?? []) {
+    for (const r of [...(f.repos ?? []), ...(f.github?.repos ?? [])]) {
       const key = r.remote ? r.name.toLowerCase() : `${f.machine}:${r.name}`;
       const repo = repos.get(key) ?? { name: r.name, remote: r.remote || '', commits: [] };
       for (const c of r.commits ?? []) {
         if (!inRange(c.date, p)) continue;
         const had = commits.get(c.sha);
         if (!had) commits.set(c.sha, (repo.commits.push(c), c));
-        else if (had.added === null && c.added !== null) Object.assign(had, { added: c.added, removed: c.removed });
+        else if ((had.added === null && c.added !== null) || (!had.files && c.files)) Object.assign(had, { added: c.added, removed: c.removed, files: c.files, tests: c.tests, areas: c.areas });
       }
       repos.set(key, repo);
     }
@@ -381,9 +480,13 @@ export function evidenceMarkdown(j, t = totalsOf(j)) {
   if (t.repos.length) {
     out.push('### Code', '', '| Repository | Commits | Lines added / removed | With tests | Active months | Main areas |', '| --- | --- | --- | --- | --- | --- |');
     for (const r of t.repos) out.push(`| ${link(r.name, webUrl(r.remote))} | ${r.commits} | ${r.linesOf ? `+${r.added} / −${r.removed}${r.linesOf < r.commits ? ` (${r.linesOf} commits)` : ''}` : 'not counted'} | ${r.withTests} | ${r.months} | ${r.areas.map((a) => a.area).join(', ')} |`);
-    out.push('', `${plural(t.commits, 'commit')} in ${plural(t.repos.length, 'repository', 'repositories')}, over ${plural(t.activeMonths, 'month')}. Not counted as lines written: lock files, vendored and built files, single commits of more than ${BULK} lines (imports, generated code), and commits found only in the app's partial copy of a repository (add the folder you work in to count them).`, '');
+    out.push('', `${plural(t.commits, 'commit')} in ${plural(t.repos.length, 'repository', 'repositories')}, over ${plural(t.activeMonths, 'month')}. Not counted as lines written: lock files, vendored and built files, single commits of more than ${BULK} lines (imports, generated code), and commits found only on GitHub or in the app's partial copy of a repository (add the folder you work in to count them).`, '');
   } else out.push('### Code', '', 'No commits found with your commit emails in the repositories looked at.', '');
-  for (const g of j.github) if (g.error) out.push(`GitHub was not read: ${g.error}.`, '');
+  for (const g of j.github) {
+    const who = Object.entries(g.users ?? {}).filter(([, u]) => u.length).map(([host, u]) => `${u.join(', ')}${host === 'github.com' ? '' : ` on ${host}`}`);
+    if (g.asked && who.length) out.push(`Read from GitHub as ${who.join('; ')}${g.errors?.length ? `; not everything was read: ${g.errors.join('; ')}` : ''}.`, '');
+    else if (g.error) out.push(`GitHub was not read: ${g.error}.`, '');
+  }
   if (j.prs.length) {
     out.push(`### Pull requests merged (${j.prs.length})`, '');
     for (const x of [...j.prs].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 150)) out.push(`- ${x.date.slice(0, 10)} ${link(x.title, x.url)} (${x.repo})`);
@@ -568,9 +671,15 @@ export class SelfReview {
   }
 
   /** The folders this computer knows: the agents' repositories, the repo cache, and yours. */
-  knownFolders(s) {
+  /** The folders the agents worked in. */
+  agentFolders() {
     const dirs = new Set();
     for (const a of this.store.list()) for (const d of [a.sourceDir, a.workdir]) if (d && !d.startsWith(paths.workspaces) && fs.existsSync(d)) dirs.add(d);
+    return [...dirs];
+  }
+
+  knownFolders(s) {
+    const dirs = new Set(this.agentFolders());
     try {
       for (const e of fs.readdirSync(paths.repos, { withFileTypes: true })) if (e.isDirectory()) dirs.add(path.join(paths.repos, e.name));
     } catch {
@@ -617,7 +726,21 @@ export class SelfReview {
     }
     const agents = this.store.list().map((agent) => ({ agent, project: this.manager.projectInfo?.(agent)?.name ?? null }));
     const app = appFacts({ p, events: this.worklog?.state?.events ?? [], agents, quality: this.quality ? Object.values(this.quality.state.items) : [] });
-    const github = s.github ? await this.github(p) : { asked: false, error: null, merged: [], reviewed: [] };
+    // GitHub: your users' and emails' commits and pull requests, and every repository the agents worked on.
+    const agentRepos = new Map();
+    for (const a of this.store.list()) {
+      const ref = repoRef(a.repo) ?? null;
+      if (ref) agentRepos.set(`${ref.host} ${ref.name.toLowerCase()}`, ref);
+    }
+    for (const r of await findRepos(this.agentFolders())) {
+      const ref = repoRef(r.remote);
+      if (ref) agentRepos.set(`${ref.host} ${ref.name.toLowerCase()}`, ref);
+    }
+    const github = s.github ? await this.github(p, { users: s.githubUsers, emails: s.emails, repos: [...agentRepos.values()] }) : { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], repos: [] };
+    // Work kept private: its commits and its pull requests are counted, not described.
+    const privatePrs = new Set(this.store.list().filter((a) => keptPrivate(a)).flatMap((a) => Object.keys(a.prs ?? {})));
+    for (const r of github.repos) r.commits = r.commits.filter((c) => !(hidden.has(c.sha) && ++hiddenCommits));
+    github.merged = github.merged.filter((x) => !privatePrs.has(x.url));
     return { version: 1, machine: os.hostname().replace(/\.local$/, ''), gathered: new Date().toISOString(), period: { key: p.key, label: p.label }, emails: s.emails, looked: repos.length, privateCommits: hiddenCommits, repos: withCommits, github, app };
   }
 
@@ -689,7 +812,7 @@ export class SelfReview {
       totals: totalsOf(j),
       looked: local.looked,
       emails: s.emails,
-      github: j.github.map((g) => ({ asked: g.asked, error: g.error })),
+      github: j.github.map((g) => ({ asked: g.asked, error: g.error, errors: g.errors ?? [], users: g.users ?? {} })),
       markdown: drafted ? draftMarkdown(j, s, saved.sections, { who, by: saved.by }) : plainMarkdown(j, s, { who }),
       drafted,
       writing: Boolean(w),
