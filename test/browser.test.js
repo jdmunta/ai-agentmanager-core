@@ -209,7 +209,7 @@ test('the top bar fits the window: the view buttons that do not fit go into More
   assert.ok((await js(`document.querySelectorAll('#go-list li').length`)) >= 30, 'every view, list and menu item');
   const find = (text) => js(`(() => { const i = document.querySelector('#go-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); return [...document.querySelectorAll('#go-list .go-name')].map((n) => n.textContent.trim()); })()`);
   assert.equal((await find('scr'))[0], 'Screen', 'a name that starts with it comes first');
-  assert.deepEqual(await find('no such thing anywhere'), []);
+  assert.deepEqual(await find('no such thing anywhere'), ['Search every agent for "no such thing anywhere"'], 'nothing by that name: only the search of every agent\'s work');
   assert.equal(await js(`document.querySelector('#go-none').hidden`), false);
   assert.ok((await find('shortcuts')).includes('Keyboard shortcuts'), 'the account menu too');
   assert.equal((await find('backlog'))[0], 'Backlog');

@@ -1056,6 +1056,27 @@ export async function main(argv) {
     });
 
   program
+    .command('search')
+    .description('Find a word or phrase in every agent\'s work: what it was asked, said and did in its sessions, and its task, brief, documents, pull requests and reviews; closed agents too. Every word must match; "quote" a phrase.')
+    .argument('<words...>', 'what to find')
+    .option('-a, --agent <agent>', 'only this agent')
+    .option('-p, --project <project>', 'only this project')
+    .option('--json', 'print JSON')
+    .action(async (words, o) => {
+      await daemon();
+      const q = new URLSearchParams({ q: words.join(' '), ...(o.agent ? { agent: o.agent } : {}), ...(o.project ? { project: o.project } : {}) });
+      const r = await api('GET', `/search?${q}`);
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      if (!r.agents.length) return console.log(dim(`Nothing found for ${r.q}.`));
+      for (const a of r.agents) {
+        console.log(`${bold(a.name)} ${dim(`${a.id}${a.closed ? ' · closed' : ''} · ${a.total} found`)}`);
+        for (const h of a.hits) console.log(`  ${dim(`${h.label}${h.at ? ` ${h.at.slice(0, 16).replace('T', ' ')}` : ''}:`)} ${h.snippet}`);
+        if (a.total > a.hits.length) console.log(dim(`  … ${a.total - a.hits.length} more: agentmgr search ${words.join(' ')} --agent ${a.id}`));
+      }
+      if (r.more) console.log(dim(`… and ${r.more} more agents`));
+    });
+
+  program
     .command('worklog')
     .description('Work record: pull requests opened and merged, bugs fixed, issues filed, agents finished; also appended to ~/.agentmanager/worklog.csv')
     .option('-d, --days <n>', 'the last n days (0: all time)', '30')
@@ -4524,8 +4545,15 @@ export async function main(argv) {
     .option('--check', 'only say whether a newer release exists')
     .option('--no-restart', 'install only: agents keep running on this version until you restart (agentmgr restart)')
     .option('--auto-check <on|off>', 'whether the daemon checks for a new release twice a day (shown in the app)')
+    .option('--auto <on|off>', 'update by itself: install a new release when found and restart onto it once every agent is waiting or stopped')
     .action(async (opts) => {
       const up = await import('./update.js');
+      if (opts.auto) {
+        const on = /^(on|true|yes|1)$/i.test(opts.auto);
+        if ((await health())?.pid) await api('PUT', '/update', { auto: on });
+        else (await import('./config.js')).saveConfig({ updates: { auto: on, ...(on ? { check: true } : {}) } });
+        return console.log(`Updating by itself ${on ? green('on') : dim('off')}${on ? dim(': restarts only when every agent is waiting or stopped') : ''}`);
+      }
       if (opts.autoCheck) {
         const on = /^(on|true|yes|1)$/i.test(opts.autoCheck);
         if ((await health())?.pid) await api('PUT', '/update', { check: on });

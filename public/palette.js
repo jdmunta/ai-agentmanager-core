@@ -25,7 +25,7 @@ export function findMatches(items, query) {
 
 const MAX = 60;
 
-export function initPalette({ $, esc, agents, select }) {
+export function initPalette({ $, esc, agents, select, searchAll = null }) {
   const dialog = document.createElement('dialog');
   dialog.id = 'go-dialog';
   dialog.className = 'go-dialog';
@@ -58,11 +58,15 @@ export function initPalette({ $, esc, agents, select }) {
   let items = [];
   function render() {
     shown = findMatches(items, input.value).slice(0, MAX);
+    const none = !shown.length;
+    // Last, whatever matched: the words in every agent's work.
+    const q = input.value.trim();
+    if (searchAll && q.length >= 2) shown.push({ label: `Search every agent for "${q}"`, hint: 'What they were asked, said and did; their briefs, documents and pull requests', kind: 'Search', run: () => searchAll(q) });
     at = Math.max(0, Math.min(at, shown.length - 1));
     list.innerHTML = shown
       .map((it, i) => `<li role="option" data-go="${i}" aria-selected="${i === at}"${i === at ? ' class="sel"' : ''}><span class="go-name">${esc(it.label)}${it.count ? ` <span class="badge">${esc(it.count)}</span>` : ''}</span><span class="go-hint">${esc(it.hint)}</span><span class="go-kind">${it.kind}</span></li>`)
       .join('');
-    dialog.querySelector('#go-none').hidden = shown.length > 0;
+    dialog.querySelector('#go-none').hidden = !none;
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
 

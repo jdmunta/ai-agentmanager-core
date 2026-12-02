@@ -375,7 +375,7 @@ export async function prFeedback(url) {
 
 // ---------------------------------------------------------------- session digest (for Explain)
 
-const stripNoise = (s) =>
+export const stripNoise = (s) =>
   s
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<(command-[\w-]+|local-command-[\w-]+)>[\s\S]*?<\/\1>/g, '')
@@ -383,7 +383,7 @@ const stripNoise = (s) =>
 const cap = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** One line for a tool call: what the agent did, not its raw output. */
-function describeTool(name, input = {}) {
+export function describeTool(name, input = {}) {
   if (name === 'Bash') return `ran: ${cap(input.description || input.command || '', 160)}`;
   if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return `edited ${input.file_path ?? input.notebook_path ?? ''}`;
   if (name === 'AskUserQuestion') return `asked the user: ${(input.questions ?? []).map((q) => q.question).join(' / ')}`;

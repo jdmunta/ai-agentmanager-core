@@ -89,6 +89,7 @@
             <button role="menuitem" id="design-btn" title="Each project's system design, written by you: agents follow it, their changes are checked against it, and a change to it becomes proposed work">System design…</button>
             <button role="menuitem" id="cloud-btn" title="Agents on GitHub Actions, so work goes on while this computer is off">Cloud runs…</button>
             <button role="menuitem" id="vault-btn" title="Keys and tokens agents asked for and you gave: who may read each, and when it was last read">Secrets…</button>
+            <button role="menuitem" id="search-btn" title="Find a word or phrase in every agent's work: what it was asked, said and did, and its brief, documents and pull requests">Search agents…</button>
             <button role="menuitem" id="worklog-btn" title="What your agents got done: pull requests, bugs fixed, issues filed; kept in a spreadsheet for reviews">Work record…</button>
             <button role="menuitem" id="files-btn" data-open-files title="This computer's folders: send it a file from this device (a photo, a document), or fetch one from it (a log, a build)">Files on this computer…</button>
             <button role="menuitem" id="cleanup-btn" title="Close agents idle for a while, and delete old closed ones">Clean up…</button>
@@ -494,6 +495,9 @@
     </dialog>
     <dialog id="issues-dialog" class="issues-dialog" aria-label="Jira issues">
       <div id="issues-body"></div>
+    </dialog>
+    <dialog id="search-dialog" class="issues-dialog search-dialog" aria-label="Search agents">
+      <div id="search-body"></div>
     </dialog>
     <dialog id="designs-dialog" class="issues-dialog" aria-label="Design docs">
       <div id="designs-body"></div>
@@ -1247,6 +1251,8 @@
           <legend>Updates</legend>
           <label class="check"><input type="checkbox" name="updateCheck" /> Check for a new release twice a day</label>
           <p class="hint">Shows <b>Update to …</b> in the top bar; one click installs it and restarts, and running agents resume.</p>
+          <label class="check"><input type="checkbox" name="updateAuto" /> Update by itself when every agent is waiting or stopped</label>
+          <p class="hint">A new release is installed as soon as it is found, while agents go on working; the restart onto it waits until none is working, and the agents resume.</p>
         </fieldset>
         <fieldset>
           <legend>More</legend>

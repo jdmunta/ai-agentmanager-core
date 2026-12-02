@@ -13,6 +13,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(root, 'bin', 'agentmgr.js');
 const err = (status, message) => Object.assign(new Error(message), { status });
 const CHECK_EVERY_MS = 12 * 3_600_000;
+const AUTO_EVERY_MS = 60_000; // how often updating by itself looks whether agents are quiet
 
 const run = (cmd, args, { cwd = root, timeoutMs = 120_000 } = {}) =>
   new Promise((resolve, reject) => {
@@ -178,6 +179,52 @@ export class Updates {
     return this.config.updates;
   }
 
+  get auto() {
+    return this.config.updates?.auto === true;
+  }
+
+  /** Updating by itself on or off; on also turns the check on, as it is what finds a release. */
+  setAuto(on) {
+    this.config.updates = { ...this.config.updates, auto: Boolean(on), ...(on ? { check: true } : {}) };
+    this.schedule();
+    return this.config.updates;
+  }
+
+  /**
+   * Update by itself (config.updates.auto): a release found is installed at once while agents go
+   * on, and the restart onto it waits until every agent is waiting for you or stopped (`quiet()`
+   * says so, or why not), seen twice a minute apart so the gap between two turns isn't taken for
+   * it. A failed install is not tried again for that release. Checked every minute.
+   */
+  startAuto({ quiet, beforeInstall = () => {}, every = AUTO_EVERY_MS, apply = (o) => this.apply(o), restart = () => this.restartNow() } = {}) {
+    clearInterval(this.autoTimer);
+    this.autoState = { quietSince: null, why: null, failed: null };
+    const tick = async () => {
+      const st = this.autoState;
+      if (!this.auto || this.busy || this.restarting) return;
+      if (this.progress?.step === 'failed' && this.progress.to) st.failed = this.progress.to;
+      if (this.pending) {
+        const q = quiet();
+        st.why = q.ok ? null : q.why;
+        if (!q.ok) return void (st.quietSince = null);
+        if (!st.quietSince) return void (st.quietSince = Date.now());
+        this.log(`update: every agent is waiting or stopped; restarting onto ${this.pending.to}`);
+        return void restart();
+      }
+      st.quietSince = null;
+      const last = this.last;
+      if (!last?.newer || last.blocker || !last.latest || st.failed === last.latest) return;
+      this.log(`update: ${last.latest} is out; installing it by itself, agents keep running`);
+      await apply({ restartAfter: false, beforeInstall }).catch((e) => {
+        st.failed = last.latest;
+        this.log(`update: by itself: ${e.message}`);
+      });
+    };
+    this.autoTimer = setInterval(() => tick().catch(() => {}), every);
+    this.autoTimer.unref?.();
+    return tick;
+  }
+
   close() {
     clearTimeout(this.first);
     clearInterval(this.timer);
@@ -194,7 +241,7 @@ export class Updates {
   }
 
   status() {
-    return { check: this.enabled, updating: Boolean(this.busy), progress: this.progress, pending: this.pending ?? null, ...(this.last ?? {}) };
+    return { check: this.enabled, auto: this.auto, waitingFor: this.auto && this.pending ? (this.autoState?.why ?? null) : null, updating: Boolean(this.busy), progress: this.progress, pending: this.pending ?? null, ...(this.last ?? {}) };
   }
 
   /** Restart without updating (About's Restart): the same restart an update ends with. */

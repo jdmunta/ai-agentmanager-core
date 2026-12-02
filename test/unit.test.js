@@ -10594,3 +10594,117 @@ test('performance review: from GitHub, your users and emails across repositories
   assert.deepEqual([t.commits, t.repos.find((r) => r.name === 'acme/shop').added], [4, 9]);
   assert.match(sr.evidenceMarkdown(sr.joinFacts([local], p)), /Read from GitHub as pat; pat-corp on ghe\.corp\.com\./);
 });
+
+test('search: words in every agent\'s conversations and record, read once and then only what was added', async () => {
+  const { Search, termsOf, snippetOf, recordEntries, conversationEntries } = await import('../src/search.js');
+  const { marked } = await import('../public/search.js');
+  assert.deepEqual(termsOf('Rate  "secondary LIMIT" rate'), ['rate', 'secondary limit'], 'in the order typed, once each');
+  assert.equal(snippetOf(`${'x '.repeat(100)}the needle here`, ['needle']).startsWith('…'), true);
+  assert.equal(snippetOf('no match at all', ['zz']), 'no match at all');
+  const e = conversationEntries([
+    JSON.stringify({ type: 'user', timestamp: 't1', message: { content: 'Fix the login <system-reminder>noise</system-reminder>' } }),
+    JSON.stringify({ type: 'user', isMeta: true, message: { content: 'meta login' } }),
+    JSON.stringify({ type: 'assistant', timestamp: 't2', message: { content: [{ type: 'text', text: 'The login token expires.' }, { type: 'tool_use', name: 'Bash', input: { description: 'Run login tests' } }, { type: 'tool_use', name: 'Read', input: {} }] } }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'huge login output' }] } }),
+    'not json',
+  ]);
+  assert.deepEqual(e.map((x) => [x.who, x.text]), [['you', 'Fix the login'], ['agent', 'The login token expires.'], ['action', 'ran: Run login tests']]);
+  const rec = recordEntries({ id: 'abc', name: 'login-fix', intent: 'Make login work', sessionId: 'zzz-login', workdir: '/tmp/login', brief: { problem: 'Tokens expire', checks: [{ state: 'open', text: 'Login test passes' }] }, docs: { design: { markdown: '# Login design', at: 'x' } }, prs: { u: { url: 'https://github.com/a/b/pull/7', title: 'Fix login', state: 'MERGED' } } });
+  assert.deepEqual(rec.map((r) => r.label), ['Name', 'Task', 'Brief: problem', 'Brief: checks', 'Document: design', 'Pull request'], 'ids, paths and states are left out');
+  assert.equal(marked((s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'), 'a<b & amp', ['amp']), 'a&lt;b &amp; <mark>amp</mark>');
+
+  const cfg = tmp();
+  const work = tmp();
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  try {
+    const { transcriptPath } = await import('../src/tracker.js');
+    const file = transcriptPath(work, 's1');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const line = (type, text, at) => `${JSON.stringify({ type, timestamp: at, message: { content: type === 'user' ? text : [{ type: 'text', text }] } })}\n`;
+    fs.writeFileSync(file, line('user', 'Please add a retry to the uploader', '2026-01-01T00:00:00Z') + line('assistant', 'Added the retry with backoff', '2026-01-01T00:01:00Z'));
+    const agents = [
+      { id: 'a1', name: 'uploader', engine: 'claude', workdir: work, sessions: [{ id: 's1' }], updatedAt: '2026-01-01' },
+      { id: 'a2', name: 'other', engine: 'claude', workdir: work, sessions: [], intent: 'Retry the uploader on 503', closedAt: '2025-12-02', updatedAt: '2025-12-02' },
+    ];
+    const s = new Search({ agents: () => agents });
+    await s.warm();
+    let r = s.query('retry uploader');
+    assert.deepEqual(r.agents.map((a) => [a.id, a.total]), [['a1', 1], ['a2', 1]], 'every word in one message; newest conversation first');
+    assert.equal(r.agents[0].hits[0].label, 'Asked');
+    assert.equal(r.agents[1].closed, true, 'closed agents too');
+    assert.deepEqual(s.query('"with backoff"').agents.map((a) => a.hits[0].label), ['Said']);
+    assert.equal(s.query('x').agents.length, 0, 'a single letter is not searched');
+    // Appended to: only the new part is read.
+    const before = s.files.get(file).offset;
+    fs.appendFileSync(file, line('assistant', 'Retry for the uploader is merged', '2026-01-01T00:02:00Z'));
+    r = s.query('retry uploader', { agent: 'a1' });
+    assert.equal(r.agents[0].total, 2);
+    assert.ok(s.files.get(file).offset > before);
+    assert.equal(r.agents[0].hits[0].at, '2026-01-01T00:02:00Z', 'newest first');
+    // Rewritten shorter: read again.
+    fs.writeFileSync(file, line('user', 'Nothing about it', '2026-01-03T00:00:00Z'));
+    assert.equal(s.query('retry uploader', { agent: 'a1' }).agents.length, 0);
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+});
+
+test('update by itself: installs at once, restarts only after every agent has been quiet twice, never retries a failed release', async () => {
+  const { Updates } = await import('../src/update.js');
+  const events = [];
+  const up = new Updates({ config: { updates: { check: false } }, log: () => {}, history: (e) => events.push(e) });
+  assert.equal(up.setAuto(true).check, true, 'on also checks for releases');
+  up.close();
+  const info = { kind: 'npm', current: '1.0.0', latest: '1.1.0', newer: true, blocker: null };
+  up.last = info;
+  let working = 'web-fix is working';
+  let restarts = 0;
+  let installs = 0;
+  const tick = up.startAuto({
+    every: 3_600_000,
+    quiet: () => (working ? { ok: false, why: working } : { ok: true }),
+    apply: (o) => (installs++, up.apply({ ...o, check: async () => info, install: async () => ({ from: '1.0.0', to: '1.1.0' }) })),
+    restart: () => restarts++,
+  });
+  clearInterval(up.autoTimer);
+  await tick();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual([installs, up.pending?.to, up.progress.step], [1, '1.1.0', 'installed'], 'installed while an agent works');
+  await tick();
+  assert.equal(restarts, 0);
+  assert.equal(up.status().waitingFor, 'web-fix is working');
+  working = null;
+  await tick();
+  assert.equal(restarts, 0, 'quiet once is not enough: it may be between two turns');
+  working = 'web-fix is working';
+  await tick();
+  working = null;
+  await tick();
+  assert.equal(restarts, 0, 'busy again starts the wait over');
+  await tick();
+  assert.equal(restarts, 1, 'quiet twice in a row: restarted');
+  assert.deepEqual(events.map((e) => [e.kind, e.to, e.restart]), [['update', '1.1.0', 'later']], 'the install recorded once');
+
+  // Off: nothing happens.
+  const off = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  off.last = info;
+  let n = 0;
+  const t2 = off.startAuto({ every: 3_600_000, quiet: () => ({ ok: true }), apply: async () => n++ });
+  clearInterval(off.autoTimer);
+  await t2();
+  assert.equal(n, 0);
+
+  // A failed install is not tried again for that release.
+  const bad = new Updates({ config: { updates: { check: false, auto: true } }, log: () => {} });
+  bad.last = info;
+  let tries = 0;
+  const t3 = bad.startAuto({ every: 3_600_000, quiet: () => ({ ok: true }), apply: (o) => (tries++, bad.apply({ ...o, check: async () => info, install: async () => { throw new Error('EACCES'); } })) });
+  clearInterval(bad.autoTimer);
+  await t3();
+  await new Promise((r) => setTimeout(r, 50));
+  await t3();
+  await t3();
+  assert.equal(tries, 1);
+});
