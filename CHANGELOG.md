@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.106.2 (2026-12-02)
+
+- **Restart anyway? when an agent is working.** Restarting from the app (**About → Restart**, **Restart to use …** in the top bar) or choosing **Update and restart** while an agent is in the middle of a turn (not waiting for you or stopped) now names it in the window and asks **Restart anyway**, since the restart interrupts its current step. The daemon enforces it: a restart asked without that confirmation while an agent works is refused, so one that starts working while the window is open is caught too, and the window asks again naming it. **Install now, restart later** and **Update by itself** are unchanged (the latter already waits for every agent to be idle).
+
 ## 1.106.1 (2026-12-02)
 
 - **Icons in place of button words, for more room.** The terminal's bar shows its buttons as icons only (📎 Attach, ⌕ Find, ◫ Split, ⊞ Split screen, ⤢ Expand, ⛶ Full screen, ▶ Preview, 🎙 Talk, 🔗 Share); the words are in each tooltip and read out to screen readers. On a 1440px screen the bar no longer runs past the edge, cutting off Expand, Full screen and Hide terminal. Below 1100px wide the top bar shows ⏸, ⌕ and + for Hold, Go to and New agents, so on a phone the filter, Go to, New agents and the account menu share one row instead of two; and the terminal's bar, narrow next to the agent list on a tablet, wraps onto a second row instead of running off the side.

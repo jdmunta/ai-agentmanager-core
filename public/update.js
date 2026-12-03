@@ -58,6 +58,24 @@ export function initUpdate({ api, esc, toast, $ }) {
     return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
   };
 
+  // Agents in the middle of a turn: a restart now interrupts them, so the window says who and asks
+  // "Restart anyway" (the daemon refuses a restart without it while one works).
+  const names = (w) => (w.length <= 3 ? w.map((a) => a.name).join(', ') : `${w.slice(0, 3).map((a) => a.name).join(', ')} and ${w.length - 3} more`);
+  const workingNote = (w) =>
+    w?.length
+      ? `<p class="error">⚠ ${esc(names(w))} ${w.length === 1 ? 'is' : 'are'} working right now. Restarting interrupts ${w.length === 1 ? 'its' : 'their'} current step; ${w.length === 1 ? 'it resumes its' : 'they resume their'} session after, but may need telling to carry on.</p>`
+      : '';
+  /** Who is working now, into `run`; redrawn when it changed. */
+  async function lookWorking() {
+    try {
+      const s = await api('GET', '/update');
+      if (run) run.working = s.working ?? [];
+    } catch {
+      // An older daemon: nothing to say.
+    }
+    draw();
+  }
+
   function draw() {
     if (!run) return;
     if (run.kind === 'restart') return drawRestart();
@@ -68,8 +86,9 @@ export function initUpdate({ api, esc, toast, $ }) {
     if (phase === 'ask') {
       body.innerHTML = `<p>Version ${esc(run.to)} is out (you have ${esc(run.from)}).</p>
         <p class="hint"><b>Update and restart</b>: running agents are closed and resume on the new version. It usually takes a minute or two, and longer when the update spans several releases or many agents are open.</p>
-        <p class="hint"><b>Install now, restart later</b>: agents keep working on ${esc(run.from)}. When they are at a good point, <b>Restart to use ${esc(run.to)}</b> in the top bar takes seconds.</p>`;
-      actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Cancel</button><button type="button" data-up="later">Install now, restart later</button><button type="button" class="primary" data-up="go">Update and restart</button>';
+        <p class="hint"><b>Install now, restart later</b>: agents keep working on ${esc(run.from)}. When they are at a good point, <b>Restart to use ${esc(run.to)}</b> in the top bar takes seconds.</p>
+        ${workingNote(run.working)}`;
+      actions.innerHTML = `<button type="button" class="ghost" data-up="cancel">Cancel</button><button type="button" ${run.working?.length ? 'class="primary" ' : ''}data-up="later">Install now, restart later</button><button type="button" class="${run.working?.length ? 'danger' : 'primary'}" data-up="go">Update and restart${run.working?.length ? ' anyway' : ''}</button>`;
       return;
     }
     if (phase === 'installed') {
@@ -105,8 +124,9 @@ export function initUpdate({ api, esc, toast, $ }) {
     $('#update-title').textContent = run.phase === 'ask' ? 'Restart Agent Manager?' : run.phase === 'failed' ? "Couldn't restart" : 'Restarting';
     if (run.phase === 'ask') {
       body.innerHTML = `${state?.pending ? `<p>${esc(state.pending.to)} is installed; this restart moves onto it from ${esc(state.pending.from)}.</p>` : ''}<p>The daemon saves everything, closes the running agents and starts again; they resume their sessions.</p>
-        <p class="hint">Use it after updating an engine or changing settings that need a restart. It usually takes under a minute, longer with many agents open.</p>`;
-      actions.innerHTML = '<button type="button" class="ghost" data-up="cancel">Cancel</button><button type="button" class="primary" data-up="restart-go">Restart</button>';
+        <p class="hint">Use it after updating an engine or changing settings that need a restart. It usually takes under a minute, longer with many agents open.</p>
+        ${workingNote(run.working)}`;
+      actions.innerHTML = `<button type="button" class="ghost" data-up="cancel">Cancel</button><button type="button" class="${run.working?.length ? 'danger' : 'primary'}" data-up="restart-go">${run.working?.length ? 'Restart anyway' : 'Restart'}</button>`;
       return;
     }
     if (run.phase === 'failed') {
@@ -125,19 +145,22 @@ export function initUpdate({ api, esc, toast, $ }) {
       if (!dialog.open) dialog.showModal();
       return;
     }
-    run = { kind: 'restart', phase: 'ask' };
+    run = { kind: 'restart', phase: 'ask', working: [] };
     draw();
     if (!dialog.open) dialog.showModal();
+    lookWorking();
   }
 
   async function startRestart() {
     try {
       const pid = (await api('GET', '/about')).daemon.pid;
-      await api('POST', '/restart');
+      await api('POST', '/restart', { force: Boolean(run.working?.length) });
       Object.assign(run, { phase: 'restart', pid, restartAt: Date.now() });
       draw();
       follow();
     } catch (err) {
+      // An agent started working since the window opened: ask again, naming it.
+      if (/working/.test(err.message)) return Object.assign(run, { kind: 'restart', phase: 'ask' }), lookWorking();
       Object.assign(run, { phase: 'failed', error: err.message });
       draw();
     }
@@ -188,7 +211,7 @@ export function initUpdate({ api, esc, toast, $ }) {
     draw();
     try {
       run.pid = (await api('GET', '/about')).daemon.pid;
-      const r = await api('POST', '/update', { restart: !later });
+      const r = await api('POST', '/update', { restart: !later, force: !later && Boolean(run.working?.length) });
       if (r.upToDate) {
         dialog.close();
         $('#update-btn').disabled = $('#about-install').disabled = false;
@@ -198,8 +221,9 @@ export function initUpdate({ api, esc, toast, $ }) {
       run.to = r.to;
       follow();
     } catch (err) {
-      Object.assign(run, { phase: 'failed', error: err.message, manual: null });
       $('#update-btn').disabled = $('#about-install').disabled = false;
+      if (!later && /working/.test(err.message)) return Object.assign(run, { phase: 'ask' }), lookWorking();
+      Object.assign(run, { phase: 'failed', error: err.message, manual: null });
       draw();
     }
   }
@@ -207,9 +231,10 @@ export function initUpdate({ api, esc, toast, $ }) {
   function install() {
     if (!state?.newer && state?.pending && !state.updating) return restart();
     if (!state?.newer) return;
-    if (!run || run.kind === 'restart' || run.phase === 'ask' || run.phase === 'failed') run = { phase: 'ask', to: state.latest, from: state.current };
+    if (!run || run.kind === 'restart' || run.phase === 'ask' || run.phase === 'failed') run = { phase: 'ask', to: state.latest, from: state.current, working: [] };
     draw();
     if (!dialog.open) dialog.showModal();
+    if (run.phase === 'ask') lookWorking();
   }
 
   dialog.addEventListener('click', (e) => {
@@ -219,7 +244,7 @@ export function initUpdate({ api, esc, toast, $ }) {
     else if (act === 'later') start(true);
     else if (act === 'restart-go') startRestart();
     else if (act === 'restart-now') {
-      run = { kind: 'restart', phase: 'ask' };
+      run = { kind: 'restart', phase: 'ask', working: [] };
       startRestart();
     }
   });

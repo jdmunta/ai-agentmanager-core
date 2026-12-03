@@ -7924,4 +7924,22 @@ test('search agents: a word in any agent\'s conversation and record, from the AP
   assert.deepEqual([on.auto, on.check], [true, true]);
   const off = (await call('PUT', '/update', { check: before.check, auto: false })).body;
   assert.deepEqual([off.auto, off.check], [false, before.check]);
+
+  // A restart asked while an agent works is refused, naming it, unless forced ("Restart anyway");
+  // only the refusal is tried here, a forced one would restart this daemon.
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term/${id}`);
+  await new Promise((r) => ws.on('open', r));
+  const pump = setInterval(() => ws.send(JSON.stringify({ t: 'i', d: 'x' })), 200);
+  try {
+    const w = await waitFor(async () => ((await call('GET', '/update')).body.working ?? []).find((x) => x.id === id), 10000, 'it working');
+    assert.equal(w.name, made.body[0].name);
+    const no = await call('POST', '/restart', {});
+    assert.equal(no.status, 409);
+    assert.match(no.body.error, /working; restarting now interrupts/);
+    assert.equal((await call('POST', '/update', { restart: true })).status, 409, 'nor update and restart');
+  } finally {
+    clearInterval(pump);
+    ws.close();
+  }
+  await waitFor(async () => !((await call('GET', '/update')).body.working ?? []).some((x) => x.id === id), 15000, 'it idle again');
 });

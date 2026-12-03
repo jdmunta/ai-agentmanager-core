@@ -1430,22 +1430,30 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/about/latest', wrap(() => latestRelease()));
   api.get('/history', wrap(() => historyView()));
   api.get('/me', wrap(async (req) => ({ ...(await identity()), remote: Boolean(req.remote) })));
+  // The agents in the middle of a turn (not waiting or stopped): a restart would cut it off.
+  const working = () => store.list().filter((a) => manager.runtimes.get(a.id)?.pty && manager.runtimes.get(a.id).busy).map((a) => ({ id: a.id, name: a.name }));
+  const workingWhy = (w) => `${w.length === 1 ? `${w[0].name} is` : `${w.length} agents are`} working`;
+  // A restart asked from the app while an agent works needs `force` (the page's "Restart anyway").
+  const unlessWorking = (req) => {
+    const w = working();
+    if (w.length && req.body?.force !== true) throw fail(409, `${workingWhy(w)}; restarting now interrupts ${w.length === 1 ? 'it' : 'them'}`);
+  };
   // Updating runs npm or git here and restarts the daemon, so only from this computer.
-  api.get('/update', wrap(() => updates.status()));
+  api.get('/update', wrap(() => ({ ...updates.status(), working: working() })));
   api.post('/update/check', wrap(async () => (await updates.refresh(), updates.status())));
-  api.post('/update', wrap((req) => updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage })));
+  api.post('/update', wrap((req) => (req.body?.restart !== false && unlessWorking(req), updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage }))));
   // Updating by itself (update.js): the restart waits until no agent is working.
   updates.startAuto({
     beforeInstall: keepPage,
     quiet: () => {
-      const working = store.list().filter((a) => manager.runtimes.get(a.id)?.pty && manager.runtimes.get(a.id).busy);
-      return working.length ? { ok: false, why: `${working.length === 1 ? `${working[0].name} is` : `${working.length} agents are`} working` } : { ok: true };
+      const w = working();
+      return w.length ? { ok: false, why: workingWhy(w) } : { ok: true };
     },
   });
   const personOnly = (req, what) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
   };
-  api.post('/restart', wrap((req) => (personOnly(req, 'Restarting Agent Manager'), updates.restartNow())));
+  api.post('/restart', wrap((req) => (personOnly(req, 'Restarting Agent Manager'), unlessWorking(req), updates.restartNow())));
   // The engines' own versions (Claude Code, Codex…) and updating one the way it was installed.
   api.get('/engines/versions', wrap((req) => engineUpdates.list({ fresh: req.query.fresh === '1' })));
   api.post('/engines/:id/update', wrap((req) => (personOnly(req, 'Updating an engine'), engineUpdates.update(req.params.id))));
