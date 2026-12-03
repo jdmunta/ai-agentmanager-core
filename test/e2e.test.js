@@ -40,6 +40,7 @@ process.env.FAKE_CLAUDE_LOG = claudeLog;
 process.env.AGENTMGR_NO_GH = '1';
 process.env.AGENTMGR_SECRETS_FILE = path.join(home, 'secret-values.json'); // never the real keychain
 process.env.AGENTMGR_REMOTE = '0'; // the remote-access test turns it on explicitly
+process.env.AGENTMGR_PUSH_ALLOW = '^http://127\\.0\\.0\\.1:\\d+/push/'; // a push service of the test's own, never Apple's or Google's
 process.env.CODEX_HOME = path.join(home, 'codex');
 process.env.FAKE_CODEX_LOG = path.join(home, 'fake-codex.log');
 process.env.ANTIGRAVITY_CLI_HOME = path.join(home, 'agy');
@@ -2595,6 +2596,87 @@ test('Phone alerts: a topic made on request, a notification through ntfy with th
     await call('POST', '/notify', { enabled: before.enabled, needsInputDelaySec: before.needsInputDelaySec, phone: { topic: null, token: null, server: '' } });
     ntfy.close();
   }
+});
+
+test('notifications on a device: a phone turns them on, each alert reaches it encrypted, and a gone device is removed', async () => {
+  const http = await import('node:http');
+  const crypto = await import('node:crypto');
+  // The phone: its keys, and what it does with a message (RFC 8291).
+  const ua = crypto.createECDH('prime256v1');
+  ua.generateKeys();
+  const auth = crypto.randomBytes(16);
+  const open = (buf) => {
+    const salt = buf.subarray(0, 16);
+    const as = buf.subarray(21, 21 + buf[20]);
+    const ct = buf.subarray(21 + buf[20]);
+    const ikm = Buffer.from(crypto.hkdfSync('sha256', ua.computeSecret(as), auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua.getPublicKey(), as]), 32));
+    const d = crypto.createDecipheriv('aes-128-gcm', Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16)), Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12)));
+    d.setAuthTag(ct.subarray(-16));
+    return JSON.parse(Buffer.concat([d.update(ct.subarray(0, -16)), d.final()]).subarray(0, -1).toString());
+  };
+  // Its push service, here.
+  const got = [];
+  let answer = 201;
+  const service = http.createServer((req, res) => {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      got.push({ path: req.url, headers: req.headers, msg: open(Buffer.concat(parts)) });
+      res.statusCode = answer;
+      res.end();
+    });
+  });
+  await new Promise((r) => service.listen(0, '127.0.0.1', r));
+  const before = (await call('GET', '/notify')).body;
+  try {
+    await call('POST', '/notify', { webhookUrl: '', botToken: '', channel: '', phone: { topic: null }, needsInputDelaySec: 0 });
+    const p = (await call('GET', '/push')).body;
+    assert.match(p.publicKey, /^[\w-]{87}$/);
+    assert.deepEqual(p.devices, []);
+    const subscription = { endpoint: `http://127.0.0.1:${service.address().port}/push/phone1`, keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
+    assert.equal((await call('POST', '/push/devices', { subscription: { ...subscription, endpoint: 'https://example.com/x' } })).status, 400, "not a browser's push address");
+    assert.equal((await call('POST', '/push/devices', { subscription }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403, "an agent can't add a device");
+    const added = (await call('POST', '/push/devices', { subscription, name: 'My phone' })).body;
+    assert.equal(added.device.name, 'My phone');
+    assert.equal(added.alertsOn, true);
+    assert.equal((await call('GET', '/notify')).body.devices, 1);
+
+    assert.equal((await call('POST', `/push/devices/${added.device.id}/test`)).body.sent, 1);
+    await waitFor(() => got.length, 5000, 'the test notification');
+    assert.deepEqual(got[0].msg, { title: 'AI Agent Manager', body: 'Test: alerts will arrive here when an agent needs you.', url: '/', tag: 'test' });
+    assert.match(got[0].headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
+    assert.equal(got[0].headers['content-encoding'], 'aes128gcm');
+
+    // An agent's alert, as the phone reads it: a tap opens the agent here.
+    const [a] = (await call('POST', '/agents', { intent: 'Please #ask me on my device', project: 'Devices' })).body;
+    const needs = (x) => x.msg.title?.includes(a.name) && /^needs input/.test(x.msg.body);
+    await waitFor(() => got.some(needs), 15000, 'needs-input notification');
+    const m = got.find(needs);
+    assert.equal(m.msg.title, `${a.name} (Devices)`);
+    assert.match(m.msg.body, /^needs input: Permission prompt/);
+    assert.deepEqual([m.msg.url, m.msg.tag, m.headers.urgency], [`/#${a.id}/term`, `${a.id}/term`, 'high']);
+    await call('POST', `/agents/${a.id}/stop`);
+
+    // The phone turned them off (its service answers 410): it is removed.
+    answer = 410;
+    assert.equal((await call('POST', `/push/devices/${added.device.id}/test`)).status, 500);
+    assert.deepEqual((await call('GET', '/push')).body.devices, []);
+    assert.equal((await call('DELETE', `/push/devices/${added.device.id}`)).status, 404);
+  } finally {
+    await call('POST', '/notify', { enabled: before.enabled, needsInputDelaySec: before.needsInputDelaySec });
+    for (const d of (await call('GET', '/push')).body.devices) await call('DELETE', `/push/devices/${d.id}`);
+    service.close();
+  }
+});
+
+test('move to cloud: only the person, only an agent on its own branch', async () => {
+  const [g] = (await call('POST', '/agents', { intent: 'A general question', kind: 'general' })).body;
+  assert.equal((await call('POST', `/agents/${g.id}/cloud`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': g.id })).status, 403, "an agent can't move itself");
+  const r = await call('POST', `/agents/${g.id}/cloud`, {});
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /own branch of a repository/);
+  assert.equal((await call('POST', '/agents/nope/cloud', {})).status, 404);
+  await call('POST', `/agents/${g.id}/stop`);
 });
 
 test('Slack Workflow Builder webhooks get only the "text" variable, as plain text', async () => {

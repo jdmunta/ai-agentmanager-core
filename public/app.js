@@ -81,6 +81,7 @@ import { initTimeline } from '/timeline.js';
 import { initWeekly } from '/weekly.js';
 import { initSelfReview } from '/selfreview.js';
 import { initSearch } from '/search.js';
+import { initPush } from '/push.js';
 import { initReadFirst, readFirstRow } from '/readfirst.js';
 import { initGlance } from '/glance.js';
 import { checklistRows } from '/checklist.js';
@@ -475,6 +476,8 @@ const keysUi = initKeys({ $, esc, run: (act) => shortcut(act) });
 initFiles({ api, esc, toast, ago, $ });
 // Go to (Ctrl+K): the agents that wait for you first.
 // Search agents: words in every agent's work (search.js); a hit in a running agent's conversation opens its terminal and finds it there.
+const pushUi = initPush({ api, esc, toast: (m, ms) => toast(m, ms), ago, $, onOpen: (id, view) => (showTab('agents'), select(id), view === 'term' && agents.get(id)?.runtime?.running && term.open(id)) });
+$('#push-btn').onclick = () => pushUi.open();
 const searchUi = initSearch({ api, $, esc, toast: (m, ms) => toast(m, ms), openAgent: (id) => (showTab('agents'), select(id)), findInTerminal: (id, q) => agents.get(id)?.runtime?.running && (term.open(id), findInTerminal(id, q)) });
 $('#search-btn').onclick = () => searchUi.open();
 initPalette({
@@ -2981,6 +2984,7 @@ function renderDetail() {
             <button data-act="mcp" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="The MCP servers and tools Claude Code has in this agent's folder; run one in its session or once in the workspace">MCP tools</button>
             ${noRepo(a) ? '' : '<button data-act="trace" title="Its work as one chain: the request, what done means point by point with the code, tests and checks behind each, the pull request, and the outcome after it shipped">Traceability</button>'}
             ${noRepo(a) ? '' : `<button data-act="outcome-open" title="The one number this work is for, read before it merges and again days after">${a.outcome ? 'Outcome' : 'Measure the outcome…'}</button>`}
+            ${noRepo(a) || a.cloud || !a.worktree ? '' : `<button data-act="cloud-move" ${a.workdir && a.git?.branch && a.status !== 'preparing' ? '' : 'disabled'} title="Before this computer goes off: its changes are committed and pushed to its branch, its session here closes, and an agent on GitHub Actions carries on from there. Continue here brings the work back">Move to cloud…</button>`}
             <button data-act="fork" ${a.workdir && a.git?.branch ? '' : 'disabled'} title="A new agent with this one's code and conversation, in its own worktree, to try another approach">Fork</button>
             <button data-act="refresh" title="Re-scan git, PRs and transcripts">Refresh</button>
             <button data-act="keep" class="${a.keep ? 'on' : ''}" title="${a.keep ? 'Kept: clean up never closes or deletes it. Click to let clean up handle it again' : 'Clean up never closes or deletes an agent marked Keep'}">${a.keep ? 'Kept' : 'Keep'}</button>
@@ -2998,6 +3002,7 @@ function renderDetail() {
     })()}
     ${a.error ? `<div class="error-box">${esc(a.error)}</div>` : ''}
     ${a.desktop && !running ? `<p class="hint">Continued in the <b>Claude desktop app</b> ${ago(a.desktop.at)}. Messages for it wait here; <b>Resume</b> picks up what was said there (close it in the desktop app first).</p>` : ''}
+    ${a.cloud ? `<p class="hint">☁ <b>Working in the cloud</b> (GitHub Actions, run <code>${esc(a.cloud.runId)}</code>) since ${ago(a.cloud.at)}, from its branch ${esc(a.cloud.branch)}. When the run is done, <button type="button" class="small" data-act="cloud-back">Continue here</button> brings its work back to this agent, which resumes. ☰ → Cloud runs follows it.</p>` : ''}
     ${a.movedTo ? `<p class="hint">Moved to <b>${esc(a.movedTo.machine)}</b> ${ago(a.movedTo.at)}: it continues there with the same conversation and work. This copy stays closed; delete it when you no longer need its folder.</p>` : ''}
     ${a.movedFrom ? `<p class="hint">Moved here from <b>${esc(a.movedFrom.machine ?? 'another machine')}</b> ${ago(a.movedFrom.at)}, with its conversation and uncommitted work.</p>` : ''}
     ${a.continuedOn ? `<p class="hint">Continued on ${esc(a.continuedOn.label ?? a.continuedOn.engine)} as <a href="#${a.continuedOn.agentId}" data-goto="${a.continuedOn.agentId}">${esc(a.continuedOn.name)}</a> ${ago(a.continuedOn.at)}, in the same folder and branch.</p>` : ''}
@@ -4823,6 +4828,19 @@ $('#detail-body').addEventListener('click', async (e) => {
     case 'fork':
       forkAgent(a.id);
       break;
+    case 'cloud-move': {
+      const busy = Boolean(a.runtime?.busy);
+      if (!confirm(`Move ${a.name} to the cloud?\n\nIts changes are committed and pushed to its branch (${a.git?.branch ?? 'its branch'}), its session here closes, and an agent on GitHub Actions carries on from there with its request, brief and recent conversation. When the run is done, Continue here brings the work back to this agent.${busy ? `\n\n${a.name} is working right now: moving it interrupts its current step.` : ''}`)) return;
+      act(async () => {
+        const r = await api('POST', `/agents/${a.id}/cloud`, { force: busy });
+        upsert(await api('GET', `/agents/${a.id}`));
+        return r;
+      }, 'Moved to the cloud: it carries on on GitHub Actions');
+      break;
+    }
+    case 'cloud-back':
+      act(async () => upsert(await api('POST', `/cloud/runs/${a.cloud.runId}/continue`)), 'Back here: it resumes with the cloud agent\'s work');
+      break;
     case 'checkpoint':
       act(async () => upsert(await api('POST', `/agents/${a.id}/checkpoint`)), 'Checkpoint saved');
       break;
@@ -6134,7 +6152,8 @@ async function loadAlerts() {
   f.skipWhenWatching.checked = n.skipWhenWatching;
   f.includeIntent.checked = n.includeIntent;
   f.enabled.checked = n.enabled;
-  const to = [n.slackConfigured ? `Slack (${n.slack.channel ? `bot token → ${n.slack.channel}` : `webhook ${n.slack.webhookUrl}`}; leave its fields empty to keep it)` : null, n.phone.topic ? 'the phone' : null].filter(Boolean);
+  const to = [n.slackConfigured ? `Slack (${n.slack.channel ? `bot token → ${n.slack.channel}` : `webhook ${n.slack.webhookUrl}`}; leave its fields empty to keep it)` : null, n.devices ? `${n.devices} device${n.devices === 1 ? '' : 's'}` : null, n.phone.topic ? 'the phone through ntfy' : null].filter(Boolean);
+  $('#alerts-devices').textContent = n.devices ? `${n.devices} device${n.devices === 1 ? ' has' : 's have'} them now.` : '';
   $('#alerts-current').textContent = to.length ? `Alerts go to ${to.join(' and ')}.` : 'Not configured yet.';
   $('#alerts-recent').innerHTML = n.recent.length
     ? `Recent: ${n.recent.slice(0, 5).map((r) => `${esc(r.kind)} · ${esc(r.agent)} · ${r.error ? `<span class="error">${esc(r.error)}</span>` : TRIAGED[r.urgency] ?? 'sent'} · ${ago(r.at)}`).join('<br>')}`

@@ -689,6 +689,7 @@ For work that should go on while this computer is off. **☰ → Cloud runs…**
 - **Set up a project once.** **Set up** stores the Claude token (from `claude setup-token`, kept with `agentmgr secret set CLAUDE_CODE_OAUTH_TOKEN` or in Settings → Containers) as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, and opens a pull request adding `.github/workflows/agentmgr-cloud.yml`. Merge it to turn cloud runs on; it only runs when started from here.
 - **Start a run.** The workflow runs Claude Code on a GitHub runner with your request, unattended. It pushes `agentmgr/cloud-<id>`, opens a pull request with the agent's brief, and keeps the brief and the log as the run's artifact.
 - **Follow it.** Agent Manager follows each run while it is on, and picks finished ones up when it comes back. A card in the inbox shows the outcome and the pull request; **Continue here** starts a local agent on that branch, told what the cloud agent did.
+- **Move an agent there.** Before closing the laptop, **More → Move to cloud…** on an agent working on its own branch (or `agentmgr cloud move <agent>`) hands its work to a cloud run. Its changes are committed to its branch (a snapshot of anything unfinished) and pushed, its session here closes, and the run starts from that branch. The cloud agent is told the request, the brief so far and the end of the conversation. The agent's page says it is working in the cloud. When the run is done, **Continue here** there (or `agentmgr cloud continue <run>`) brings the run's commits back into the same agent by fast-forward and resumes it, told what the cloud agent did and which pull request it opened. If the agent is in the middle of a turn, you're asked first, since the move interrupts it. If the push or the start fails, nothing moves and the agent carries on here. The project needs cloud runs set up, as for any run.
 - **Limits.** Runs use the repository's Actions minutes and your Claude plan. The cloud agent runs without permission prompts on a throwaway runner, so it can only touch that checkout. A pull request opened by GitHub Actions doesn't start the repository's other workflows (GitHub's rule); push to its branch or close and reopen it to run them. If the repository doesn't let GitHub Actions open pull requests, the branch is pushed and the run says so.
 
 ## Network limits per project
@@ -1372,9 +1373,11 @@ Repeating costs test time, not AI usage.
 
 ## Alerts: Slack and the phone
 
-Alerts go to Slack, to the phone as notifications, or to both.
+Alerts go to Slack, to your devices as notifications, or both.
 
-**On the phone**, through [ntfy](https://ntfy.sh), an open-source notification service with an app for iPhone and Android:
+**On your devices, privately.** On the phone, open Agent Manager and choose **☰ → Notifications on this device → Turn on for this device**. On an iPhone, first add it to the home screen (**Share → Add to Home Screen**) and open it from there. Alerts then arrive like an app's, and a tap opens the agent. Each one is encrypted on your computer for that device alone (Web Push, RFC 8291) and signed with a key made on your computer. Apple, Google or Mozilla only carry it and can't read it. No app, no account and no ntfy are needed. It needs an address with a real certificate: your Tailscale address (`….ts.net`) works, but remote access's self-signed address on the Wi-Fi doesn't. The same window lists every device that has them, with **Test** and **Remove**. Which alerts go out is still set in **Alerts**. A computer's browser can turn them on too.
+
+**Or through ntfy** ([ntfy.sh](https://ntfy.sh)), an open-source notification service with an app for iPhone and Android:
 
 ```sh
 agentmgr notify phone     # makes a topic nobody can guess and prints it
@@ -1387,7 +1390,7 @@ agentmgr notify phone     # makes a topic nobody can guess and prints it
 A notification's title is the agent, and a tap opens it (at your phone address when remote access is on). Prompts, questions, errors and blocked agents arrive as high priority. It needs no Slack and works on any network, since the phone does not have to reach this computer to be told.
 
 - **What leaves this computer.** The alert's text goes through ntfy.sh, a public service, and whoever knows the topic can read what is sent to it, so keep the topic to yourself. Turn off **include the intent text** to send less. `agentmgr notify phone --server https://ntfy.example.com` uses a server of your own, with `--token` if it needs one.
-- **Why not the browser's own notifications?** A phone only allows those from a site whose certificate it trusts, and remote access uses a self-signed one.
+- **Why ntfy, then?** It works at any address, including remote access's self-signed one on the Wi-Fi, where a phone won't take notifications from the page itself.
 - `agentmgr notify phone --off` stops them.
 
 **Three ways to connect Slack:**

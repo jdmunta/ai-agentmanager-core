@@ -1,6 +1,6 @@
 // Alerts when an agent needs you: an unanswered prompt, a backlog item ready for
-// review, an error, or (optionally) an agent sitting idle. To Slack, and to the
-// phone as a notification through ntfy (ntfy.sh, or a server of your own).
+// review, an error, or (optionally) an agent sitting idle. To Slack, to your own devices as
+// notifications (Web Push, webpush.js), and to the phone through ntfy (ntfy.sh, or a server of your own).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,6 +8,11 @@ import { paths } from './config.js';
 import { alertPrompt, hash } from './judge.js';
 
 const FILE = path.join(paths.home, 'notify.json');
+
+// Your devices that take notifications (webpush.js), set by the daemon.
+let devices = null;
+export const useDevices = (push) => (devices = push);
+const hasDevices = () => Boolean(devices?.count());
 
 export const EVENT_DEFAULTS = {
   needsInput: true, // trust / permission prompt or a question menu, unanswered
@@ -46,7 +51,7 @@ export function loadNotify() {
     waitingDelaySec: s.waitingDelaySec ?? 120,
     skipWhenWatching: s.skipWhenWatching ?? true,
     includeIntent: s.includeIntent ?? true,
-    enabled: s.enabled ?? Boolean(s.slack?.webhookUrl || (s.slack?.botToken && s.slack?.channel) || s.phone?.topic),
+    enabled: s.enabled ?? Boolean(s.slack?.webhookUrl || (s.slack?.botToken && s.slack?.channel) || s.phone?.topic || hasDevices()),
   };
 }
 
@@ -91,7 +96,8 @@ export function publicNotify() {
     // The topic is shown: it is what you subscribe to on the phone, and these settings are local only.
     phone: { ...n.phone, token: mask(n.phone.token) },
     announce: { webhookUrl: mask(n.announce.webhookUrl) },
-    configured: hasSlack(n) || hasPhone(n),
+    configured: hasSlack(n) || hasPhone(n) || hasDevices(),
+    devices: devices?.count() ?? 0,
     slackConfigured: hasSlack(n),
   };
 }
@@ -167,15 +173,26 @@ export async function sendPhone(msg, n = loadNotify()) {
   if (!res.ok) throw new Error(`ntfy: HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 160)}`);
 }
 
+/** A phone message as a notification on your devices: a tap opens the link's place on this page. */
+export function deviceMessage(m) {
+  const hash = m.click?.includes('#') ? m.click.slice(m.click.indexOf('#')) : '';
+  return { title: m.title, body: m.message, url: `/${hash}`, tag: hash ? hash.slice(1) : undefined };
+}
+
 /**
- * Send one alert everywhere it is set up to go: Slack, the phone, or both. `phone` may give the
- * notification's own title, message, link and priority; otherwise they are read from `plain`.
+ * Send one alert everywhere it is set up to go: Slack, your devices, the phone through ntfy.
+ * `phone` may give the notification's own title, message, link and priority; otherwise they are
+ * read from `plain`.
  */
 export async function sendAlert(text, n = loadNotify(), plain = text, phone = {}) {
   const sends = [];
   if (hasSlack(n)) sends.push(sendSlack(text, n, plain));
   if (hasPhone(n)) sends.push(sendPhone(phoneMessage(plain, phone), n));
-  if (!sends.length) throw new Error('Alerts have nowhere to go: set up Slack (a webhook URL, or a bot token and channel) or the phone');
+  if (hasDevices()) {
+    const m = phoneMessage(plain, phone);
+    sends.push(devices.sendAll(deviceMessage(m), { urgent: m.priority >= 4 }));
+  }
+  if (!sends.length) throw new Error('Alerts have nowhere to go: set up Slack (a webhook URL, or a bot token and channel), notifications on a device, or ntfy');
   const failed = (await Promise.allSettled(sends)).filter((r) => r.status === 'rejected');
   if (failed.length) throw new Error(failed.map((r) => r.reason.message).join('; '));
 }

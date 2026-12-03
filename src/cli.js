@@ -2270,6 +2270,19 @@ export async function main(argv) {
       console.log(`${green('✓')} cloud run ${r.id} started in ${r.slug}; it pushes agentmgr/cloud-${r.id} and opens a pull request (agentmgr cloud ls)`);
     });
   cloudCmd
+    .command('move')
+    .description("Move an agent working here to the cloud: its changes committed and pushed to its branch, its session closed, a run started from there; 'continue' brings it back")
+    .argument('<agent>')
+    .option('--force', 'even if it is in the middle of a turn (it is interrupted)')
+    .action(async (ref, o) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const r = await api('POST', `/agents/${a.id}/cloud`, { force: Boolean(o.force) }).catch((e) => {
+        throw /is working/.test(e.message) ? new Error(`${e.message} (--force moves it anyway)`) : e;
+      });
+      console.log(`${green('✓')} ${a.name} moved to the cloud: run ${r.id} in ${r.slug}, from ${r.base}. When it is done: agentmgr cloud continue ${r.id}`);
+    });
+  cloudCmd
     .command('ls')
     .alias('list')
     .action(async () => {
@@ -3665,8 +3678,8 @@ export async function main(argv) {
 
   const notifyCmd = program.command('notify').description('Alerts when an agent needs you: in Slack, and on the phone');
   const printNotify = (n) => {
-    const to = [n.slackConfigured ? (n.slack.channel ? `Slack bot → ${n.slack.channel}` : `Slack webhook ${n.slack.webhookUrl}`) : null, n.phone?.topic ? `phone → ${n.phone.server}/${n.phone.topic}` : null].filter(Boolean);
-    console.log(`alerts ${n.enabled && n.configured ? green('on') : dim('off')}  ${to.length ? to.join(', ') : dim('neither Slack nor the phone is set up')}`);
+    const to = [n.slackConfigured ? (n.slack.channel ? `Slack bot → ${n.slack.channel}` : `Slack webhook ${n.slack.webhookUrl}`) : null, n.devices ? `${n.devices} device${n.devices === 1 ? '' : 's'} (☰ → Notifications on this device)` : null, n.phone?.topic ? `phone → ${n.phone.server}/${n.phone.topic}` : null].filter(Boolean);
+    console.log(`alerts ${n.enabled && n.configured ? green('on') : dim('off')}  ${to.length ? to.join(', ') : dim('nowhere yet: Slack, a device (☰ → Notifications on this device) or ntfy')}`);
     console.log(`  events: ${Object.entries(n.events).map(([k, v]) => `${k} ${v ? green('on') : dim('off')}`).join(', ')}`);
     console.log(dim(`  needs input after ${n.needsInputDelaySec}s, waiting after ${n.waitingDelaySec}s, skip while you watch: ${n.skipWhenWatching}`));
     for (const r of n.recent ?? []) console.log(dim(`  ${r.at} ${r.kind} ${r.agent} ${r.error ? red(r.error) : 'sent'}`));

@@ -10708,3 +10708,186 @@ test('update by itself: installs at once, restarts only after every agent has be
   await t3();
   assert.equal(tries, 1);
 });
+
+test('notifications on a device: each alert encrypted for it alone (RFC 8291), signed with this computer\'s key (VAPID), gone devices removed', async () => {
+  const crypto = await import('node:crypto');
+  const { WebPush, encrypt, vapidAuth, newVapid, deviceName } = await import('../src/webpush.js');
+  const { deviceMessage, phoneMessage } = await import('../src/notify.js');
+  // A device, as a browser makes one: its key pair and auth secret.
+  const ua = crypto.createECDH('prime256v1');
+  ua.generateKeys();
+  const auth = crypto.randomBytes(16);
+  const keys = { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') };
+  // What the device does with a message: read the header, derive the same keys, decrypt.
+  const open = (buf) => {
+    const salt = buf.subarray(0, 16);
+    assert.equal(buf.readUInt32BE(16), 4096);
+    const idlen = buf[20];
+    const as = buf.subarray(21, 21 + idlen);
+    const ct = buf.subarray(21 + idlen);
+    const shared = ua.computeSecret(as);
+    const ikm = Buffer.from(crypto.hkdfSync('sha256', shared, auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua.getPublicKey(), as]), 32));
+    const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+    const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+    const d = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+    d.setAuthTag(ct.subarray(-16));
+    const plain = Buffer.concat([d.update(ct.subarray(0, -16)), d.final()]);
+    assert.equal(plain.at(-1), 2, 'the last record');
+    return plain.subarray(0, -1).toString();
+  };
+  assert.equal(open(encrypt('héllo', keys.p256dh, keys.auth)), 'héllo');
+  assert.notDeepEqual(encrypt('same', keys.p256dh, keys.auth), encrypt('same', keys.p256dh, keys.auth), 'a new key and salt each time');
+  assert.throws(() => encrypt('x', 'AAAA', keys.auth), /not a P-256 public key/);
+  assert.throws(() => encrypt('x', keys.p256dh, 'AAAA'), /not 16 bytes/);
+
+  // VAPID: a JWT for the push service's origin, which verifies with the public key it carries.
+  const vapid = newVapid();
+  const h = vapidAuth('https://web.push.apple.com/QAbc', vapid, { now: 1_000_000_000_000 });
+  const [, t, k] = /^vapid t=([^,]+), k=(\S+)$/.exec(h);
+  assert.equal(k, vapid.publicKey);
+  const [head, claims, sig] = t.split('.');
+  assert.deepEqual(JSON.parse(Buffer.from(claims, 'base64url')), { aud: 'https://web.push.apple.com', exp: 1_000_000_000 + 12 * 3600, sub: 'https://github.com/jdmunta/ai-agentmanager-core' });
+  const raw = Buffer.from(k, 'base64url');
+  const pub = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') }, format: 'jwk' });
+  assert.ok(crypto.verify('sha256', Buffer.from(`${head}.${claims}`), { key: pub, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
+
+  // The device list: only a browser's push address, the same one again updated, and a send to each.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpush-'));
+  const sent = [];
+  let answer = 201;
+  const wp = new WebPush({ file: path.join(dir, 'webpush.json'), fetch: async (url, req) => (sent.push({ url, req }), new Response('', { status: answer })) });
+  assert.match(wp.publicKey(), /^[\w-]{87}$/);
+  assert.equal(wp.publicKey(), wp.publicKey(), 'made once');
+  assert.throws(() => wp.add({ endpoint: 'https://evil.example.com/x', keys }), /push address/);
+  assert.throws(() => wp.add({ endpoint: 'https://web.push.apple.com.evil.com/x', keys }), /push address/);
+  const phone = wp.add({ endpoint: 'https://web.push.apple.com/QAbc', keys }, { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1' });
+  assert.equal(phone.name, 'iPhone');
+  assert.equal(wp.add({ endpoint: 'https://web.push.apple.com/QAbc', keys }).id, phone.id, 'the same device');
+  wp.add({ endpoint: 'https://fcm.googleapis.com/fcm/send/xyz', keys }, { name: 'Pixel' });
+  assert.equal(wp.count(), 2);
+  assert.equal(fs.statSync(path.join(dir, 'webpush.json')).mode & 0o777, 0o600, 'the signing key is kept private');
+  const msg = deviceMessage(phoneMessage('', { title: 'fix-login (web)', message: 'needs input: Allow?', link: 'https://mac.tail.ts.net/#a1/term', priority: 4 }));
+  assert.deepEqual(msg, { title: 'fix-login (web)', body: 'needs input: Allow?', url: '/#a1/term', tag: 'a1/term' });
+  const r = await wp.sendAll(msg, { urgent: true });
+  assert.deepEqual(r, { sent: 2, failed: [] });
+  assert.equal(sent[0].req.headers.urgency, 'high');
+  assert.equal(sent[0].req.headers['content-encoding'], 'aes128gcm');
+  assert.match(sent[0].req.headers.authorization, /^vapid t=.+, k=/);
+  assert.deepEqual(JSON.parse(open(sent[0].req.body)), msg, 'the device reads exactly the alert');
+  assert.ok(wp.list().every((d) => d.lastOk));
+  // A device that unsubscribed answers 410: it is removed; when every device fails, the send fails.
+  answer = 410;
+  await assert.rejects(wp.sendAll(msg, { only: phone.id }), /no longer takes notifications/);
+  assert.deepEqual(wp.list().map((d) => d.name), ['Pixel']);
+  answer = 500;
+  await assert.rejects(wp.sendAll(msg), /HTTP 500/);
+  assert.match(wp.list()[0].lastError, /HTTP 500/);
+  assert.throws(() => wp.remove('nope'), /No such device/);
+  assert.equal(deviceName('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'), 'Mac · Chrome');
+});
+
+test('notifications on this device: the page says why a browser can\'t take them', async () => {
+  const { cantPush } = await import('../public/push.js');
+  const ok = { secure: true, host: 'mac.tail1234.ts.net', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1', standalone: true, hasPush: true };
+  assert.equal(cantPush(ok), null, 'an iPhone from the home screen, at the Tailscale address');
+  assert.match(cantPush({ ...ok, standalone: false }), /Add to Home Screen/);
+  assert.match(cantPush({ ...ok, host: '192.168.1.20' }), /self-signed/);
+  assert.match(cantPush({ ...ok, host: 'macbook.local' }), /self-signed/);
+  assert.match(cantPush({ ...ok, secure: false }), /over https/);
+  assert.match(cantPush({ ...ok, ua: 'Mozilla/5.0 (Macintosh) Firefox/130.0', hasPush: false }), /can't take notifications/);
+  assert.equal(cantPush({ ...ok, host: '127.0.0.1', ua: 'Mozilla/5.0 (Macintosh) Chrome/131.0' }), null, 'this computer, at its own address');
+});
+
+test('move to cloud: the work committed and pushed to its branch, the session closed, a run told what it knows; Continue here brings the work back into the same agent', async () => {
+  const { Cloud } = await import('../src/cloud.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-move-'));
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  // GitHub stands in as a bare repository here; the agent's worktree is a clone on its own branch.
+  const origin = path.join(dir, 'origin.git');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
+  const w = path.join(dir, 'w');
+  git(dir, 'clone', '-q', origin, w);
+  git(w, 'config', 'user.email', 't@t');
+  git(w, 'config', 'user.name', 't');
+  git(w, 'config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(w, 'a.txt'), 'one\n');
+  git(w, 'add', '.');
+  git(w, 'commit', '-qm', 'base');
+  git(w, 'push', '-q', 'origin', 'HEAD:main');
+  git(w, 'checkout', '-qb', 'agentmgr/fix-cart');
+  fs.writeFileSync(path.join(w, 'cart.js'), 'half done\n'); // uncommitted: goes up as a snapshot
+
+  const calls = [];
+  let runs = [];
+  const run = async (cmd, args, opts = {}) => {
+    if (cmd === 'git') return git(opts.cwd, ...args);
+    const a = args.join(' ');
+    calls.push(a);
+    if (a.startsWith('api repos/acme/web/contents/')) return 'sha';
+    if (a.startsWith('secret list')) return 'CLAUDE_CODE_OAUTH_TOKEN\n';
+    if (a.startsWith('run list')) return JSON.stringify(runs);
+    if (a.startsWith('pr list')) return JSON.stringify([{ url: 'https://github.com/acme/web/pull/12', state: 'OPEN' }]);
+    if (a.startsWith('run download')) {
+      fs.writeFileSync(path.join(args[args.indexOf('-D') + 1], 'BRIEF.md'), '## Results\nOutcome: done\n- Delivered: the cart total\n');
+      return '';
+    }
+    return '';
+  };
+  const agent = { id: 'ag1', name: 'fix-cart', intent: 'Fix the cart total', workdir: w, worktree: true, brief: { problem: 'Totals round wrong', results: { outcome: 'partial' } } };
+  const rt = { pty: {}, busy: true };
+  const log = [];
+  const manager = {
+    mustGet: () => agent,
+    get: () => ({ ...agent }),
+    projectEntry: () => ({ shortcut: 'web', repo: 'https://github.com/acme/web' }),
+    runtimes: new Map([['ag1', rt]]),
+    stop: async () => (log.push('stop'), (rt.pty = null)),
+    start: () => log.push('start'),
+    patch: (id, p) => (Object.assign(agent, p), log.push(['patch', Object.keys(p)[0], p.cloud ? 'set' : 'clear'])),
+    tell: (id, text) => log.push(['tell', text]),
+  };
+  const cloud = new Cloud({ manager, run, gh: 'gh', file: path.join(dir, 'cloud.json'), pollMs: 1e9, recent: () => 'Person: keep the rounding to cents\nAgent: Found it in total()' });
+
+  // In the middle of a turn: asked first.
+  await assert.rejects(cloud.move('ag1'), /fix-cart is working; moving it now interrupts/);
+  assert.deepEqual(log, []);
+  const r = await cloud.move('ag1', { force: true });
+  assert.equal(log[0], 'stop', 'closed before the snapshot');
+  assert.equal(git(origin, 'show', 'agentmgr/fix-cart:cart.js'), 'half done\n', 'its unfinished change went up on its branch');
+  assert.match(git(w, 'log', '-1', '--format=%s'), /Work in progress, moved to the cloud/);
+  const dispatch = calls.find((c) => c.startsWith('workflow run'));
+  assert.ok(dispatch.includes('-f base=agentmgr/fix-cart'), dispatch);
+  assert.match(dispatch, /intent=Fix the cart total\n\n---\nThis continues work[\s\S]*problem: Totals round wrong[\s\S]*Person: keep the rounding to cents/);
+  assert.deepEqual(r.from, { agent: 'ag1', name: 'fix-cart', branch: 'agentmgr/fix-cart' });
+  assert.equal(agent.cloud.runId, r.id);
+  await assert.rejects(cloud.move('ag1'), /already working in the cloud/);
+
+  // The cloud agent's commit, on its own branch from the agent's.
+  const c = path.join(dir, 'c');
+  git(dir, 'clone', '-q', '-b', 'agentmgr/fix-cart', origin, c);
+  fs.writeFileSync(path.join(c, 'cart.js'), 'done\n');
+  git(c, 'commit', '-qam', 'Finish the cart total');
+  git(c, 'push', '-q', 'origin', `HEAD:agentmgr/cloud-${r.id}`);
+  runs = [{ databaseId: 5, displayTitle: `agentmgr ${r.id}`, url: 'u', status: 'completed', conclusion: 'success' }];
+  await cloud.follow();
+
+  // Continue here: back into the same agent, fast-forwarded, and told what happened.
+  const back = await cloud.continueHere(r.id);
+  assert.equal(back.id, 'ag1');
+  assert.equal(fs.readFileSync(path.join(w, 'cart.js'), 'utf8'), 'done\n');
+  assert.equal(agent.cloud, null);
+  const told = log.find((x) => x[0] === 'tell')[1];
+  assert.match(told, /its commits are now on your branch \(agentmgr\/fix-cart\)[\s\S]*pull\/12[\s\S]*close that one as replaced[\s\S]*Delivered: the cart total/);
+  assert.equal(cloud.list()[0].continuedBy, 'ag1');
+
+  // A push that fails: not moved, and it carries on here.
+  rt.pty = {};
+  rt.busy = false;
+  agent.cloud = null;
+  log.length = 0;
+  git(w, 'remote', 'set-url', 'origin', path.join(dir, 'gone.git'));
+  await assert.rejects(cloud.move('ag1'), /Not moved to the cloud \(it carries on here\)/);
+  assert.deepEqual(log, ['stop', 'start']);
+  cloud.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
