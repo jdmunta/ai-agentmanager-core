@@ -47,7 +47,8 @@ import { installed, listEngines, localEngineId, registerAcpEngines, registerEngi
 import { LOCAL_ENGINES } from './engines/local.js';
 import { Plugins, pluginSpecs } from './plugins.js';
 import { HubLink, linkUrls } from './hublink.js';
-import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack } from './notify.js';
+import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack, useDevices } from './notify.js';
+import { WebPush } from './webpush.js';
 import { Previews, parseUrl } from './preview.js';
 import { LiveBrowser } from './livebrowser.js';
 import * as remote from './remote.js';
@@ -301,7 +302,17 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       return claudeToken();
     }
   };
-  const cloud = new Cloud({ manager, run: runIn, gh: ghBin(), token: cloudToken, log: (m) => console.log(`[agentmgr] ${m}`) });
+  // The end of an agent's conversation, for a cloud agent it hands its work to (cloud.js move).
+  const recentSaid = (a) =>
+    search
+      .filesOf(a)
+      .filter((f) => !f.sub)
+      .flatMap((f) => search.entriesOf(f))
+      .slice(-14)
+      .map((e) => `${{ you: 'Person', agent: 'Agent', action: 'Did' }[e.who]}: ${e.text.replace(/\s+/g, ' ').slice(0, 600)}`)
+      .join('\n')
+      .slice(-6000);
+  const cloud = new Cloud({ manager, run: runIn, gh: ghBin(), token: cloudToken, log: (m) => console.log(`[agentmgr] ${m}`), recent: recentSaid });
   manager.mutate = new Mutate({ manager, store, run: runCheck, changes: (id) => review.get(id), config: config.testTheTests ?? {}, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate.recover();
   // Read as possibly patentable by Insights: the agent is told once to keep it inside the repository (private.js).
@@ -325,6 +336,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const countTime = setInterval(() => yourTime.count(), 10 * 60_000);
   countTime.unref?.();
   const assistant = new Assistant({ manager, store, config });
+  // Your devices that take notifications (webpush.js); tests point it at a push service of their own.
+  const devices = new WebPush(process.env.AGENTMGR_PUSH_ALLOW ? { allow: new RegExp(process.env.AGENTMGR_PUSH_ALLOW) } : {});
+  useDevices(devices);
   // Alerts link to the phone address when remote access is on, else the local UI.
   const notifier = new Notifier({
     manager,
@@ -1061,6 +1075,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/cloud/setup/:project', wrap((req) => (yoursOnly(req, 'Setting up cloud runs'), cloud.setup(req.params.project))));
   api.post('/cloud/runs', wrap((req) => (yoursOnly(req, 'Starting a cloud run'), cloud.start(req.body?.project, req.body?.intent, { base: req.body?.base ?? '' }))));
   api.post('/cloud/runs/:id/continue', wrap((req) => (yoursOnly(req, 'Continuing a cloud run'), cloud.continueHere(req.params.id))));
+  api.post('/agents/:id/cloud', wrap((req) => (yoursOnly(req, 'Moving an agent to the cloud'), cloud.move(req.params.id, { force: req.body?.force === true }))));
   api.post('/cloud/runs/:id/seen', wrap((req) => cloud.seen(req.params.id)));
   // Agents from Slack (slackbot.js): the tokens, the people allowed and the default project.
   api.get('/slackbot', wrap(() => slackbot.view()));
@@ -1366,6 +1381,28 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     wrap(async () => {
       await sendAlert(':wave: Test from AI Agent Manager: alerts will arrive here when an agent needs you.', loadNotify());
       return { ok: true };
+    }),
+  );
+
+  // ---------------------------------------------------------- notifications on your devices (Web Push)
+  // Not local-only: a signed-in phone turns them on for itself, which is the point.
+  api.get('/push', wrap(() => ({ publicKey: devices.publicKey(), devices: devices.list(), alertsOn: loadNotify().enabled })));
+  api.post(
+    '/push/devices',
+    wrap((req) => {
+      personOnly(req, 'Turning on notifications');
+      const dev = devices.add(req.body?.subscription, { name: req.body?.name, ua: req.headers['user-agent'] });
+      // A device asked for alerts: they go out (an explicit "Alerts on" left off stays a choice made in Alerts).
+      if (!loadNotify().enabled && !publicNotify().slackConfigured && !loadNotify().phone.topic) saveNotify({ enabled: true });
+      return { device: dev, alertsOn: loadNotify().enabled };
+    }),
+  );
+  api.delete('/push/devices/:id', wrap((req) => (personOnly(req, 'Removing a device'), devices.remove(req.params.id))));
+  api.post(
+    '/push/devices/:id/test',
+    wrap(async (req) => {
+      personOnly(req, 'Sending a test');
+      return devices.sendAll({ title: 'AI Agent Manager', body: 'Test: alerts will arrive here when an agent needs you.', url: '/', tag: 'test' }, { only: req.params.id });
     }),
   );
 

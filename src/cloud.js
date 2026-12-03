@@ -6,6 +6,11 @@
 // run's artifact. Agent Manager follows the run while it is on (and picks it up again when it
 // comes back), shows the brief and the pull request, and Continue here starts a local agent on
 // that branch. Runs use the repository's Actions minutes.
+//
+// Move to cloud: an agent working here hands its work to a run before the computer goes off. Its
+// changes are committed to its branch and pushed, its session is closed, and a run starts from that
+// branch, told the request, the brief so far and the end of the conversation. Continue here then
+// brings the run's commits back into the same agent and resumes it.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -95,8 +100,9 @@ jobs:
 `;
 
 export class Cloud {
-  constructor({ manager, run, gh = 'gh', token = () => '', log = () => {}, file = path.join(paths.home, 'cloud.json'), pollMs = POLL_MS, notify = () => {} } = {}) {
+  constructor({ manager, run, gh = 'gh', token = () => '', log = () => {}, file = path.join(paths.home, 'cloud.json'), pollMs = POLL_MS, notify = () => {}, recent = () => '' } = {}) {
     this.manager = manager;
+    this.recent = recent; // (agent) → the end of its conversation, as text
     this.run = run; // (cmd, args, opts) → stdout
     this.gh = gh;
     this.token = token;
@@ -144,8 +150,7 @@ export class Cloud {
   }
 
   /** Whether the workflow is on the default branch (runs can start) and the secret is set. */
-  async status(ref) {
-    const entry = this.project(ref);
+  async status(ref, entry = this.project(ref)) {
     const slug = await this.slugOf(entry);
     const has = await this.run(this.gh, ['api', `repos/${slug}/contents/${WORKFLOW}`, '--jq', '.sha'], {}).then(() => true, () => false);
     const secret = await this.run(this.gh, ['secret', 'list', '-R', slug, '--json', 'name', '--jq', '.[].name'], {}).then((o) => String(o).split('\n').includes('CLAUDE_CODE_OAUTH_TOKEN'), () => null);
@@ -182,12 +187,11 @@ export class Cloud {
   }
 
   /** Start a run: the workflow with the request; the run on GitHub is found a moment later. */
-  async start(ref, intent, { base = '' } = {}) {
+  async start(ref, intent, { base = '', entry = this.project(ref) } = {}) {
     const text = String(intent ?? '').trim();
     if (!text) throw err(400, 'What should the agent do?');
     if (text.length > 20_000) throw err(400, 'That request is too long for a workflow input');
-    const entry = this.project(ref);
-    const st = await this.status(ref);
+    const st = await this.status(ref, entry);
     if (!st.workflow) throw err(409, st.setupPr ? `Merge the setup pull request first: ${st.setupPr}` : 'Set up cloud runs for this project first');
     const id = crypto.randomBytes(5).toString('hex');
     await this.run(this.gh, ['workflow', 'run', path.basename(WORKFLOW), '-R', st.slug, '-f', `run_id=${id}`, '-f', `intent=${text}`, ...(base ? ['-f', `base=${base}`] : [])], {});
@@ -243,11 +247,89 @@ export class Cloud {
     return r;
   }
 
+  /**
+   * Move to cloud: this agent's work goes on on GitHub Actions. Its changes are committed to its
+   * branch and pushed, its session closed, and a run started from the branch with what it knows.
+   * An agent in the middle of a turn needs `force` (the person's "Move anyway").
+   */
+  async move(agentId, { force = false } = {}) {
+    const a = this.manager.mustGet(agentId);
+    const cwd = a.workdir;
+    if (!cwd || !a.worktree) throw err(409, 'Only an agent working on its own branch of a repository can move to the cloud');
+    // Its project, or else its own repository (an agent's project need not be one you added).
+    const entry = this.manager.projectEntry(a) ?? { shortcut: null, repo: a.repo ?? null, dir: a.sourceDir ?? cwd };
+    const there = a.cloud?.runId && this.data.runs.find((x) => x.id === a.cloud.runId);
+    if (there && !['completed', 'failed', 'cancelled'].includes(there.status)) throw err(409, 'It is already working in the cloud');
+    const rt = this.manager.runtimes.get(a.id);
+    if (rt?.pty && rt.busy && !force) throw err(409, `${a.name} is working; moving it now interrupts its current step`);
+    const st = await this.status(null, entry);
+    if (!st.workflow) throw err(409, st.setupPr ? `Merge the setup pull request first: ${st.setupPr}` : 'Set up cloud runs for this project first (☰ → Cloud runs)');
+    const branch = String(await this.run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).trim();
+    if (!branch || branch === 'HEAD') throw err(409, 'Its folder is not on a branch');
+    // Closed first, so nothing changes the files between the snapshot and the push.
+    const wasOpen = Boolean(rt?.pty);
+    await this.manager.stop(a.id);
+    let r;
+    try {
+      if (String(await this.run('git', ['status', '--porcelain'], { cwd })).trim()) {
+        await this.run('git', ['add', '-A'], { cwd });
+        await this.run('git', ['commit', '-q', '--no-verify', '-m', 'Work in progress, moved to the cloud by AI Agent Manager'], { cwd });
+      }
+      await this.run('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], { cwd });
+      r = await this.start(null, this.handoff(a, branch), { base: branch, entry });
+    } catch (e) {
+      // Not moved: it carries on here, as it was.
+      if (wasOpen) this.manager.start(a.id);
+      throw err(e.status ?? 502, `Not moved to the cloud${wasOpen ? ' (it carries on here)' : ''}: ${e.message.split('\n')[0]}`);
+    }
+    r.from = { agent: a.id, name: a.name, branch };
+    this.save();
+    this.manager.patch(a.id, { cloud: { runId: r.id, branch, at: new Date().toISOString() } });
+    this.log(`cloud: ${a.name} moved to the cloud as ${r.id}`);
+    return r;
+  }
+
+  /** What the cloud agent is told: the request, where to start, the brief so far and the end of the conversation. */
+  handoff(a, branch) {
+    const brief = a.brief ? ['problem', 'solution', 'checks', 'results', 'risks'].map((k) => (a.brief[k] && (typeof a.brief[k] === 'string' || Object.keys(a.brief[k]).length) ? `${k}: ${typeof a.brief[k] === 'string' ? a.brief[k] : JSON.stringify(a.brief[k])}` : null)).filter(Boolean).join('\n') : '';
+    const said = String(this.recent(a) ?? '').trim();
+    const head = `${a.intent}\n\n---\nThis continues work an agent started on the person's computer, which may be off now. You start from its branch (${branch}): its commits so far are that agent's, the last one perhaps a snapshot of its unfinished changes. Read what it did (git log, git diff against the default branch), check it, and finish the request.`;
+    const tail = [brief && `\n\nIts brief so far:\n${brief}`, said && `\n\nThe end of its conversation:\n${said}`].filter(Boolean).join('');
+    return `${head}${tail}`.slice(0, 19_500);
+  }
+
+  /** Continue here, for a run an agent moved to: its commits back into that agent, which resumes. */
+  async bringBack(r) {
+    const a = this.manager.get(r.from.agent);
+    const cwd = a?.workdir;
+    if (!cwd || !fs.existsSync(cwd)) return null;
+    const cloudBranch = `agentmgr/cloud-${r.id}`;
+    let got = 'nothing came back: the cloud agent made no changes';
+    try {
+      await this.run('git', ['fetch', '-q', 'origin', cloudBranch], { cwd });
+      await this.run('git', ['merge', '-q', '--ff-only', 'FETCH_HEAD'], { cwd });
+      got = `its commits are now on your branch (${r.from.branch})`;
+    } catch (e) {
+      if (!/couldn't find remote ref|not found/i.test(e.message)) got = `its commits are on ${cloudBranch}, but couldn't be brought into your branch by themselves (${e.message.split('\n')[0]}): merge them (git fetch origin ${cloudBranch} && git merge FETCH_HEAD)`;
+    }
+    this.manager.patch(a.id, { cloud: null });
+    r.continuedBy = a.id;
+    this.save();
+    this.manager.tell(a.id, `You're back on the person's computer. While it was off, a cloud agent on GitHub Actions went on with this work (run ${r.id}, ${r.status}${r.outcome ? `, outcome ${r.outcome}` : ''}): ${got}.${r.pr ? ` It opened the pull request ${r.pr} from ${cloudBranch}; push to your own branch as usual, and when you open yours, close that one as replaced.` : ''}${r.brief ? `\n\nIts brief:\n${r.brief.slice(0, 4000)}` : ''}\n\nCheck what it did, then finish what is left.`, { source: 'app' });
+    return this.manager.get(a.id);
+  }
+
   /** Continue here: a local agent on the run's branch, told what the cloud agent did. */
   continueHere(id) {
     const r = this.data.runs.find((x) => x.id === id);
     if (!r) throw err(404, 'No such cloud run');
     if (!['completed', 'failed'].includes(r.status)) throw err(409, 'The run has not finished yet');
+    // The agent that moved there takes it back, as long as it is still here.
+    if (r.from?.agent && this.manager.get(r.from.agent)) return this.bringBack(r).then((a) => a ?? this.startHere(r));
+    return this.startHere(r);
+  }
+
+  startHere(r) {
     const note = `Continue the work a cloud agent did on GitHub Actions for this request: ${r.intent}\nIts branch is agentmgr/cloud-${r.id}${r.pr ? ` and its pull request ${r.pr}` : ''}. Check out that branch (git fetch origin agentmgr/cloud-${r.id}), read what it did, check it, and finish what it left.${r.brief ? `\n\nIts brief:\n${r.brief.slice(0, 4000)}` : ''}`;
     const [a] = this.manager.createMany([note], { project: r.project, name: `cloud-${r.id}` });
     r.continuedBy = a.id;

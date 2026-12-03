@@ -94,6 +94,7 @@
             <button role="menuitem" id="files-btn" data-open-files title="This computer's folders: send it a file from this device (a photo, a document), or fetch one from it (a log, a build)">Files on this computer…</button>
             <button role="menuitem" id="cleanup-btn" title="Close agents idle for a while, and delete old closed ones">Clean up…</button>
             <button role="menuitem" id="alerts-btn" class="local-only" title="Alerts when an agent needs you: a Slack message, or a notification on the phone">Alerts…</button>
+            <button role="menuitem" id="push-btn" title="Notifications on this phone or computer when an agent needs you, encrypted for it alone">Notifications on this device…</button>
             <button role="menuitem" id="remote-btn" class="local-only" title="Open AI Agent Manager from your phone">Remote access…</button>
             <div class="menu-sep"></div>
             <div class="menu-theme"><span>Theme</span><span class="seg" role="radiogroup" aria-label="Theme"><button type="button" data-theme-set="auto" title="Follow this device's setting">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></span></div>
@@ -496,6 +497,10 @@
     <dialog id="issues-dialog" class="issues-dialog" aria-label="Jira issues">
       <div id="issues-body"></div>
     </dialog>
+    <dialog id="push-dialog" class="push-dialog" aria-label="Notifications on this device">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
+      <div id="push-body" class="alerts-body"></div>
+    </dialog>
     <dialog id="search-dialog" class="issues-dialog search-dialog" aria-label="Search agents">
       <div id="search-body"></div>
     </dialog>
@@ -726,7 +731,8 @@
           <label>or bot token <input name="botToken" type="password" autocomplete="off" placeholder="xoxb-…" /></label>
           <label>channel <input name="channel" placeholder="#agents" /></label>
         </div>
-        <p class="hint"><b>Phone:</b> install the <b>ntfy</b> app on it (App Store or Google Play) and subscribe there to the topic below; a tap on a notification opens the agent. Alerts pass through ntfy.sh, a public service, and whoever knows the topic can read them: keep it to yourself, or give a server of your own.</p>
+        <p class="hint"><b>Phone, privately:</b> on the phone, open Agent Manager (on an iPhone, from the home screen) and choose ☰ → <b>Notifications on this device</b>. Each alert is encrypted for that device alone. <span id="alerts-devices"></span></p>
+        <p class="hint"><b>Or through ntfy:</b> install the <b>ntfy</b> app on it (App Store or Google Play) and subscribe there to the topic below; a tap on a notification opens the agent. Alerts pass through ntfy.sh, a public service, and whoever knows the topic can read them: keep it to yourself, or give a server of your own.</p>
         <div class="row">
           <label>Phone topic <input name="phoneTopic" autocomplete="off" spellcheck="false" placeholder="empty: nothing goes to the phone" /></label>
           <label>ntfy server <input name="phoneServer" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh" /></label>
