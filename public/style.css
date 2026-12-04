@@ -2302,6 +2302,8 @@ tr.bug-detail pre { white-space: pre-wrap; max-height: 280px; overflow: auto; pa
 .hunt-team { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .hunt-form { padding: 8px 0; }
 .hunt-form h3 { margin: 0; font-size: 15px; }
+/* A box or a radio stays at its own size, next to its words, also where inputs fill the width (phones). */
+.hunt-form label.check input { width: auto; flex: none; margin: 0; }
 .hunt-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; }
 #bugs-btn.hunting::after { content: ' ●'; color: var(--accent, currentColor); }
 .today-bug .today-label { color: var(--red); }

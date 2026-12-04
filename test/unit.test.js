@@ -4323,6 +4323,113 @@ test('bughunt: fix automatically: serious findings get a fix agent; what holds u
   assert.equal(byTitle('Stale lock').status, 'open', 'not filed: the hunt no longer files');
 });
 
+test('bughunt: write tests: a test writer on its own branch; only tests go out as a draft PR, the bugs they show are listed and filed', async () => {
+  const { BugHunts, testWriterPrompt, hunterPrompt, normalizeFindings, changedPaths, testsProblem, testsPrBody, failedLines } = await import('../src/bughunt.js');
+  // A failed run in brief: the failing lines, not the summary at its end.
+  assert.equal(failedLines("# Error: Cannot find module '/w/test'\nnot ok 1 - test\n# tests 1\n# pass 0\n# fail 1\n# duration_ms 57"), "# Error: Cannot find module '/w/test' · not ok 1 - test");
+  assert.equal(failedLines('compiling\nall good?\nexit 2'), 'compiling · all good? · exit 2');
+  // The instructions: tests only, the failing ones taken out and reported, a report in the file.
+  const prompt = hunterPrompt('/b/FINDINGS.json', { mode: 'tests', path: 'src/pay', focus: 'module', covered: [], testCommand: 'npm test' });
+  assert.equal(prompt, testWriterPrompt('/b/FINDINGS.json', { mode: 'tests', path: 'src/pay', focus: 'module', covered: [], testCommand: 'npm test' }));
+  assert.match(prompt, /folder src\/pay[\s\S]*npm test[\s\S]*Measure coverage first[\s\S]*Don't install packages[\s\S]*edge cases[\s\S]*Change only test files[\s\S]*Don't fix the code\. Take that test out[\s\S]*\/b\/FINDINGS\.json[\s\S]*"coverage"/);
+  assert.doesNotMatch(hunterPrompt('/b/F.json', { path: '', focus: 'module', covered: [] }), /Change only test files/, 'a bug hunt is as before');
+  // The report, cleaned: coverage a percent or null, counts whole numbers.
+  const got = normalizeFindings({ findings: [], tests: { added: [{ file: 'test/pay.test.js', count: '7', covers: 'refunds' }, { count: 3 }], coverage: { command: 'c8 npm test', before: 61.24, after: '140' }, suite: { command: 'npm test', passed: true }, gaps: ['the webhook: needs a live server'] } });
+  assert.deepEqual(got.tests.added, [{ file: 'test/pay.test.js', count: 7, covers: 'refunds' }]);
+  assert.deepEqual(got.tests.coverage, { command: 'c8 npm test', before: 61.2, after: null });
+  assert.equal(normalizeFindings({ findings: [] }).tests, null);
+  // The files a diff changes, new ones too; only tests may go out.
+  const diff = 'diff --git a/test/pay.test.js b/test/pay.test.js\n--- a/test/pay.test.js\n+++ b/test/pay.test.js\n@@ -1 +1,2 @@\n+x\n\ndiff --git a/test/refund.test.js b/test/refund.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/test/refund.test.js\n@@ -0,0 +1 @@\n+y\n';
+  assert.deepEqual(changedPaths(diff), ['test/pay.test.js', 'test/refund.test.js']);
+  assert.equal(testsProblem(got.tests, ['test/pay.test.js', 'pkg/x_test.go', 'tests/test_a.py']), null);
+  assert.match(testsProblem(got.tests, ['test/pay.test.js', 'src/pay.js']), /files that aren't tests: src\/pay\.js/);
+  assert.match(testsProblem(got.tests, []), /no tests/);
+  assert.match(testsProblem({ ...got.tests, suite: { passed: false } }, ['test/a.test.js']), /suite fails/);
+  assert.match(testsPrBody({ path: 'src/pay' }, got.tests, { confidence: 0.8, reason: 'Real checks' }, [{ title: 'Refund of 0 throws', file: 'src/pay.js', line: 9, issueUrl: 'https://github.com/acme/app/issues/4' }], 'npm test'), /`src\/pay`[\s\S]*`test\/pay\.test\.js` \(7\): refunds[\s\S]*61\.2% before, \?% after[\s\S]*Only test files changed[\s\S]*`npm test` passes[\s\S]*Real checks[\s\S]*Refund of 0 throws \(`src\/pay\.js:9`\): https:\/\/github\.com\/acme\/app\/issues\/4[\s\S]*the webhook[\s\S]*Nothing was merged/);
+
+  const agents = new Map();
+  const store = { data: {}, save() {}, list: () => [...agents.values()], get: (id) => agents.get(id) ?? null };
+  const manager = {
+    on() {},
+    off() {},
+    resolveProject: (k) => (k === 'app' ? { key: 'app', repo: 'https://github.com/acme/app.git' } : null),
+    create(o) {
+      const a = { id: `a${agents.size + 1}`, name: o.name, project: o.project, intent: o.intent, hunting: o.hunting, worktree: o.worktree, planReview: o.planReview, designDoc: o.designDoc, desired: 'running', costUsd: 0 };
+      agents.set(a.id, a);
+      return a;
+    },
+    get: (id) => agents.get(id),
+    patch: (id, fields) => Object.assign(agents.get(id), fields),
+    stop: (id) => (agents.get(id).desired = 'stopped'),
+  };
+  const bug = { title: 'Refund of zero throws', why: 'refund(0) throws instead of doing nothing', file: 'src/pay.js', line: 9, kind: 'correctness', severity: 'medium', evidence: { type: 'test', detail: 'TypeError', test: "it('refunds 0')" }, confidence: 0.9 };
+  const reply = { headSha: 'abc1234', covered: ['src/pay'], findings: [bug], tests: { added: [{ file: 'test/pay.test.js', count: 7, covers: 'refunds' }], coverage: { command: 'c8 npm test', before: 61, after: 74 }, suite: { command: 'npm test', passed: true }, gaps: [] } };
+  const calls = [];
+  let changed = diff;
+  const git = {
+    diff: async () => changed,
+    commit: async (id, m) => calls.push(['commit', id, m]),
+    pr: async (id, o) => (calls.push(['pr', id, o.title, o.draft, o.body]), { url: `https://github.com/acme/app/pull/${id.slice(1)}` }),
+    test: async (id, cmd) => (calls.push(['test', id, cmd]), { passed: true, output: 'ok' }),
+    fileIssue: async (project, o) => (calls.push(['issue', project, o.title, o.body]), 'https://github.com/acme/app/issues/4'),
+  };
+  const asked = [];
+  const judge = { ask: async (key, agent, prompt) => (asked.push(key), key.startsWith('tests:') ? (/flaky/.test(prompt) ? { ok: false, confidence: 0.9, reason: 'Depends on timing' } : { ok: true, confidence: 0.8, reason: 'Real checks' }) : { real: true, confidence: 0.9 }) };
+  const hunts = new BugHunts({ manager, store, judge, git, read: () => reply });
+  assert.throws(() => hunts.add({ project: 'app', mode: 'fuzz' }), /The mode is bugs or tests/);
+
+  // Write tests now: the hunt is made (a test writer works alone, the whole module by default) and started.
+  const r = hunts.writeTests({ project: 'app', path: 'src/pay', maxUsd: 4, testCommand: 'npm test', fileIssues: true, team: true });
+  assert.deepEqual([r.hunt.mode, r.hunt.name, r.hunt.focus, r.hunt.team, r.hunt.fileIssues], ['tests', 'tests: app/src/pay', 'module', false, true]);
+  const a = agents.get(r.agent.id);
+  assert.deepEqual([a.intent, a.name, a.worktree, a.planReview, a.designDoc, a.budgetUsd, a.hunting.mode, a.hunting.testCommand, a.hunting.path], ['Write tests: tests: app/src/pay (whole module)', 'tests-app-src-pay', true, false, false, 4, 'tests', 'npm test', 'src/pay']);
+  assert.throws(() => hunts.writeTests({ project: 'app', path: 'src/pay' }), /A hunt is running already/);
+  assert.equal(hunts.hunts.length, 1, 'the same hunt, not a second');
+
+  // Done: the bug its test showed is checked, listed and filed; the tests are run again, judged, and opened as a draft PR.
+  const done = await hunts.ingest(a.id);
+  assert.deepEqual([done.found, done.kept, done.tests.state, done.tests.prUrl], [1, 1, 'pr', 'https://github.com/acme/app/pull/1']);
+  const f = hunts.findings[0];
+  assert.deepEqual([f.title, f.status, f.issueUrl], ['Refund of zero throws', 'filed', 'https://github.com/acme/app/issues/4']);
+  assert.deepEqual(calls.map((c) => c[0]), ['issue', 'test', 'commit', 'pr']);
+  assert.match(calls[0][3], /a test writing hunt[\s\S]*the test above fails/);
+  assert.deepEqual(calls[2].slice(2), ['Tests: app/src/pay']);
+  assert.equal(calls[3][3], true, 'a draft');
+  assert.match(calls[3][4], /61% before, 74% after[\s\S]*Refund of zero throws[\s\S]*issues\/4/);
+  assert.deepEqual(asked, [`hunt:${f.id}`, `tests:${r.hunt.id}:${a.id}`]);
+  const run = hunts.view(hunts.hunts[0]).last;
+  assert.deepEqual([run.mode, run.tests.files, run.tests.added, run.tests.bugs, run.tests.coverage.after], ['tests', 2, 7, 1, 74]);
+  assert.equal(a.desired, 'stopped');
+  assert.equal((await hunts.ingest(a.id)), null, 'once');
+
+  // The same bug told in other words, near the same line, by a later run: not listed or filed again.
+  reply.findings = [{ ...bug, title: 'Refunding nothing throws a TypeError', line: 10 }, { ...bug, title: 'Negative refunds are accepted', line: 30 }];
+  const again = await hunts.ingest(hunts.writeTests({ project: 'app', path: 'src/pay' }).agent.id);
+  assert.deepEqual([again.found, again.kept], [1, 1]);
+  assert.deepEqual(hunts.findings.map((x) => x.title), ['Negative refunds are accepted', 'Refund of zero throws']);
+  assert.equal(calls.filter((c) => c[0] === 'issue').length, 2);
+  reply.findings = [bug];
+
+  // Next run: it changed the code, so nothing goes out and the reason is kept; nothing is filed twice.
+  changed = `${diff}diff --git a/src/pay.js b/src/pay.js\n--- a/src/pay.js\n+++ b/src/pay.js\n@@ -9 +9 @@\n-x\n+y\n`;
+  const r2 = hunts.writeTests({ project: 'app', path: 'src/pay' });
+  assert.equal(r2.hunt.id, r.hunt.id);
+  const d2 = await hunts.ingest(r2.agent.id);
+  assert.deepEqual([d2.found, d2.tests.state], [0, 'failed']);
+  assert.match(d2.tests.reason, /files that aren't tests: src\/pay\.js/);
+  assert.equal(calls.filter((c) => c[0] === 'pr').length, 2, 'the run before opened one; this one none');
+  // The judge finds the tests flaky: not out either.
+  changed = `${diff}+setTimeout flaky\n`;
+  const r3 = hunts.writeTests({ project: 'app', path: 'src/pay' });
+  assert.match((await hunts.ingest(r3.agent.id)).tests.reason, /judge didn't accept the tests: Depends on timing/);
+  // A plain bug hunt is as before: no tests, no pull request.
+  const plain = hunts.add({ project: 'app' });
+  const r4 = hunts.run(plain.id);
+  reply.findings = [];
+  assert.deepEqual(await hunts.ingest(r4.agent.id), { found: 0, kept: 0 });
+  assert.equal(agents.get(r4.agent.id).worktree, undefined);
+});
+
 test('today: answering agents from the list, shipping finished work, and questions for you', () => {
   const now = new Date('2026-11-09T10:00:00');
   const items = todayItems({
