@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.109.1 (2026-12-04)
+
+- **DOMPurify 3.5.1**, which cleans the markdown the app shows, for two advisories about its `SAFE_FOR_TEMPLATES` option. Agent Manager doesn't use that option, so it wasn't open to them; the version is now required all the same.
+- **Tests:** the check that a daemon stuck shutting down exits at its limit sometimes failed on a busy CI runner. The shutdown could be asked before the stand-in agent had started listening for the hangup, so it closed at once and there was nothing to be stuck on. The test now waits for the agent to start, watches from the moment the shutdown is asked, and the limit is 4 s, under the agent's 5 s kill, so only the limit can end it. It passed 16 times out of 16 with four copies running at once on a loaded computer.
+
 ## 1.109.0 (2026-12-03)
 
 - **🧪 Write tests.** A button in **Bugs** and on the **Hunts** tab (`agentmgr write-tests <project> [folder] [--changes] [-c "npm test"] [--file-bugs] [--max-usd 5]`) starts an agent on its own branch that measures coverage when the project can without installing anything, finds what the tests leave out (code no test reaches, edge cases, error paths) and writes tests in the project's own framework and style. It changes only test files. A new test that fails because the code is wrong is not fixed: it is taken out and the bug is listed in **Bugs** with the test as evidence, checked by the AI judge, with **Fix** and **File it** as for any bug; with **File the bugs its tests show** ticked, each confirmed one is filed as a GitHub issue. The tests go out as a draft pull request only when nothing but tests changed, the suite passes with the project's test command, and the judge finds them real; otherwise the Hunts list says why, naming the failing lines. It is a hunt mode, so it runs by hand or every night, within its cost limit. In a real trial on a small repo it wrote 27 tests, took coverage from 75.9% to 100% and its tests showed the bug planted in it.
