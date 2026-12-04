@@ -11,14 +11,23 @@
 // changes are committed to its branch and pushed, its session is closed, and a run starts from that
 // branch, told the request, the brief so far and the end of the conversation. Continue here then
 // brings the run's commits back into the same agent and resumes it.
+//
+// On the runner, the project's dependencies are installed before the agent starts, from a cache
+// kept between runs, and the agent checks pages it changed in a headless Chrome (`agentmgr look
+// --out`). Its screenshots come back with the run, and with Continue here they join the agent's own.
+// A workflow file from an older version is offered an update, in a pull request like the setup.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { paths } from './config.js';
 import { parseBrief } from './brief.js';
+import { MAX_LOOKS } from './look.js';
 
 export const WORKFLOW = '.github/workflows/agentmgr-cloud.yml';
+export const WORKFLOW_VERSION = 2;
+/** The version a workflow file says it is (files from before versions are 1). */
+export const workflowVersion = (text) => Number(/^# agentmgr-cloud-workflow: (\d+)/m.exec(String(text ?? ''))?.[1] ?? 1);
 const POLL_MS = 30_000;
 const err = (status, message) => Object.assign(new Error(message), { status });
 
@@ -31,6 +40,7 @@ export function githubSlug(url) {
 // The workflow: inputs reach the shell only through env (never pasted into a script), the
 // agent's notes stay out of the commit, and the pull request is opened with the run's own token.
 export const workflowYaml = () => `# Added by AI Agent Manager: cloud runs (an agent on GitHub Actions). Started from Agent Manager.
+# agentmgr-cloud-workflow: ${WORKFLOW_VERSION}
 name: Agent Manager cloud agent
 run-name: "agentmgr \${{ inputs.run_id }}"
 on:
@@ -55,6 +65,8 @@ jobs:
     env:
       RUN_ID: \${{ inputs.run_id }}
       INTENT: \${{ inputs.intent }}
+      # Chrome's sandbox is not allowed on Ubuntu 24.04 runners; the pages opened are the agent's own.
+      AGENTMGR_BROWSER_NO_SANDBOX: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,8 +75,39 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code
+      # Downloads kept between runs (packages, not built folders): a run starts ready sooner.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/pip
+            ~/.cache/yarn
+            ~/.local/share/pnpm/store
+            ~/go/pkg/mod
+          key: agentmgr-\${{ runner.os }}-\${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/requirements*.txt', '**/go.sum') }}
+          restore-keys: agentmgr-\${{ runner.os }}-
+      - name: Install Claude Code and the screenshot tool
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          npm install -g --ignore-scripts ai-agentmanager
+      - name: Install the project's dependencies
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/agentmgr"
+          START=$(date +%s)
+          CODE=0
+          {
+            if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || CODE=1
+            elif [ -f pnpm-lock.yaml ]; then { corepack enable && pnpm install --frozen-lockfile; } || CODE=1
+            elif [ -f yarn.lock ]; then { corepack enable && yarn install; } || CODE=1
+            elif [ -f package.json ]; then npm install --no-audit --no-fund || CODE=1
+            fi
+            if [ -f requirements.txt ]; then pip install -r requirements.txt || CODE=1; fi
+            if [ -f go.mod ]; then go mod download || CODE=1; fi
+          } > "$RUNNER_TEMP/agentmgr/install.txt" 2>&1
+          echo "exit $CODE in $(( $(date +%s) - START )) s" >> "$RUNNER_TEMP/agentmgr/install.txt"
+          exit $CODE
       - name: Run the agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -74,7 +117,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/agentmgr"
           PROMPT="$INTENT
 
-          You are running unattended on a GitHub Actions runner for AI Agent Manager: nobody can answer questions, so decide reasonably and say what you assumed. Work in this repository, run its tests or build to check your work, and do not commit, push or open a pull request yourself (that is done after you). Before you stop, write $RUNNER_TEMP/agentmgr/BRIEF.md with these sections: ## Problem, ## Solution, ## Checks (one '- [x]' or '- [ ]' line per check you ran), ## Results (a line 'Outcome: done', 'Outcome: partial' or 'Outcome: blocked', then '- Delivered: ...' lines and '- Not done: ...' lines)."
+          You are running unattended on a GitHub Actions runner for AI Agent Manager: nobody can answer questions, so decide reasonably and say what you assumed. Work in this repository, run its tests or build to check your work, and do not commit, push or open a pull request yourself (that is done after you). The project's dependencies were installed before you started; how that went is at the end of $RUNNER_TEMP/agentmgr/install.txt. When your change affects what a person sees in a browser, check it in a real browser: start the app and run \\\`agentmgr look <url> --out $RUNNER_TEMP/agentmgr/looks --label <page>\\\` (local addresses only; add --phone for a phone-sized screen, --full for the whole page, and --step click:<selector>, type:<selector>=<text>, key:<key>, wait-for:<selector> or wait:<ms> to get there). Before you change a page, take one with --before and a label, then the same label after. It prints the console errors and failed requests and the screenshot's path: open the image and look at it, and fix what your change broke. The screenshots go to the person with your work; do not commit them. Before you stop, write $RUNNER_TEMP/agentmgr/BRIEF.md with these sections: ## Problem, ## Solution, ## Checks (one '- [x]' or '- [ ]' line per check you ran), ## Results (a line 'Outcome: done', 'Outcome: partial' or 'Outcome: blocked', then '- Delivered: ...' lines and '- Not done: ...' lines)."
           set +e
           claude -p "$PROMPT" --permission-mode bypassPermissions --max-turns 200 > "$RUNNER_TEMP/agentmgr/log.txt" 2>&1
           echo "claude exit $?" >> "$RUNNER_TEMP/agentmgr/log.txt"
@@ -149,13 +192,46 @@ export class Cloud {
     return p;
   }
 
-  /** Whether the workflow is on the default branch (runs can start) and the secret is set. */
+  /**
+   * Whether the workflow is on the default branch (runs can start) and the secret is set; and
+   * whether the workflow is from an older version (`outdated`: runs work, without what came since).
+   */
   async status(ref, entry = this.project(ref)) {
     const slug = await this.slugOf(entry);
-    const has = await this.run(this.gh, ['api', `repos/${slug}/contents/${WORKFLOW}`, '--jq', '.sha'], {}).then(() => true, () => false);
+    const content = await this.run(this.gh, ['api', `repos/${slug}/contents/${WORKFLOW}`, '--jq', '.content'], {}).then(String, () => null);
+    const has = content !== null;
+    const version = has ? workflowVersion(Buffer.from(content.replace(/\s+/g, ''), 'base64').toString('utf8')) : null;
     const secret = await this.run(this.gh, ['secret', 'list', '-R', slug, '--json', 'name', '--jq', '.[].name'], {}).then((o) => String(o).split('\n').includes('CLAUDE_CODE_OAUTH_TOKEN'), () => null);
-    const s = { slug, workflow: has, secret, setupPr: this.data.setups[slug]?.pr ?? null };
+    const s = { slug, workflow: has, secret, setupPr: this.data.setups[slug]?.pr ?? null, version, outdated: has && version < WORKFLOW_VERSION, updatePr: (has && version < WORKFLOW_VERSION && this.data.setups[slug]?.updatePr) || null };
     return { ...s, ready: Boolean(has && secret !== false) };
+  }
+
+  /** The workflow's file on a new branch of the default one, through the API; → the pull request. */
+  async proposeWorkflow(slug, branch, { message, title, body, sha = null }) {
+    const base = String(await this.run(this.gh, ['api', `repos/${slug}`, '--jq', '.default_branch'], {})).trim();
+    const head = String(await this.run(this.gh, ['api', `repos/${slug}/git/ref/heads/${base}`, '--jq', '.object.sha'], {})).trim();
+    await this.run(this.gh, ['api', '-X', 'POST', `repos/${slug}/git/refs`, '-f', `ref=refs/heads/${branch}`, '-f', `sha=${head}`], {}).catch(() => {});
+    await this.run(this.gh, ['api', '-X', 'PUT', `repos/${slug}/contents/${WORKFLOW}`, '-f', `message=${message}`, '-f', `content=${Buffer.from(workflowYaml()).toString('base64')}`, '-f', `branch=${branch}`, ...(sha ? ['-f', `sha=${sha}`] : [])], {});
+    return String(await this.run(this.gh, ['pr', 'create', '-R', slug, '--head', branch, '--base', base, '--title', title, '--body', body], {})).trim().split('\n').pop();
+  }
+
+  /** The person's Update: an older workflow file replaced by this version's, in a pull request to merge. */
+  async update(ref) {
+    const entry = this.project(ref);
+    const st = await this.status(ref, entry);
+    if (!st.workflow) throw err(409, 'Set up cloud runs for this project first');
+    if (!st.outdated) return st;
+    const sha = String(await this.run(this.gh, ['api', `repos/${st.slug}/contents/${WORKFLOW}`, '--jq', '.sha'], {})).trim();
+    const pr = await this.proposeWorkflow(st.slug, `agentmgr/update-cloud-workflow-${WORKFLOW_VERSION}`, {
+      sha,
+      message: 'Update the Agent Manager cloud agent workflow',
+      title: 'Update the Agent Manager cloud agent workflow',
+      body: "Cloud runs start sooner and check pages in a browser: the project's dependencies are installed before the agent starts, from a cache kept between runs (packages only), and the agent takes screenshots of pages it changed with a headless Chrome (`agentmgr look --out`), which come back to Agent Manager with the run. Still workflow_dispatch only: nothing runs until a run is started.",
+    });
+    this.data.setups[st.slug] = { ...this.data.setups[st.slug], updatePr: pr };
+    this.save();
+    this.log(`cloud: update pull request for ${st.slug}: ${pr}`);
+    return { ...st, updatePr: pr };
   }
 
   /**
@@ -170,12 +246,11 @@ export class Cloud {
     await this.run(this.gh, ['secret', 'set', 'CLAUDE_CODE_OAUTH_TOKEN', '-R', slug], { input: token }); // on stdin, never on a command line
     const st = await this.status(ref);
     if (st.workflow) return { ...st, secretSet: true };
-    const base = String(await this.run(this.gh, ['api', `repos/${slug}`, '--jq', '.default_branch'], {})).trim();
-    const sha = String(await this.run(this.gh, ['api', `repos/${slug}/git/ref/heads/${base}`, '--jq', '.object.sha'], {})).trim();
-    const branch = 'agentmgr/add-cloud-workflow';
-    await this.run(this.gh, ['api', '-X', 'POST', `repos/${slug}/git/refs`, '-f', `ref=refs/heads/${branch}`, '-f', `sha=${sha}`], {}).catch(() => {});
-    await this.run(this.gh, ['api', '-X', 'PUT', `repos/${slug}/contents/${WORKFLOW}`, '-f', 'message=Add the Agent Manager cloud agent workflow', '-f', `content=${Buffer.from(workflowYaml()).toString('base64')}`, '-f', `branch=${branch}`], {});
-    const pr = String(await this.run(this.gh, ['pr', 'create', '-R', slug, '--head', branch, '--base', base, '--title', 'Add the Agent Manager cloud agent workflow', '--body', 'Lets AI Agent Manager start agents on GitHub Actions (workflow_dispatch only: nothing runs until a run is started). The Claude token is the repository secret CLAUDE_CODE_OAUTH_TOKEN. Merge it to turn cloud runs on.'], {})).trim().split('\n').pop();
+    const pr = await this.proposeWorkflow(slug, 'agentmgr/add-cloud-workflow', {
+      message: 'Add the Agent Manager cloud agent workflow',
+      title: 'Add the Agent Manager cloud agent workflow',
+      body: 'Lets AI Agent Manager start agents on GitHub Actions (workflow_dispatch only: nothing runs until a run is started). The Claude token is the repository secret CLAUDE_CODE_OAUTH_TOKEN. Merge it to turn cloud runs on.',
+    });
     this.data.setups[slug] = { pr, at: new Date().toISOString() };
     this.save();
     this.log(`cloud: setup pull request for ${slug}: ${pr}`);
@@ -225,6 +300,8 @@ export class Cloud {
       r.outcome = brief ? parseBrief(brief).results?.outcome ?? null : null;
       r.result = (read('result.txt') ?? '').trim().slice(0, 500) || null;
       r.logTail = (read('log.txt') ?? '').trim().split('\n').slice(-20).join('\n').slice(-3000) || null;
+      r.install = (read('install.txt') ?? '').trim().split('\n').pop()?.slice(0, 200) || null;
+      r.looks = this.keepLooks(r.id, path.join(dir, 'looks'));
     } catch (e) {
       r.result = `The run's notes could not be downloaded: ${e.message}`;
     } finally {
@@ -236,6 +313,53 @@ export class Cloud {
     r.endedAt = new Date().toISOString();
     this.log(`cloud: ${r.id} ${r.status}${r.pr ? `: ${r.pr}` : ''}`);
     this.notify(r);
+  }
+
+  /** Where a run's screenshots are kept here. */
+  looksDir(id) {
+    return path.join(path.dirname(this.file), 'cloud-looks', id);
+  }
+
+  /**
+   * The screenshots a run took (`agentmgr look --out` on the runner), copied from its artifact:
+   * only PNGs named as look names them, with their entries' fields checked (the runner wrote them).
+   */
+  keepLooks(id, from) {
+    let list = [];
+    try {
+      list = JSON.parse(fs.readFileSync(path.join(from, 'looks.json'), 'utf8'));
+    } catch {
+      return [];
+    }
+    const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
+    const issues = (v) => (Array.isArray(v) ? v.slice(0, 30).map((x) => ({ type: str(x?.type, 40), text: str(x?.text, 400), url: str(x?.url, 300), status: typeof x?.status === 'number' ? x.status : str(x?.status, 80) })) : []);
+    const dir = this.looksDir(id);
+    const kept = [];
+    for (const e of (Array.isArray(list) ? list : []).slice(-MAX_LOOKS)) {
+      const file = str(e?.file, 120);
+      if (!file || !/^[\w.-]+\.png$/.test(file) || !fs.existsSync(path.join(from, file))) continue;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.join(from, file), path.join(dir, file));
+      kept.push({ n: kept.length + 1, at: str(e.at, 40), url: str(e.url, 300), asked: str(e.asked, 300), label: str(e.label, 80), before: e.before === true, phone: e.phone === true, device: null, title: str(e.title, 200), status: typeof e.status === 'number' ? e.status : null, errors: issues(e.errors), failed: issues(e.failed), stepError: str(e.stepError, 300), steps: Number(e.steps) || 0, file, ms: Number(e.ms) || 0, cloud: id });
+    }
+    return kept;
+  }
+
+  /** A run's screenshot file here, or a 404. */
+  lookFile(id, name) {
+    const r = this.data.runs.find((x) => x.id === id);
+    if (!r || !/^[\w.-]+\.png$/.test(name) || !(r.looks ?? []).some((l) => l.file === name)) throw err(404, 'No such screenshot');
+    return path.join(this.looksDir(id), name);
+  }
+
+  /** The run's screenshots join the agent's own (Proof, the scorecard), told apart as from the cloud. */
+  giveLooks(r, agentId) {
+    if (!r.looks?.length) return;
+    try {
+      this.manager.looks?.adopt(agentId, this.looksDir(r.id), r.looks);
+    } catch (e) {
+      this.log(`cloud: ${r.id}'s screenshots weren't added to the agent: ${e.message}`);
+    }
   }
 
   /** Seen in the inbox: no longer shown there. */
@@ -315,6 +439,7 @@ export class Cloud {
     this.manager.patch(a.id, { cloud: null });
     r.continuedBy = a.id;
     this.save();
+    this.giveLooks(r, a.id);
     this.manager.tell(a.id, `You're back on the person's computer. While it was off, a cloud agent on GitHub Actions went on with this work (run ${r.id}, ${r.status}${r.outcome ? `, outcome ${r.outcome}` : ''}): ${got}.${r.pr ? ` It opened the pull request ${r.pr} from ${cloudBranch}; push to your own branch as usual, and when you open yours, close that one as replaced.` : ''}${r.brief ? `\n\nIts brief:\n${r.brief.slice(0, 4000)}` : ''}\n\nCheck what it did, then finish what is left.`, { source: 'app' });
     return this.manager.get(a.id);
   }
@@ -334,6 +459,7 @@ export class Cloud {
     const [a] = this.manager.createMany([note], { project: r.project, name: `cloud-${r.id}` });
     r.continuedBy = a.id;
     this.save();
+    this.giveLooks(r, a.id);
     return a;
   }
 }

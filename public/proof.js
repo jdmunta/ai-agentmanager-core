@@ -78,7 +78,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
       const k = l.label || l.url;
       pages.set(k, { ...(pages.get(k) ?? {}), [l.before ? 'before' : 'after']: l });
     }
-    const img = (l, word) => `<figure><a href="/api/agents/${esc(id)}/looks/${esc(l.file)}" target="_blank" rel="noopener"><img src="/api/agents/${esc(id)}/looks/${esc(l.file)}" alt="${esc(word)}: ${esc(l.title || l.url)}" loading="lazy"></a><figcaption>${esc(word)} · ${esc(ago(l.at))}${l.phone ? ' · phone' : ''}</figcaption></figure>`;
+    const img = (l, word) => `<figure><a href="/api/agents/${esc(id)}/looks/${esc(l.file)}" target="_blank" rel="noopener"><img src="/api/agents/${esc(id)}/looks/${esc(l.file)}" alt="${esc(word)}: ${esc(l.title || l.url)}" loading="lazy"></a><figcaption>${esc(word)} · ${esc(ago(l.at))}${l.phone ? ' · phone' : ''}${l.cloud ? ' · in the cloud' : ''}</figcaption></figure>`;
     const page = ([label, { before, after }]) => {
       const last = after ?? before;
       const bad = last.errors.length || last.failed.length || last.stepError || (last.status ?? 200) >= 400;
@@ -91,7 +91,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
       </li>`;
     };
     return `<h3 class="breaks-head look-head">In a browser</h3>
-      <p class="hint">The agent opened its own pages in a headless Chrome; Agent Manager took these screenshots and noted the console errors and failed requests, so they are not the agent's word.</p>
+      <p class="hint">The agent opened its own pages in a headless Chrome; Agent Manager took these screenshots and noted the console errors and failed requests, so they are not the agent's word.${v.list.some((l) => l.cloud) ? " Those marked <b>in the cloud</b> were taken on a cloud run's machine by the same tool, where the agent also worked, so trust them a little less." : ''}</p>
       <ul class="look-list">${[...pages].map(page).join('')}</ul>
       ${v.pr ? `<p class="hint">Added to <a href="${esc(v.pr.url)}" target="_blank" rel="noopener">the pull request</a> ${esc(ago(v.pr.at))}.</p>` : ''}
       ${v.canPr ? `<div class="breaks-actions"><button type="button" class="small" data-looks="pr" title="Pushes these screenshots to a ref of their own in the repository (not a branch) and comments on the agent's pull request with them">${v.pr ? 'Add them to the pull request again' : 'Add them to the pull request'}</button></div>` : '<p class="hint">Once the agent opens a pull request on GitHub, you can add them to it.</p>'}`;

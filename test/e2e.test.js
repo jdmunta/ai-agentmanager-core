@@ -473,7 +473,7 @@ test('deleting an agent cancels a clone in progress', async () => {
     assert.ok(Date.now() - t0 < 5000, 'delete returns promptly');
     assert.equal((await call('GET', `/agents/${a.id}`)).status, 404);
     assert.ok(!fs.existsSync(await baseFor(url)), 'partial clone removed');
-    assert.ok(!execFileSync('ps', ['-ax', '-o', 'command']).toString().includes(url), 'git process gone');
+    assert.ok(!execFileSync('ps', ['-ax', '-o', 'command'], { maxBuffer: 64 << 20 }).toString().includes(url), 'git process gone');
   } finally {
     sockets.forEach((s) => s.destroy());
     silent.close();
@@ -2347,7 +2347,7 @@ test("kept private: an agent that says part of its design is new has every way o
   assert.deepEqual((await waiting()).map((i) => [i.key, i.from, /may be new: an index keyed by intent/.test(i.title)]), [[`idea:${a.id}`, 'agent', true]]);
 
   // Every way out is held, with why and how to lift it.
-  for (const [route, what] of [['drive', 'Publishing to Google Drive'], ['ship', 'Opening the pull request'], ['announce/publish', 'Publishing the update'], ['announce/slack', 'Posting the update to Slack'], ['scorecard/post', 'Posting the scorecard on the pull request']]) {
+  for (const [route, what] of [['drive', 'Publishing to Google Drive'], ['ship', 'Opening the pull request'], ['announce/publish', 'Publishing the update'], ['announce/slack', 'Posting the update to Slack'], ['scorecard/post', 'Posting the scorecard on the pull request'], ['share/work', 'Sharing the work']]) {
     const r = await call('POST', `/agents/${a.id}/${route}`);
     assert.equal(r.status, 409, `${route}: ${JSON.stringify(r.body)}`);
     assert.match(r.body.error, new RegExp(`^${what} is held: this work is kept private\\.`), route);
@@ -2362,6 +2362,32 @@ test("kept private: an agent that says part of its design is new has every way o
   assert.deepEqual(await waiting(), [], 'decided: no longer waiting');
   const drive = await call('POST', `/agents/${a.id}/drive`);
   assert.ok(!/kept private/.test(drive.body.error ?? ''), 'no longer held for that reason');
+  // Allowed: its work shared read-only, through a stand-in tunnel (never a real Funnel or Cloudflare).
+  const tun = path.join(home, 'fake-cloudflared.sh');
+  fs.writeFileSync(tun, `#!/bin/sh\necho "$@" > "${home}/tunnel-args"\necho 'INF |  https://work-e2e.trycloudflare.com  |' >&2\necho 'INF Registered tunnel connection' >&2\nexec sleep 600\n`, { mode: 0o755 });
+  const envWas = [process.env.AGENTMGR_CLOUDFLARED_BIN, process.env.AGENTMGR_TAILSCALE_BIN];
+  Object.assign(process.env, { AGENTMGR_CLOUDFLARED_BIN: tun, AGENTMGR_TAILSCALE_BIN: path.join(home, 'no-tailscale') });
+  try {
+    assert.equal((await call('POST', `/agents/${a.id}/share/work`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, 'not by an agent');
+    const link = (await call('POST', `/agents/${a.id}/share/work`, { minutes: 30 })).body;
+    assert.equal(link.kind, 'work', JSON.stringify(link));
+    const gate = fs.readFileSync(path.join(home, 'tunnel-args'), 'utf8').trim().split(' ').at(-1);
+    const k = new URL(link.url).searchParams.get('k');
+    const cookie = (await fetch(`${gate}/?k=${k}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+    const html = await (await fetch(`${gate}/`, { headers: { cookie } })).text();
+    assert.match(html, /Add an index/);
+    assert.match(html, /index\.js/, 'its changes');
+    assert.match(html, /an index keyed by intent/, 'its brief');
+    assert.equal((await fetch(`${gate}/api/agents`, { headers: { cookie } })).status, 404, "nothing of Agent Manager's own");
+    // Marked private while the link lasts: the page stops showing it.
+    await call('POST', `/agents/${a.id}/private`, { private: true });
+    assert.equal((await fetch(`${gate}/`, { headers: { cookie } })).status, 503);
+    await call('POST', `/agents/${a.id}/private`, { private: false });
+    assert.deepEqual((await call('DELETE', `/shares/${link.id}`)).body, { stopped: link.id });
+    assert.equal((await fetch(`${gate}/`, { headers: { cookie } }).catch(() => ({ status: 'closed' }))).status, 'closed');
+  } finally {
+    for (const [k, v] of [['AGENTMGR_CLOUDFLARED_BIN', envWas[0]], ['AGENTMGR_TAILSCALE_BIN', envWas[1]]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
   // Back to what was read; and your own mark on work nobody flagged, which the agent is told about.
   assert.equal((await call('POST', `/agents/${a.id}/private`, { private: null })).body.keptPrivate.from, 'agent');
   fs.writeFileSync(path.join(dir, 'BRIEF.md'), 'Status: working\n## Problem\nx\n## Results\nOutcome: in progress\n');

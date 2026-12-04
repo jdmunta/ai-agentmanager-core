@@ -2257,6 +2257,16 @@ export async function main(argv) {
       await daemon();
       const r = await api('GET', `/cloud/status/${encodeURIComponent(sc)}`);
       console.log(`${r.slug}: ${r.ready ? green('ready') : yellow('not ready')}  ${dim(`workflow ${r.workflow ? 'on the default branch' : r.setupPr ? `in ${r.setupPr}` : 'missing'} · token secret ${r.secret === null ? 'unknown' : r.secret ? 'set' : 'missing'}`)}`);
+      if (r.outdated) console.log(yellow(`Its workflow is from an older version: ${r.updatePr ? `merge ${r.updatePr}` : `agentmgr cloud update ${sc}`} so runs install the dependencies first and check pages in a browser.`));
+    });
+  cloudCmd
+    .command('update')
+    .description("Replace an older workflow with this version's, in a pull request to merge: runs install the project's dependencies first and check pages in a browser")
+    .argument('<shortcut>')
+    .action(async (sc) => {
+      await daemon();
+      const r = await api('POST', `/cloud/update/${encodeURIComponent(sc)}`);
+      console.log(r.outdated ? `${green('✓')} merge ${r.updatePr} to use the new workflow on ${r.slug}` : `${green('✓')} ${r.slug}'s workflow is up to date`);
     });
   cloudCmd
     .command('run')
@@ -2287,7 +2297,7 @@ export async function main(argv) {
     .alias('list')
     .action(async () => {
       await daemon();
-      for (const r of await api('GET', '/cloud/runs')) console.log(`${r.id}  ${r.status.padEnd(11)} ${r.slug}  ${r.intent.slice(0, 60)}${r.pr ? `  ${r.pr}` : r.url ? dim(`  ${r.url}`) : ''}`);
+      for (const r of await api('GET', '/cloud/runs')) console.log(`${r.id}  ${r.status.padEnd(11)} ${r.slug}  ${r.intent.slice(0, 60)}${r.pr ? `  ${r.pr}` : r.url ? dim(`  ${r.url}`) : ''}${r.looks?.length ? dim(`  ${r.looks.length} screenshot${r.looks.length === 1 ? '' : 's'}`) : ''}`);
     });
   cloudCmd
     .command('continue')
@@ -2323,6 +2333,7 @@ export async function main(argv) {
     .argument('[port]', 'the port to share (default: the first its session or lane listens on)')
     .option('--for <minutes>', '30, 120, 480 or 1440', '120')
     .option('--stop <id>', 'stop a link')
+    .option('--work', "share the agent's work instead, read-only: its request, brief, conversation and changes on one page")
     .option('--pr', "also post the link on the agent's open pull request (edited to say it ended when it does)")
     .action(async (ref, port, o) => {
       await daemon();
@@ -2330,14 +2341,18 @@ export async function main(argv) {
       if (!ref) {
         const list = await api('GET', '/shares');
         if (!list.length) return console.log(dim('No links.'));
-        for (const l of list) console.log(`${l.id}  ${l.url}  ${dim(`port ${l.port}${l.agentName ? ` · ${l.agentName}` : ''} · until ${new Date(l.until).toLocaleString()}`)}`);
+        for (const l of list) console.log(`${l.id}  ${l.url}  ${dim(`${l.kind === 'work' ? 'the work, read-only' : `port ${l.port}`}${l.agentName ? ` · ${l.agentName}` : ''} · until ${new Date(l.until).toLocaleString()}`)}`);
         return;
       }
       const a = await resolveAgent(ref);
-      const p = port ?? (await api('GET', `/agents/${a.id}/preview`)).listening[0]?.port;
-      if (!p) throw new Error('Nothing of this agent listens on a port yet; give the port');
-      const s = await api('POST', `/agents/${a.id}/share`, { port: Number(p), minutes: Number(o.for) });
-      console.log(`${green('✓')} ${s.url}  ${dim(`→ localhost:${s.port} until ${new Date(s.until).toLocaleString()}; anyone with the link can open it (stop: agentmgr share --stop ${s.id})`)}`);
+      let s;
+      if (o.work) s = await api('POST', `/agents/${a.id}/share/work`, { minutes: Number(o.for) });
+      else {
+        const p = port ?? (await api('GET', `/agents/${a.id}/preview`)).listening[0]?.port;
+        if (!p) throw new Error('Nothing of this agent listens on a port yet; give the port, or share its work with --work');
+        s = await api('POST', `/agents/${a.id}/share`, { port: Number(p), minutes: Number(o.for) });
+      }
+      console.log(`${green('✓')} ${s.url}  ${dim(`→ ${o.work ? 'the work, read-only,' : `localhost:${s.port}`} until ${new Date(s.until).toLocaleString()}; anyone with the link can open it (stop: agentmgr share --stop ${s.id})`)}`);
       if (o.pr) {
         const p2 = await api('POST', `/shares/${s.id}/post`, {});
         console.log(`${green('✓')} posted on ${p2.posted.at(-1)}`);
@@ -2438,14 +2453,25 @@ export async function main(argv) {
     .option('--ios', 'the iOS Simulator that is running, instead of a web page')
     .option('--android', 'the Android emulator or phone that is connected, instead of a web page')
     .option('-a, --agent <agent>', 'which agent (default: the agent this runs in)')
+    .option('--out <dir>', 'keep it in this folder instead, with no Agent Manager running (a cloud run, CI)')
     .action(async (url, o) => {
-      await daemon();
-      const ref = o.agent ?? process.env.AGENTMGR_AGENT_ID;
-      if (!ref) throw new Error('Say which agent with --agent (outside an agent there is no default)');
-      const a = await resolveAgent(ref);
       const device = o.ios ? 'ios' : o.android ? 'android' : null;
       if (!url && !device) throw new Error('Give the address to look at, like http://localhost:3000/');
-      const r = await api('POST', `/agents/${a.id}/look`, { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full), device });
+      const asked = { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full), device };
+      let r;
+      if (o.out) {
+        // On its own: Chrome from browserBin or the usual places; no sandbox where the system forbids it (Ubuntu 24.04 runners).
+        const { lookInto } = await import('./look.js');
+        const config = { browserBin: process.env.AGENTMGR_BROWSER_BIN || undefined, browserNoSandbox: process.env.AGENTMGR_BROWSER_NO_SANDBOX === '1' };
+        const t = await lookInto(path.resolve(o.out), asked, { config });
+        r = { ...t.entry, path: t.path, text: t.text };
+      } else {
+        await daemon();
+        const ref = o.agent ?? process.env.AGENTMGR_AGENT_ID;
+        if (!ref) throw new Error('Say which agent with --agent (outside an agent there is no default), or keep it in a folder with --out');
+        const a = await resolveAgent(ref);
+        r = await api('POST', `/agents/${a.id}/look`, asked);
+      }
       const bad = (r.status ?? 200) >= 400 || r.errors.length || r.failed.length || r.stepError;
       console.log(`${bad ? yellow('!') : green('✓')} ${r.title || '(no title)'}  ${dim(`${r.url}${device ? '' : ` · HTTP ${r.status ?? '?'}`} · ${(r.ms / 1000).toFixed(1)} s`)}`);
       if (r.stepError) console.log(yellow(`Step failed: ${r.stepError}`));

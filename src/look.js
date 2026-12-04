@@ -295,6 +295,39 @@ export function looksMarkdown(list, urlOf) {
 }
 
 /** Each agent's looks: taken, kept with the brief (the last MAX_LOOKS), listed. */
+/** The screenshots kept in `dir`, oldest first (looks.json). */
+export function looksIn(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, 'looks.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Take one and keep it in `dir`: the PNG, and its entry in looks.json (the oldest dropped past
+ * MAX_LOOKS). Used for an agent's looks here, and on its own (`agentmgr look --out`) where there is
+ * no Agent Manager, as on a cloud run's runner. → { entry, list, path, text }
+ */
+export async function lookInto(dir, { url, steps = [], label = '', before = false, phone = false, full = false, device = null } = {}, { take = lookAt, takeDevice = deviceLook, config = {} } = {}) {
+  if (device && !['ios', 'android'].includes(device)) throw err(400, 'The device is ios or android');
+  const href = device ? String(url ?? '').trim().slice(0, 300) : localUrl(url);
+  const parsed = (Array.isArray(steps) ? steps : [steps]).filter(Boolean).map(parseStep);
+  if (parsed.length > MAX_STEPS) throw err(400, `At most ${MAX_STEPS} steps`);
+  const r = device ? await takeDevice({ device, target: href, steps: parsed, config }) : await take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), config });
+  fs.mkdirSync(dir, { recursive: true });
+  const list = looksIn(dir);
+  const n = (list.at(-1)?.n ?? 0) + 1;
+  const name = slug(label) || (device ? device : slug(new URL(href).pathname)) || 'page';
+  const file = `${n}-${name}${before ? '-before' : ''}${phone ? '-phone' : ''}${device ? `-${device}` : ''}.png`;
+  fs.writeFileSync(path.join(dir, file), r.png);
+  const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: String(label || '').slice(0, 80) || null, before: Boolean(before), phone: Boolean(phone || device), device: device || null, title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file, ms: r.ms };
+  const kept = [...list, entry];
+  for (const old of kept.splice(0, Math.max(0, kept.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
+  fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(kept, null, 1));
+  return { entry, list: kept, path: path.join(dir, file), text: r.text };
+}
+
 export class Looks {
   constructor({ manager, config = {}, take = lookAt, takeDevice = deviceLook, log = () => {} } = {}) {
     this.manager = manager;
@@ -310,11 +343,7 @@ export class Looks {
   }
 
   list(agentId) {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir(agentId), 'looks.json'), 'utf8'));
-    } catch {
-      return [];
-    }
+    return looksIn(this.dir(agentId));
   }
 
   file(agentId, name) {
@@ -322,6 +351,26 @@ export class Looks {
     const p = path.join(this.dir(agentId), name);
     if (!fs.existsSync(p)) throw err(404, 'No such screenshot');
     return p;
+  }
+
+  /** Screenshots taken elsewhere (a cloud run's: `entries` as in looks.json, files in `from`) added after this agent's own. */
+  adopt(agentId, from, entries) {
+    const agent = this.manager.mustGet(agentId);
+    const dir = this.dir(agent.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const list = this.list(agent.id);
+    let n = list.at(-1)?.n ?? 0;
+    for (const e of entries) {
+      if (!/^[\w.-]+\.png$/.test(e.file ?? '') || !fs.existsSync(path.join(from, e.file))) continue;
+      n++;
+      const file = `${n}-${e.file.replace(/^\d+-/, '')}`;
+      fs.copyFileSync(path.join(from, e.file), path.join(dir, file));
+      list.push({ ...e, n, file });
+    }
+    for (const old of list.splice(0, Math.max(0, list.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
+    fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(list, null, 1));
+    this.manager.patch(agent.id, { looks: lookSummary(list) });
+    return list;
   }
 
   /**
@@ -363,27 +412,12 @@ export class Looks {
   /** Take one: { url, steps: ["click:…"], label, before, phone, full }. */
   async look(agentId, { url, steps = [], label = '', before = false, phone = false, full = false, device = null } = {}) {
     const agent = this.manager.mustGet(agentId);
-    if (device && !['ios', 'android'].includes(device)) throw err(400, 'The device is ios or android');
-    const href = device ? String(url ?? '').trim().slice(0, 300) : localUrl(url);
-    const parsed = (Array.isArray(steps) ? steps : [steps]).filter(Boolean).map(parseStep);
-    if (parsed.length > MAX_STEPS) throw err(400, `At most ${MAX_STEPS} steps`);
     if (this.busy.has(agent.id)) throw err(409, 'Already looking at a page for this agent; wait for it');
     this.busy.add(agent.id);
     try {
-      const r = device ? await this.takeDevice({ device, target: href, steps: parsed, config: this.config }) : await this.take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), config: this.config });
-      const dir = this.dir(agent.id);
-      fs.mkdirSync(dir, { recursive: true });
-      const list = this.list(agent.id);
-      const n = (list.at(-1)?.n ?? 0) + 1;
-      const name = slug(label) || (device ? device : slug(new URL(href).pathname)) || 'page';
-      const file = `${n}-${name}${before ? '-before' : ''}${phone ? '-phone' : ''}${device ? `-${device}` : ''}.png`;
-      fs.writeFileSync(path.join(dir, file), r.png);
-      const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: String(label || '').slice(0, 80) || null, before: Boolean(before), phone: Boolean(phone || device), device: device || null, title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file, ms: r.ms };
-      const kept = [...list, entry];
-      for (const old of kept.splice(0, Math.max(0, kept.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
-      fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(kept, null, 1));
-      this.manager.patch(agent.id, { looks: lookSummary(kept) });
-      return { ...entry, path: path.join(dir, file), text: r.text };
+      const r = await lookInto(this.dir(agent.id), { url, steps, label, before, phone, full, device }, { take: this.take, takeDevice: this.takeDevice, config: this.config });
+      this.manager.patch(agent.id, { looks: lookSummary(r.list) });
+      return { ...r.entry, path: r.path, text: r.text };
     } finally {
       this.busy.delete(agent.id);
     }
