@@ -1903,7 +1903,9 @@ test('Your time in Results: a click of yours is counted, a script\'s is not; the
   await js(`document.querySelector('#spend-btn').click()`);
   await until(`document.querySelector('#spend-dialog').open && document.querySelector('#yourtime-body').textContent`, 'Results, open');
   assert.equal((await api('GET', '/your-time?days=7')).total.you, before);
-  await js(`document.querySelector('#spend-dialog').close()`);
+  // Emptied, so what is waited for below is the answer to the clicked opening (asked as your click),
+  // not what the first opening left.
+  await js(`document.querySelector('#spend-dialog').close(); document.querySelector('#yourtime-body').textContent = ''`);
   // Opened by your click.
   await send('Runtime.evaluate', { expression: `document.querySelector('#spend-btn').click()`, userGesture: true });
   await until(`document.querySelector('#spend-dialog').open && /your time/.test(document.querySelector('#yourtime-body').textContent)`, 'Your time, filled');
