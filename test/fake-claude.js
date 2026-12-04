@@ -6,6 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { transcriptPath } from '../src/tracker.js';
 
+// FAKE_CLAUDE_HUP_DELAY_MS: take that long to close, like a busy session. Set first, so
+// a hangup that comes as soon as it is logged as started is met by it.
+process.on('SIGHUP', () => setTimeout(() => process.exit(0), Number(process.env.FAKE_CLAUDE_HUP_DELAY_MS) || 0));
+
 const args = process.argv.slice(2);
 if (args.includes('--desktop')) {
   // Hand-off to the Claude desktop app: recorded; FAKE_DESKTOP_FAIL makes it refuse like Claude Code does.
@@ -584,5 +588,3 @@ process.stdin.on('data', (d) => {
   }
   process.stdout.write(`echo:${s}`);
 });
-// FAKE_CLAUDE_HUP_DELAY_MS: take that long to close, like a busy session.
-process.on('SIGHUP', () => setTimeout(() => process.exit(0), Number(process.env.FAKE_CLAUDE_HUP_DELAY_MS) || 0));

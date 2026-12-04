@@ -6958,13 +6958,13 @@ test('a daemon stuck shutting down is gone within its time limit, says what it i
   const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-stuck-'));
   const port2 = await freePort();
   fs.writeFileSync(path.join(h2, 'config.json'), JSON.stringify({ claudeBin: process.execPath, claudeArgs: [path.join(here, 'fake-claude.js')], judge: { enabled: false }, cleanup: { strategy: 'off' } }));
-  // The agent takes 20 s to close after a hangup (it is killed after 5); the shutdown's limit is 2.5 s,
-  // long enough for a busy CI runner to see it closing before it is gone.
-  const env = { ...process.env, AGENTMGR_HOME: h2, AGENTMGR_PORT: String(port2), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', CLAUDE_CONFIG_DIR: path.join(h2, 'claude'), FAKE_CLAUDE_LOG: path.join(h2, 'fake.log'), FAKE_CLAUDE_HUP_DELAY_MS: '20000', AGENTMGR_SHUTDOWN_CAP_MS: '2500', AGENTMGR_SERVICE_LABEL: `com.agentmgr.test-${process.pid}` };
+  // The agent takes 20 s to close after a hangup (it is killed after 5); the shutdown's limit is 4 s,
+  // under the kill, so only the limit can end it, and long enough for a busy CI runner to see it closing.
+  const env = { ...process.env, AGENTMGR_HOME: h2, AGENTMGR_PORT: String(port2), AGENTMGR_REMOTE: '0', AGENTMGR_PLUGINS: '', CLAUDE_CONFIG_DIR: path.join(h2, 'claude'), FAKE_CLAUDE_LOG: path.join(h2, 'fake.log'), FAKE_CLAUDE_HUP_DELAY_MS: '20000', AGENTMGR_SHUTDOWN_CAP_MS: '4000', AGENTMGR_SERVICE_LABEL: `com.agentmgr.test-${process.pid}` };
   const bin = path.join(here, '..', 'bin', 'agentmgr.js');
   const get = async (route) => {
     try {
-      return await (await fetch(`http://127.0.0.1:${port2}/api${route}`)).json();
+      return await (await fetch(`http://127.0.0.1:${port2}/api${route}`, { signal: AbortSignal.timeout(1000) })).json();
     } catch {
       return null;
     }
@@ -6988,17 +6988,30 @@ test('a daemon stuck shutting down is gone within its time limit, says what it i
     fs.mkdirSync(dir);
     const made = await fetch(`http://127.0.0.1:${port2}/api/agents`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1' }, body: JSON.stringify({ intent: 'Never closes in time', dir }) }).then((r) => r.json());
     await waitFor(async () => (await get(`/agents/${made[0].id}`))?.runtime?.running, 15000, 'agent running');
-    await fetch(`http://127.0.0.1:${port2}/api/shutdown`, { method: 'POST', headers: { 'x-agentmgr': '1' } });
-    const during = await waitFor(async () => {
-      const x = await get('/health');
-      return x?.closing ? x : null;
-    }, 5000, 'closing');
-    assert.equal(during.closingStep, 'closing agents');
-    assert.equal((await get('/about'))?.closing, 'closing agents', 'the update page can say it');
+    // Asked only once the agent has started, so its slow close is what the shutdown meets (a hangup
+    // before then, on a busy runner, ends it at once and there is nothing to be stuck on).
+    await waitFor(() => fs.existsSync(env.FAKE_CLAUDE_LOG) && fs.readFileSync(env.FAKE_CLAUDE_LOG, 'utf8').includes('"lane"'), 15000, 'the agent started');
+    // Watched from the moment it is asked, with no gap, until it is gone.
+    let during = null;
+    let aboutDuring = null;
+    const watching = (async () => {
+      while (alive(h.pid) && !(during?.closingStep === 'closing agents' && aboutDuring)) {
+        const x = await get('/health');
+        if (x?.closing && x.closingStep === 'closing agents') {
+          during = x;
+          aboutDuring = (await get('/about'))?.closing ?? aboutDuring;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    })();
     const started = Date.now();
-    await waitFor(() => !alive(h.pid), 6000, 'the stuck daemon exited at its limit');
-    assert.ok(Date.now() - started < 4000, 'well before the agent would have closed');
-    assert.match(out, /shutdown stuck closing agents after \d+ s; saving and exiting/);
+    await fetch(`http://127.0.0.1:${port2}/api/shutdown`, { method: 'POST', headers: { 'x-agentmgr': '1' } });
+    await waitFor(() => !alive(h.pid), 10000, 'the stuck daemon exited at its limit');
+    await watching;
+    assert.ok(Date.now() - started < 15000, 'well before the agent would have closed');
+    assert.equal(during?.closingStep, 'closing agents', `it said what it was stuck on; it printed:\n${out}`);
+    assert.equal(aboutDuring, 'closing agents', 'the update page can say it');
+    assert.match(out, /shutdown stuck closing agents after \d+ s; saving and exiting/, 'its limit ended it');
     assert.ok(!fs.existsSync(path.join(h2, 'daemon.pid')), 'its pid file removed');
 
     // Started again, the agent resumes: it was saved as one to resume.
