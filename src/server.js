@@ -2330,6 +2330,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.put('/hunts/:id', wrap((req) => hunts.update(req.params.id, req.body ?? {})));
   api.delete('/hunts/:id', wrap((req) => hunts.remove(req.params.id)));
   api.post('/hunts/:id/run', wrap((req) => hunts.run(req.params.id)));
+  // Write tests now (Bugs → 🧪 Write tests, agentmgr write-tests): the project's test writing hunt, started.
+  api.post('/hunts/tests', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Writing tests at a cost, and filing what they find, is asked by the person, not by an agent');
+    return hunts.writeTests(req.body ?? {});
+  }));
   api.post('/findings/set', wrap((req) => hunts.set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [], req.body?.status, { until: req.body?.until ?? null })));
   api.post('/findings/:id/fix', wrap((req) => hunts.fix(req.params.id)));
   api.get('/findings/:id/issue', wrap((req) => hunts.issue(req.params.id)));

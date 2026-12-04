@@ -17,18 +17,29 @@
 // are done, their findings are put together: the same bug found by two hunters is one finding,
 // marked with how many found it and ranked first. Then the judge checks each one once, as for a
 // single hunter.
+//
+// A hunt can write tests instead (mode "tests"): an agent on its own branch finds what the tests
+// leave out in the project or folder (code no test reaches, edge cases, error paths) and writes
+// tests for it in the project's own style, measuring coverage before and after when the project
+// can. Only test files may change. A new test that fails because the code is wrong is not fixed:
+// it is taken out of the branch and reported as a bug, with the test as its evidence, and goes
+// through the judge like any finding (and is filed as an issue when the hunt says so). What's
+// left is checked (only tests changed, the suite passes, the judge finds the tests real) and
+// opened as a draft pull request.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { briefDir } from './brief.js';
 import { held } from './hold.js';
+import { isTest } from './logical.js';
 
 export const FINDINGS_FILE = 'FINDINGS.json';
 export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_FILE);
 export const FIX_FILE = 'FIX.json';
 export const fixPath = (agentId) => path.join(briefDir(agentId), FIX_FILE);
 
+export const MODES = { bugs: 'Find bugs', tests: 'Write tests for what the tests leave out' };
 export const FOCUS = { changes: 'What changed since the last run', module: 'The whole module, a part at a time' };
 export const KINDS = {
   correctness: 'Wrong results and edge cases',
@@ -77,6 +88,7 @@ export function cleanPath(p) {
 
 /** The hunter's instructions: read-only, findings with evidence in `file` as JSON. */
 export function hunterPrompt(file, h) {
+  if (h.mode === 'tests') return testWriterPrompt(file, h);
   const where = h.path ? `the folder ${h.path} (and what it calls, as far as needed to judge a bug)` : 'the repository';
   const kinds = h.kinds?.length ? h.kinds.map((k) => KINDS[k] ?? k).join('; ') : 'any kind of bug';
   const scope =
@@ -118,6 +130,125 @@ export function hunterPrompt(file, h) {
     .join('\n\n');
 }
 
+/** A test writer's instructions: tests only, on its own branch; bugs its tests show, reported, not fixed. */
+export function testWriterPrompt(file, h) {
+  const where = h.path ? `the folder ${h.path}` : 'the repository';
+  const kinds = h.kinds?.length ? ` Pay most attention to: ${h.kinds.map((k) => KINDS[k] ?? k).join('; ')}.` : '';
+  const scope =
+    h.focus === 'changes'
+      ? h.since
+        ? `Start with what changed in ${where} since commit ${h.since} ("git diff ${h.since}..HEAD -- ${h.path || '.'}"), then what it calls.`
+        : `Start with what changed in ${where} in the last 14 days ("git log --since=14.days --oneline -- ${h.path || '.'}"), then what it calls.`
+      : `Go through ${where}, a part at a time. ${h.covered?.length ? `Earlier runs covered: ${h.covered.slice(-40).join(', ')}. Start with what they didn't, or what changed since.` : 'Start with the code that matters most and is tested least.'} Note in "covered" what you went through.`;
+  return [
+    `You are writing tests for this repository for the user, in the background, on a branch of your own. Scope: ${where}.${kinds} Nobody will answer questions: decide yourself.`,
+    `${h.testCommand ? `The project's tests run with: ${h.testCommand}.` : "Find how the project's tests run (package.json, Makefile, pyproject, CI config)."} Run them first, as they are.`,
+    "Measure coverage first if the project can without adding anything (its own coverage script or settings, node --test --experimental-test-coverage, c8 or nyc when installed, pytest --cov when pytest-cov is installed, go test -cover). Don't install packages or change the project's settings to do it; if it can't, say so and go by reading the code.",
+    scope,
+    'Find what the tests leave out: functions and branches no test reaches; edge cases (empty, missing, huge or unusual input, boundaries and off-by-one, unicode, time zones); error and failure paths (bad input, I/O and network errors, timeouts); and behaviour callers rely on that nothing pins down. ' +
+      "Write tests for them in the project's own framework, style and folders, next to the tests there are. Each test checks a real result with real assertions: no tests that only run code, snapshot whatever comes out, or assert what the code happens to do when that is clearly wrong. Keep them fast and independent: no network, no sleeps, no order between them.",
+    "Change only test files (and test fixtures). Don't change the product code, the project's settings, its dependencies or other tests' expectations. Don't commit, push or open a pull request: that's done for you once the tests are checked.",
+    'When a new test fails because the code is wrong (not the test): that is a bug. Don\'t fix the code. Take that test out of your changes, and report the bug with the test as its evidence. Run the whole suite at the end: with your tests in, it must pass.',
+    `Write what you did to ${file} as JSON, and keep it current while you work:\n` +
+      '{\n' +
+      '  "headSha": "<git rev-parse HEAD>",\n' +
+      '  "covered": ["<folders or files you went through>"],\n' +
+      '  "tests": {\n' +
+      '    "added": [{ "file": "<test file>", "count": <tests in it you added>, "covers": "<what they cover, in a line>" }],\n' +
+      '    "coverage": { "command": "<how you measured>", "before": <percent or null>, "after": <percent or null> },\n' +
+      '    "suite": { "command": "<how you ran all the tests>", "passed": true|false, "output": "<the last lines it printed>" },\n' +
+      '    "gaps": ["<what is still untested and why you left it>"]\n' +
+      '  },\n' +
+      '  "findings": [{ "title": "<short: what goes wrong>", "file": "<path>", "line": <line or null>,\n' +
+      `    "kind": "${Object.keys(KINDS).join('|')}", "severity": "${SEVERITIES.join('|')}",\n` +
+      '    "why": "<the input, what happens, what should happen>",\n' +
+      '    "evidence": { "type": "test", "detail": "<the failing test\'s output>", "test": "<the test code>" },\n' +
+      '    "fix": "<what would fix it>", "confidence": <0 to 1> }],\n' +
+      '  "notes": "<what you found well tested already, in a few lines>"\n' +
+      '}',
+    'When you are done, set your status as done in the brief, with how many tests you added and how many bugs they showed, in one line.',
+  ].join('\n\n');
+}
+
+const pct = (v) => {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 10) / 10 : null;
+};
+
+/** A test writer's "tests" section, cleaned up, or null. */
+export function normalizeTests(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const added = (Array.isArray(raw.added) ? raw.added : [])
+    .filter((a) => a?.file)
+    .slice(0, 100)
+    .map((a) => ({ file: clip(a.file, 300), count: Math.max(0, Math.min(10_000, Math.floor(Number(a.count) || 0))), covers: clip(a.covers, 300) }));
+  const c = raw.coverage ?? {};
+  return {
+    added,
+    coverage: { command: c.command ? clip(c.command, 300) : null, before: pct(c.before), after: pct(c.after) },
+    suite: { command: raw.suite?.command ? clip(raw.suite.command, 300) : null, passed: raw.suite?.passed === true, output: clip(raw.suite?.output, 2000) },
+    gaps: (Array.isArray(raw.gaps) ? raw.gaps : []).slice(0, 30).map((g) => clip(g, 300)).filter(Boolean),
+  };
+}
+
+/** The files a diff changes (added, changed or removed), from its ---/+++ lines. */
+export function changedPaths(diff) {
+  const out = new Set();
+  for (const m of String(diff ?? '').matchAll(/^(?:---|\+\+\+) (?:a|b)\/(.+?)\t?$/gm)) out.add(m[1]);
+  return [...out];
+}
+
+/** What a failed test run says, in brief: its failing and error lines first, else its last lines. */
+export function failedLines(output, max = 400) {
+  const lines = String(output ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const bad = lines.filter((l) => /^(not ok|FAIL|✖|×)\b|\b(Error|FAILED|AssertionError)\b/.test(l) && !/^# (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/.test(l));
+  return clip((bad.length ? [...new Set(bad)].slice(0, 4) : lines.slice(-4)).join(' · '), max);
+}
+
+/** Why a test writer's work can't go out as a pull request, or null when it can. */
+export function testsProblem(report, files) {
+  if (!files.length) return 'It added no tests';
+  const other = files.filter((f) => !isTest(f));
+  if (other.length) return `It changed files that aren't tests: ${other.slice(0, 5).join(', ')}${other.length > 5 ? ` and ${other.length - 5} more` : ''}`;
+  if (!report) return 'It wrote no report of the tests it added';
+  if (!report.suite.passed) return 'The test suite fails with its tests (as it ran it)';
+  return null;
+}
+
+/** The judge's question: are these tests real, and do they leave the code alone? */
+export function testsCheckPrompt(h, diff) {
+  return [
+    `An agent wrote tests for ${h.path ? `the folder ${h.path} of ` : ''}a project without a person watching. Review them before they go to the user as a pull request: do they check real behaviour with real assertions, cover cases that weren't covered, and stay fast and independent? Reject tests that only run code without checking the result, assert behaviour that is plainly wrong, skip or loosen other tests, depend on the network, timing or order, or change anything that isn't a test.`,
+    `The change:\n${String(diff ?? '').slice(0, 30_000)}`,
+    'Reply with JSON only: { "ok": true|false, "confidence": <0 to 1>, "reason": "<one or two sentences>" }',
+  ].join('\n\n');
+}
+
+/** The draft pull request's description: what the tests cover, how they were checked, the bugs they showed. */
+export function testsPrBody(h, report, check, bugs = [], testCommand = null) {
+  const c = report?.coverage;
+  const n = (report?.added ?? []).reduce((t, a) => t + a.count, 0);
+  return [
+    `Tests for what the tests left out in ${h.path ? `\`${h.path}\`` : 'the repository'}, written by a test writing hunt.`,
+    report?.added?.length ? `**Added** (${n || 'some'} test${n === 1 ? '' : 's'})\n\n${report.added.map((a) => `- \`${a.file}\`${a.count ? ` (${a.count})` : ''}${a.covers ? `: ${a.covers}` : ''}`).join('\n')}` : null,
+    c && (c.before !== null || c.after !== null) ? `**Coverage**, as the agent measured it${c.command ? ` (\`${c.command}\`)` : ''}: ${c.before ?? '?'}% before, ${c.after ?? '?'}% after.` : null,
+    '**How they were checked**',
+    [
+      '- Only test files changed.',
+      `- The whole suite passes with them${report?.suite?.command ? ` (\`${report.suite.command}\`)` : ''}.`,
+      testCommand ? `- Run again here before this pull request: \`${testCommand}\` passes.` : null,
+      check ? `- The AI judge reviewed the tests: ${check.reason || 'they hold up'} (confidence ${Math.round(check.confidence * 100)}%).` : null,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    bugs.length ? `**Bugs the new tests showed** (left out of this pull request, since they fail)\n\n${bugs.map((f) => `- ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ''}\`)` : ''}${f.issueUrl ? `: ${f.issueUrl}` : ''}`).join('\n')}` : null,
+    report?.gaps?.length ? `**Still untested**\n\n${report.gaps.map((g) => `- ${g}`).join('\n')}` : null,
+    '_Opened as a draft by AI Agent Manager. Nothing was merged: look it over, then mark it ready._',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 const lineOf = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
 /** FINDINGS.json, cleaned up: unknown values dropped, lengths capped. */
@@ -146,6 +277,7 @@ export function normalizeFindings(raw) {
     covered: (Array.isArray(raw.covered) ? raw.covered : []).slice(0, 100).map((c) => clip(c, 200)).filter(Boolean),
     findings,
     notes: clip(raw.notes, 2000),
+    tests: normalizeTests(raw.tests),
   };
 }
 
@@ -453,6 +585,8 @@ export class BugHunts {
   settings(input = {}, prev = {}) {
     const project = String(input.project ?? prev.project ?? '').trim().replace(/^@/, '');
     if (!project) throw err(400, 'Pick a project to hunt in');
+    const mode = input.mode ?? prev.mode ?? 'bugs';
+    if (!MODES[mode]) throw err(400, `The mode is ${Object.keys(MODES).join(' or ')}`);
     if (!this.manager.resolveProject(project)) throw err(400, `No project @${project}; see agentmgr project ls`);
     const focus = input.focus ?? prev.focus ?? 'changes';
     if (!FOCUS[focus]) throw err(400, `The focus is ${Object.keys(FOCUS).join(' or ')}`);
@@ -466,17 +600,19 @@ export class BugHunts {
     if (!SEVERITIES.includes(fixAt)) throw err(400, `Fix automatically from ${SEVERITIES.join(', ')}`);
     const flag = (k) => Boolean(input[k] ?? prev[k] ?? false);
     const testCommand = clip(input.testCommand ?? prev.testCommand ?? '', 300) || null;
-    const team = flag('team');
+    // A test writer works alone, on its own branch.
+    const team = mode === 'bugs' && flag('team');
     const lenses = team ? teamLenses(input.lenses ?? prev.lenses) : prev.lenses ?? null;
     if (team && splitBudget(raw, lenses.length) < MIN_HUNTER_USD) throw err(400, `A team of ${lenses.length} needs a cost limit of at least $${MIN_HUNTER_USD * lenses.length} (each hunter gets an equal share)`);
     return {
       project,
+      mode,
       path: p,
       focus,
       kinds,
       schedule,
       maxUsd: Math.round(raw * 100) / 100,
-      name: clip(input.name ?? prev.name ?? '', 80) || `${project}${p ? `/${p}` : ''}`,
+      name: clip(input.name ?? prev.name ?? '', 80) || `${mode === 'tests' ? 'tests: ' : ''}${project}${p ? `/${p}` : ''}`,
       autoFix: flag('autoFix'),
       fixAt,
       fileIssues: flag('fileIssues'),
@@ -508,6 +644,17 @@ export class BugHunts {
     return { removed: id };
   }
 
+  /**
+   * Write tests now: the test writing hunt for this project and folder (made the first time,
+   * its settings updated after), started at once.
+   */
+  writeTests(input = {}) {
+    const want = this.settings({ focus: 'module', ...input, mode: 'tests' });
+    const same = this.hunts.find((x) => x.mode === 'tests' && x.project === want.project && x.path === want.path);
+    const h = same ? this.mustHunt(this.update(same.id, { ...input, mode: 'tests' }).id) : this.mustHunt(this.add({ focus: 'module', ...input, mode: 'tests' }).id);
+    return this.run(h.id);
+  }
+
   /** The hunt agent running now, if any (one at a time, so hunts never crowd out your own work). */
   runningAgent() {
     return this.store.list().find((a) => a.hunting && a.desired === 'running' && !a.hunting.ingestedAt) ?? null;
@@ -525,6 +672,27 @@ export class BugHunts {
     const base = { huntId: h.id, path: h.path, focus: h.focus, kinds: h.kinds, since: h.focus === 'changes' ? h.lastSha : null, covered: h.focus === 'module' ? h.covered : [], by };
     const what = h.focus === 'changes' ? 'recent changes' : 'whole module';
     const slug = (t) => t.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40);
+    if (h.mode === 'tests') {
+      // Its tests go out as a pull request: a branch of its own, and nothing asked of you on the way.
+      const agent = this.manager.create({
+        project: h.project,
+        intent: `Write tests: ${h.name} (${what})`,
+        name: slug(`tests-${h.name.replace(/^tests: /, '')}`),
+        hunting: { ...base, mode: 'tests', testCommand: h.testCommand ?? null },
+        worktree: true,
+        planReview: false,
+        acceptance: false,
+        designDoc: false,
+        demoPage: false,
+        benchmarks: false,
+      });
+      this.manager.patch(agent.id, { budgetUsd: h.maxUsd });
+      h.runs.unshift({ agentId: agent.id, at: now(), by, status: 'running', mode: 'tests' });
+      h.runs.splice(MAX_RUNS);
+      this.store.save();
+      this.log(`bughunt: ${h.name}: started ${agent.name} writing tests`);
+      return { hunt: this.view(h), agent: { id: agent.id, name: agent.name } };
+    }
     if (!h.team) {
       const agent = this.manager.create({ project: h.project, intent: `Bug hunt: ${h.name} (${what})`, name: slug(`hunt-${h.name}`), hunting: base });
       this.manager.patch(agent.id, { budgetUsd: h.maxUsd });
@@ -572,8 +740,8 @@ export class BugHunts {
       let kept = 0;
       for (const f of got?.findings ?? []) {
         const id = fingerprint(huntKey, f);
-        // Already on the list, or you said it isn't a bug: not again.
-        if (this.findings.some((x) => x.id === id)) continue;
+        // Already on the list (in the same or other words), or you said it isn't a bug: not again.
+        if (this.known(h?.project ?? agent.project, id, f)) continue;
         found += 1;
         const check = this.judge
           ? await this.judge.ask(`hunt:${id}`, agent, checkPrompt(f, snippetOf(agent.workdir, f.file, f.line)), (d) => typeof d.real === 'boolean').catch(() => null)
@@ -601,12 +769,19 @@ export class BugHunts {
       }
       this.manager.patch(agentId, { hunting: { ...agent.hunting, ingestedAt: now() } });
       this.store.save();
+      const fixing = h?.autoFix ? this.autoFix(h, agentId) : null;
+      let tests = null;
+      if (agent.hunting.mode === 'tests' && h) {
+        // The bugs its tests showed and nobody is fixing: filed when the hunt says so.
+        if (h.fileIssues) await this.fileFound(agentId);
+        tests = await this.settleTests(h, agentId, got?.tests ?? null);
+      }
       // Its work is in the list now: the session needn't stay open.
       try {
         this.manager.stop(agentId);
       } catch {}
       this.log(`bughunt: ${agent.name}: ${kept} kept of ${found} new`);
-      return h?.autoFix ? { found, kept, fixing: this.autoFix(h, agentId) } : { found, kept };
+      return { found, kept, ...(fixing ? { fixing } : {}), ...(tests ? { tests } : {}) };
     } finally {
       this.checking.delete(agentId);
     }
@@ -648,7 +823,7 @@ export class BugHunts {
       let kept = 0;
       for (const m of merged) {
         // Already on the list (in any hunter's words), or you said it isn't a bug: not again.
-        if (m.all.some((f) => this.findings.some((x) => x.id === fingerprint(huntKey, f)))) continue;
+        if (m.all.some((f) => this.known(h.project, fingerprint(huntKey, f), f))) continue;
         const { all, hunterIds, ...f } = m;
         const id = fingerprint(huntKey, f);
         found += 1;
@@ -712,6 +887,15 @@ export class BugHunts {
         await this.mergeRun(h, run).catch((e) => this.log(`bughunt: ${e.message}`));
       }
     }
+  }
+
+  /**
+   * A finding listed already: the same fingerprint, or the same bug told in other words in the
+   * same project (sameBug), so a later run, or a test writer after a hunter, doesn't list or file
+   * it twice. One the judge dropped only counts by its fingerprint.
+   */
+  known(project, id, f) {
+    return this.findings.some((x) => x.id === id || (x.status !== 'dropped' && x.project === project && sameBug(x, f)));
   }
 
   /** The finding an automatic fix agent is working on, while it is. */
@@ -833,6 +1017,74 @@ export class BugHunts {
     }
   }
 
+  /** A run's kept findings that no fix is under way for, filed as issues (each once). */
+  async fileFound(agentId) {
+    for (const f of this.findings.filter((x) => x.foundBy === agentId && x.status === 'open' && !x.issueUrl)) {
+      try {
+        f.issueUrl = await this.git.fileIssue(f.project, { title: f.title, body: findingMarkdown(f).replace('_Found by a bug hunt in AI Agent Manager._', '_Found by a test writing hunt in AI Agent Manager: the test above fails._') });
+        if (f.issueUrl) f.status = 'filed';
+      } catch (e) {
+        f.issueError = clip(e.message, 300);
+      }
+    }
+    this.store.save();
+  }
+
+  /**
+   * A test writer is done: only test files changed, the suite passes (run again here when the
+   * hunt has a test command) and the judge finds the tests real; then they are committed and
+   * opened as a draft pull request. The result is kept with the run. Safe to call twice.
+   */
+  async settleTests(h, agentId, report) {
+    const r = h.runs.find((x) => x.agentId === agentId);
+    if (!r || r.tests?.state === 'pr' || this.settling.has(agentId)) return r?.tests ?? null;
+    this.settling.add(agentId);
+    const agent = this.store.get(agentId);
+    try {
+      let problem = this.git ? null : "Pull requests can't be opened from here";
+      const diff = problem ? '' : await this.git.diff(agentId).catch(() => '');
+      const files = changedPaths(diff);
+      problem ??= testsProblem(report, files);
+      if (!problem && h.testCommand) {
+        const t = await this.git.test(agentId, h.testCommand).catch((e) => ({ passed: false, output: e.message }));
+        if (!t.passed) {
+          const ran = report?.suite?.command && report.suite.command !== h.testCommand ? ` It ran them with \`${report.suite.command}\`, where they passed.` : '';
+          problem = `The tests fail with ${h.testCommand}${t.output ? `: ${failedLines(t.output)}` : ''}.${ran}`;
+        }
+      }
+      let check = null;
+      if (!problem && this.judge && this.judge.enabled !== false) {
+        check = await this.judge.ask(`tests:${h.id}:${agentId}`, agent, testsCheckPrompt(h, diff), (d) => typeof d.ok === 'boolean').catch(() => null);
+        if (!check) problem = "The judge couldn't review the tests";
+        else if (!(check.ok && check.confidence >= KEEP_AT)) problem = `The judge didn't accept the tests: ${clip(check.reason, 400) || 'no reason given'}`;
+      }
+      const bugs = this.findings.filter((f) => f.foundBy === agentId && f.status !== 'dropped');
+      const counted = (report?.added ?? []).reduce((t, a) => t + a.count, 0);
+      const base = { files: files.length, added: counted, coverage: report?.coverage ?? null, gaps: report?.gaps ?? [], bugs: bugs.length, doneAt: now() };
+      if (!problem) {
+        const title = `Tests: ${h.name.replace(/^tests: /, '')}`.slice(0, 100);
+        try {
+          await this.git.commit(agentId, title).catch((e) => {
+            if (!/nothing to commit/i.test(e.message)) throw e;
+          });
+          const pr = await this.git.pr(agentId, { title, body: testsPrBody(h, report, check, bugs, h.testCommand ?? null), draft: true });
+          r.tests = { ...base, state: 'pr', prUrl: pr.url ?? null, check: check ? { confidence: check.confidence, reason: clip(check.reason, 600) } : null };
+          this.log(`bughunt: ${h.name}: tests as a draft pull request ${r.tests.prUrl ?? '(no link)'}`);
+        } catch (e) {
+          problem = `Checked, but the pull request couldn't be opened: ${e.message}`;
+        }
+      }
+      if (problem) {
+        r.tests = { ...base, state: 'failed', reason: clip(problem, 600) };
+        this.log(`bughunt: ${h.name}: the tests didn't go out: ${problem}`);
+      }
+      this.store.save();
+      return r.tests;
+    } finally {
+      this.settling.delete(agentId);
+    }
+  }
+
   /** Nightly hunts: between 1 and 5 in the morning, once a day, one at a time. */
   async tick(at = new Date()) {
     await this.sweep();
@@ -935,6 +1187,7 @@ export class BugHunts {
       findings: [...this.findings].sort((a, b) => rank[a.severity] - rank[b.severity] || (b.hunters ?? 1) - (a.hunters ?? 1) || String(b.at).localeCompare(String(a.at))).map((f) => ({ ...f, hunt: this.hunts.find((h) => h.id === f.huntId)?.name ?? null })),
       running,
       focus: FOCUS,
+      modes: MODES,
       lenses: Object.fromEntries(Object.entries(LENSES).map(([k, l]) => [k, l.label])),
       team: TEAM,
       kinds: KINDS,

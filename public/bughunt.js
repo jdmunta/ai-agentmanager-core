@@ -4,7 +4,8 @@
 // filled-in issue, Not a bug keeps it from coming back, Snooze hides it until later. A hunt can
 // fix the serious ones itself: those come as draft pull requests, under Draft PRs. A hunt can be
 // a team: a hunter per lens at once, their findings put together, each marked with the lenses that
-// found it.
+// found it. 🧪 Write tests starts a test writing hunt on a project or folder: tests for what the
+// tests leave out, as a draft pull request, and the bugs they show listed here (and filed, if asked).
 
 import { holdWhilePicking, rowKeys } from './rowkeys.js';
 import { expandButton, expandable } from './expand.js';
@@ -112,7 +113,40 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     </tr>${full}`;
   }
 
+  /** A test writing hunt: where, how far, what it may cost, and whether the bugs its tests show are filed. */
+  function testsForm(h) {
+    const p = h ?? { focus: 'module', schedule: 'manual', maxUsd: 5, path: '', project: projects[0]?.shortcut ?? '', fileIssues: false, testCommand: '' };
+    return `<form class="hunt-form alerts-body" data-hunt-form="${esc(h?.id ?? 'tests')}">
+      <h3>${h ? `Edit ${esc(h.name)}` : '🧪 Write tests'}</h3>
+      <p class="hint">An agent on a branch of its own finds what the tests leave out (code no test reaches, edge cases, error paths) and writes tests for it in the project's own style, measuring coverage before and after when the project can. It changes only tests. A test that fails because the code is wrong is reported here as a bug, not fixed.</p>
+      <div class="row three">
+        <label>Project <select name="project" required>${projects.map((x) => `<option value="${esc(x.shortcut)}" ${x.shortcut === p.project ? 'selected' : ''}>${esc(x.name ?? x.shortcut)}</option>`).join('')}</select></label>
+        <label>Folder <span class="hint">(empty: all of it)</span><input name="path" value="${esc(p.path)}" placeholder="src/payments" autocomplete="off" /></label>
+        <label>Cost limit ($) <input name="maxUsd" type="number" min="0.5" max="500" step="0.5" value="${esc(p.maxUsd)}" /></label>
+      </div>
+      <fieldset><legend>Look at</legend>${Object.entries(data.focus).map(([k, label]) => `<label class="check"><input type="radio" name="focus" value="${k}" ${p.focus === k ? 'checked' : ''} /> ${esc(label)}</label>`).join('')}</fieldset>
+      <div class="row three">
+        <label>Test command <span class="hint">(optional: run again before the pull request)</span><input name="testCommand" value="${esc(p.testCommand ?? '')}" placeholder="npm test" autocomplete="off" /></label>
+        <label>When <select name="schedule">${Object.entries(data.schedules).map(([k, label]) => `<option value="${k}" ${p.schedule === k ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="fileIssues" ${p.fileIssues ? 'checked' : ''} /> File the bugs its tests show as GitHub issues <span class="hint">(after the second check; issues on a public repository are public)</span></label>
+      <p class="hint">The new tests become a <b>draft</b> pull request once only test files changed, the whole suite passes with them and the AI judge (when it's on) finds them real. Nothing is merged. One hunt runs at a time, and it stops at the cost limit.</p>
+      <div class="dialog-actions"><button type="button" class="ghost" data-bug="cancel-hunt">Cancel</button><button type="submit" class="primary">${h ? 'Save' : 'Write tests now'}</button></div>
+    </form>`;
+  }
+
+  /** How a test writing run came out, in a line (and its pull request). */
+  function testsOutcome(t) {
+    if (!t) return '';
+    const cov = t.coverage && (t.coverage.before !== null || t.coverage.after !== null) ? ` · coverage ${t.coverage.before ?? '?'}% → ${t.coverage.after ?? '?'}%` : '';
+    const bugs = t.bugs ? ` · ${t.bugs} bug${t.bugs === 1 ? '' : 's'} shown` : '';
+    return t.state === 'pr'
+      ? `${t.prUrl ? `<a href="${esc(t.prUrl)}" target="_blank" rel="noopener">draft pull request ↗</a>` : 'draft pull request'}${t.added ? ` · ${esc(t.added)} test${t.added === 1 ? '' : 's'} in ${esc(t.files)} file${t.files === 1 ? '' : 's'}` : ` · ${esc(t.files)} test file${t.files === 1 ? '' : 's'}`}${esc(cov)}${esc(bugs)}`
+      : `the tests didn't go out: ${esc(t.reason ?? '')}${esc(bugs)}`;
+  }
+
   function huntForm(h) {
+    if (editing === 'tests' || h?.mode === 'tests') return testsForm(h);
     const p = h ?? { focus: 'changes', schedule: 'manual', maxUsd: 5, kinds: [], path: '', project: projects[0]?.shortcut ?? '', autoFix: false, fixAt: 'high', fileIssues: false, testCommand: '', team: false, lenses: null };
     const lenses = p.lenses?.length ? p.lenses : data.team.lenses;
     return `<form class="hunt-form alerts-body" data-hunt-form="${esc(h?.id ?? 'new')}">
@@ -147,20 +181,23 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
   }
 
   function huntsHtml() {
-    if (editing) return huntForm(editing === 'new' ? null : data.hunts.find((h) => h.id === editing));
+    if (editing) return huntForm(editing === 'new' || editing === 'tests' ? null : data.hunts.find((h) => h.id === editing));
     const rows = data.hunts
       .map((h) => {
-        const last = h.last ? `${h.last.status === 'running' ? 'running now' : h.last.status === 'checking' ? 'checking what the team found' : `${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`} · ${ago(h.last.at)}` : 'not run yet';
+        const tests = h.mode === 'tests';
+        const last = h.last
+          ? `${h.last.status === 'running' ? (tests ? 'writing tests now' : 'running now') : h.last.status === 'checking' ? 'checking what the team found' : tests ? testsOutcome(h.last.tests) || esc(`${h.last.kept ?? 0} bugs kept`) : esc(`${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`)} · ${esc(ago(h.last.at))}`
+          : 'not run yet';
         const team = h.team ? ` · a team of ${(h.lenses ?? data.team.lenses).length} (${(h.lenses ?? data.team.lenses).map(lensName).join(', ')})` : '';
         return `<tr data-hunt="${esc(h.id)}">
-          <td><div class="today-title">${esc(h.name)}</div><div class="hint">${esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''}${esc(team)} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}</div></td>
-          <td class="hint">${esc(last)}${h.open ? ` · ${h.open} open` : ''}</td>
-          <td class="nowrap today-acts"><button class="small primary" data-bug="run" ${data.running ? 'disabled title="A hunt is running; one at a time"' : 'title="Start a run now"'}>Hunt now</button> <button class="small" data-bug="edit">Edit</button> <button class="small ${sure === h.id ? 'danger' : ''}" data-bug="delete">${sure === h.id ? 'Delete it?' : 'Delete'}</button></td>
+          <td><div class="today-title">${tests ? '🧪 ' : ''}${esc(h.name)}</div><div class="hint">${tests ? 'writes tests · ' : ''}${esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''}${esc(team)} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}${tests && h.fileIssues ? ' · files the bugs its tests show' : ''}</div></td>
+          <td class="hint">${last}${h.open ? ` · ${h.open} open` : ''}</td>
+          <td class="nowrap today-acts"><button class="small primary" data-bug="run" ${data.running ? 'disabled title="A hunt is running; one at a time"' : 'title="Start a run now"'}>${tests ? 'Write tests now' : 'Hunt now'}</button> <button class="small" data-bug="edit">Edit</button> <button class="small ${sure === h.id ? 'danger' : ''}" data-bug="delete">${sure === h.id ? 'Delete it?' : 'Delete'}</button></td>
         </tr>`;
       })
       .join('');
     return `${rows ? `<div class="issues-scroll"><table class="issues today-table"><tbody>${rows}</tbody></table></div>` : '<p class="hint issues-empty">No hunts yet. A hunt looks for bugs in a project, or one folder of it, in the background: in what changed since its last run, or the whole module a part at a time. Each bug comes with evidence, and a second check keeps only those that hold up.</p>'}
-      <p><button class="small primary" data-bug="new-hunt" ${projects.length ? '' : 'disabled title="Add a project first"'}>+ New hunt</button></p>`;
+      <p><button class="small primary" data-bug="new-hunt" ${projects.length ? '' : 'disabled title="Add a project first"'}>+ New hunt</button> <button class="small" data-bug="write-tests" ${projects.length ? '' : 'disabled title="Add a project first"'}>🧪 Write tests</button></p>`;
   }
 
   function draw() {
@@ -180,6 +217,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
         <h2>Bugs</h2>
         <div class="chips" role="tablist">${FILTERS.map(([k, label]) => `<button class="chip ${k === filter ? 'active' : ''}" role="tab" aria-selected="${k === filter}" data-bugs-filter="${k}">${label} <span class="count">${count(k)}</span></button>`).join('')}</div>
         <span class="spacer"></span>
+        <button class="small" data-bug="write-tests" title="Write tests for what a project's tests leave out, as a draft pull request; the bugs they show come here">🧪 Write tests</button>
         <button class="small" data-bug="refresh" title="Look again (r)">↻</button>
         ${expandButton(dialog)}
         <button class="small head-close" data-bug="close" title="Close (Esc)">Close</button>
@@ -189,7 +227,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
             .map((m) => `<li><button class="link" data-bug-agent="${esc(m.id)}">${esc(lensName(m.lens))}</button> <span class="hint">${m.status === 'done' ? `done · ${m.found ?? 0} found` : 'hunting'}</span></li>`)
             .join('')}</ul></div>`
         : data.running
-          ? `<p class="hunt-running">Hunting now: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. Its findings come in when it's done.</p>`
+          ? `<p class="hunt-running">${data.hunts.find((h) => h.id === data.running.huntId)?.mode === 'tests' ? 'Writing tests now' : 'Hunting now'}: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. ${data.hunts.find((h) => h.id === data.running.huntId)?.mode === 'tests' ? 'Its tests go out as a draft pull request, and the bugs they show come here, when it\'s done.' : "Its findings come in when it's done."}</p>`
           : ''}
       ${filter === 'hunts'
         ? huntsHtml()
@@ -272,7 +310,8 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     try {
       if (what === 'run') {
         const r = await api('POST', `/hunts/${id}/run`, {});
-        toast?.(r.agents?.length > 1 ? `A team of ${r.agents.length} is hunting. Their findings come in when all are done.` : `${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
+        const tests = data?.hunts.find((h) => h.id === id)?.mode === 'tests';
+        toast?.(r.agents?.length > 1 ? `A team of ${r.agents.length} is hunting. Their findings come in when all are done.` : tests ? `${r.agent.name} is writing tests.` : `${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
       } else if (what === 'edit') {
         editing = id;
         sure = null;
@@ -303,9 +342,25 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     e.preventDefault();
     document.activeElement?.blur?.();
     const fd = new FormData(form);
+    const id = form.dataset.huntForm;
+    if (id === 'tests' || data?.hunts.find((h) => h.id === id)?.mode === 'tests') {
+      const t = { project: fd.get('project'), path: fd.get('path'), focus: fd.get('focus'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), testCommand: fd.get('testCommand'), fileIssues: fd.get('fileIssues') === 'on' };
+      try {
+        if (id === 'tests') {
+          const r = await api('POST', '/hunts/tests', t);
+          toast?.(`${r.agent.name} is writing tests. They come as a draft pull request, and the bugs they show come here.`, 6000, { label: 'Open', run: () => (dialog.close(), openAgent(r.agent.id)) });
+        } else {
+          await api('PUT', `/hunts/${id}`, t);
+          toast?.('Saved', 3000);
+        }
+        editing = null;
+      } catch (err) {
+        return toast?.(err.message, 6000);
+      }
+      return load();
+    }
     const input = { project: fd.get('project'), path: fd.get('path'), name: fd.get('name'), focus: fd.get('focus'), kinds: fd.getAll('kind'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), autoFix: fd.get('autoFix') === 'on', fixAt: fd.get('fixAt'), fileIssues: fd.get('fileIssues') === 'on', testCommand: fd.get('testCommand'), team: fd.get('team') === 'on', lenses: fd.getAll('lens') };
     try {
-      const id = form.dataset.huntForm;
       await api(id === 'new' ? 'POST' : 'PUT', id === 'new' ? '/hunts' : `/hunts/${id}`, input);
       editing = null;
       toast?.(id === 'new' ? 'Hunt added: press Hunt now to start it' : 'Saved', 3000);
@@ -337,6 +392,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     if (b === 'close') return dialog.close();
     if (b === 'refresh') return load();
     if (b === 'new-hunt') return (editing = 'new'), render();
+    if (b === 'write-tests') return (filter = 'hunts'), (editing = 'tests'), render();
     if (b === 'cancel-hunt') return (editing = null), render();
     const huntRow = e.target.closest('tr[data-hunt]');
     if (huntRow) return hunt(huntRow.dataset.hunt, b);

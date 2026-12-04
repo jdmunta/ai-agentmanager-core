@@ -648,6 +648,21 @@ export async function main(argv) {
     });
 
   program
+    .command('write-tests')
+    .description("Write tests for what a project's tests leave out (code no test reaches, edge cases, error paths): an agent on its own branch writes them in the project's style, changing only tests, and they come as a draft pull request once the suite passes and the AI judge finds them real. A new test that fails because the code is wrong is reported as a bug (Bugs in the app), not fixed.")
+    .argument('<project>', 'the project (its shortcut)')
+    .argument('[folder]', 'a folder in it (default: all of it)')
+    .option('--changes', 'start with what changed lately, instead of the whole module a part at a time')
+    .option('--max-usd <n>', 'the cost limit for the run', '5')
+    .option('-c, --test-command <command>', 'run the tests again with this before the pull request (like "npm test")')
+    .option('--file-bugs', 'file the bugs its tests show as GitHub issues, after the second check')
+    .action(async (project, folder, o) => {
+      await daemon();
+      const r = await api('POST', '/hunts/tests', { project: project.replace(/^@/, ''), path: folder ?? '', focus: o.changes ? 'changes' : 'module', maxUsd: Number(o.maxUsd), testCommand: o.testCommand ?? '', fileIssues: Boolean(o.fileBugs) });
+      console.log(`${green('✓')} ${r.agent.name} is writing tests ${dim(`(up to $${r.hunt.maxUsd}; agentmgr attach ${r.agent.name} to watch). The tests come as a draft pull request, and the bugs they show under Bugs in the app${r.hunt.fileIssues ? ', filed as issues' : ''}.`)}`);
+    });
+
+  program
     .command('private')
     .description("Keep an agent's work private, or allow sharing it. Work that may be patentable (the agent says part of its design is new, or Insights reads it so) is kept private by itself: publishing to Google Drive, updates, Slack, comments on the pull request and opening the pull request are held until you allow it. Publishing before filing can cost the right to a patent.")
     .argument('<agent>')

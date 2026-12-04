@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.109.0 (2026-12-03)
+
+- **🧪 Write tests.** A button in **Bugs** and on the **Hunts** tab (`agentmgr write-tests <project> [folder] [--changes] [-c "npm test"] [--file-bugs] [--max-usd 5]`) starts an agent on its own branch that measures coverage when the project can without installing anything, finds what the tests leave out (code no test reaches, edge cases, error paths) and writes tests in the project's own framework and style. It changes only test files. A new test that fails because the code is wrong is not fixed: it is taken out and the bug is listed in **Bugs** with the test as evidence, checked by the AI judge, with **Fix** and **File it** as for any bug; with **File the bugs its tests show** ticked, each confirmed one is filed as a GitHub issue. The tests go out as a draft pull request only when nothing but tests changed, the suite passes with the project's test command, and the judge finds them real; otherwise the Hunts list says why, naming the failing lines. It is a hunt mode, so it runs by hand or every night, within its cost limit. In a real trial on a small repo it wrote 27 tests, took coverage from 75.9% to 100% and its tests showed the bug planted in it.
+- **Bugs:** a bug already listed is no longer listed or filed again when a later hunt words it differently; it is matched by file and line as well as by title.
+- The hunt forms' checkboxes and radio buttons sit next to their labels on a phone again.
+
 ## 1.108.0 (2026-12-03)
 
 - **Share the work, read-only.** **🔗 Share → Share the work** (`agentmgr share <agent> --work`) makes a link to one page showing what the agent was asked, its brief, its changes (files, commits and the diff) and the conversation, for a teammate or client without Agent Manager. The page is drawn again on each visit while the link lasts. It has the same secret key, time limit and **Stop** as Share, and is served by a small page server of its own, so nothing else of Agent Manager is reachable through it; the page runs no scripts. Keys, tokens and the vault's secret values are shown as "[hidden]". Work kept private can't be shared, and a link stops showing it once it is. **Post on the PR** works for it, worded "How this change was made".
