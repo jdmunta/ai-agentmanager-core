@@ -1,5 +1,6 @@
-// 🔗 Share on an agent's terminal bar: a public link to one of its pages (src/share.js) for a
-// teammate or a client, for a set time; the links made so far, to copy, stop or post on its pull request.
+// 🔗 Share on an agent's terminal bar: a public link to one of its pages (src/share.js), or to its
+// work read-only (src/workshare.js), for a teammate or a client, for a set time; the links made so
+// far, to copy, stop or post on its pull request.
 
 export function initShare({ api, esc, toast }) {
   const dialog = Object.assign(document.createElement('dialog'), { className: 'share-dialog' });
@@ -11,8 +12,15 @@ export function initShare({ api, esc, toast }) {
     dialog.innerHTML = `<form method="dialog" class="share-form">
       <button type="button" class="dialog-x" data-share-close aria-label="Close" title="Close"></button>
       <h2>Share a link</h2>
-      <p class="hint">A public address to one of this agent's pages (Tailscale Funnel when this computer has it, else a Cloudflare quick tunnel). The link carries a secret key: <b>anyone with the whole link can open it</b>, nobody without it, until it ends; it ends at the time you pick, when you stop it, or when Agent Manager stops.</p>
-      ${links.length ? `<ul class="share-list">${links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url)}</a> <span class="hint">port ${l.port} · ${l.via === 'tailscale' ? 'Tailscale' : 'Cloudflare'} · until ${esc(new Date(l.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</span> <button type="button" class="small" data-share-copy="${esc(l.url)}">Copy</button> <button type="button" class="small" data-share-stop="${esc(l.id)}">Stop</button>${l.posted?.length ? ` <span class="hint">posted on <a href="${esc(l.posted[0])}" target="_blank" rel="noopener">the pull request</a></span>` : l.openPr ? ` <button type="button" class="small" data-share-post="${esc(l.id)}" title="A comment on ${esc(l.openPr)} with this link, so reviewers try the change. Everyone who can see the pull request can open the page (on a public repository, anyone); when the link ends, the comment says so">Post on the PR</button>` : ''}</li>`).join('')}</ul>` : ''}
+      <p class="hint">A public address to this agent's work or one of its pages (Tailscale Funnel when this computer has it, else a Cloudflare quick tunnel). The link carries a secret key: <b>anyone with the whole link can open it</b>, nobody without it, until it ends; it ends at the time you pick, when you stop it, or when Agent Manager stops.</p>
+      ${links.length ? `<ul class="share-list">${links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url)}</a> <span class="hint">${l.kind === 'work' ? 'the work, read-only' : `port ${l.port}`} · ${l.via === 'tailscale' ? 'Tailscale' : 'Cloudflare'} · until ${esc(new Date(l.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</span> <button type="button" class="small" data-share-copy="${esc(l.url)}">Copy</button> <button type="button" class="small" data-share-stop="${esc(l.id)}">Stop</button>${l.posted?.length ? ` <span class="hint">posted on <a href="${esc(l.posted[0])}" target="_blank" rel="noopener">the pull request</a></span>` : l.openPr ? ` <button type="button" class="small" data-share-post="${esc(l.id)}" title="A comment on ${esc(l.openPr)} with this link, so reviewers ${l.kind === 'work' ? 'see how the change was made' : 'try the change'}. Everyone who can see the pull request can open the page (on a public repository, anyone); when the link ends, the comment says so">Post on the PR</button>` : ''}</li>`).join('')}</ul>` : ''}
+      <h3>The work, read-only</h3>
+      <p class="hint">One page with what the agent was asked, its brief, the conversation and its changes, kept up to date while the link lasts. Nothing on it can be changed, and keys, tokens and your vault's secrets are hidden.</p>
+      <div class="share-new">
+        <label>For <select name="workMinutes">${mins.map(([m, t]) => `<option value="${m}"${m === 120 ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <button type="button" class="small primary" data-share-work>Share the work</button>
+      </div>
+      <h3>A page it runs</h3>
       <div class="share-new">
         <label>Page <select name="port">${ports.map((p) => `<option value="${p.port}">${esc(p.url)}${p.name ? ` · ${esc(p.name)}` : ''}</option>`).join('')}<option value="">Another port…</option></select></label>
         <input name="other" type="number" min="1" max="65535" placeholder="3000" hidden>
@@ -46,12 +54,15 @@ export function initShare({ api, esc, toast }) {
         e.target.closest('button').disabled = true;
         await api('POST', `/shares/${post}/post`, {});
         toast('Posted on the pull request. When the link ends, the comment says so.', 5000);
-      } else if (e.target.closest('[data-share-make]')) {
+      } else if (e.target.closest('[data-share-make], [data-share-work]')) {
         const f = dialog.querySelector('form');
         const btn = e.target.closest('button');
+        const work = 'shareWork' in btn.dataset;
         btn.disabled = true;
         btn.textContent = 'Making the link…';
-        const s = await api('POST', `/agents/${agentId}/share`, { port: Number(f.port.value || f.other.value), minutes: Number(f.minutes.value) });
+        const s = work
+          ? await api('POST', `/agents/${agentId}/share/work`, { minutes: Number(f.workMinutes.value) })
+          : await api('POST', `/agents/${agentId}/share`, { port: Number(f.port.value || f.other.value), minutes: Number(f.minutes.value) });
         navigator.clipboard?.writeText(s.url).catch(() => {});
         toast(`Link made and copied: ${s.url}`, 6000);
       } else return;

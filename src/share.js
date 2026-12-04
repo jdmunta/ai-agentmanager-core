@@ -128,17 +128,18 @@ const when = (iso) => new Date(iso).toUTCString().replace(/:\d\d GMT$/, ' UTC');
 
 /** What is posted on the pull request. */
 export function previewComment(s) {
+  const work = s.kind === 'work';
   return [
-    `**Live preview of this change:** ${s.url}`,
+    work ? `**How this change was made:** ${s.url}` : `**Live preview of this change:** ${s.url}`,
     '',
-    `It opens the app as it runs now${s.agentName ? ` in ${s.agentName}` : ''}, until ${when(s.until)} or until it is stopped. Anyone with the whole link can open it, so don't pass it on.`,
+    `${work ? `What${s.agentName ? ` ${s.agentName}` : ' the agent'} was asked, its brief, the conversation and the changes, read-only` : `It opens the app as it runs now${s.agentName ? ` in ${s.agentName}` : ''}`}, until ${when(s.until)} or until it is stopped. Anyone with the whole link can open it, so don't pass it on.`,
     '',
     '<sub>Shared from AI Agent Manager.</sub>',
   ].join('\n');
 }
 
 /** What the comment says once the link has ended. */
-export const endedComment = (s) => `~~Live preview of this change~~: it ended ${when(new Date().toISOString())}.\n\n<sub>Shared from AI Agent Manager.</sub>`;
+export const endedComment = (s) => `~~${s.kind === 'work' ? 'How this change was made' : 'Live preview of this change'}~~: it ended ${when(new Date().toISOString())}.\n\n<sub>Shared from AI Agent Manager.</sub>`;
 
 const ghRun = (args) =>
   new Promise((resolve, reject) =>
@@ -199,7 +200,7 @@ export class Shares {
   }
 
   view(s) {
-    const { proc, timer, gate, key, posted, ...rest } = s;
+    const { proc, timer, gate, key, posted, page, ...rest } = s;
     return { ...rest, posted: (posted ?? []).map((p) => p.pr) };
   }
 
@@ -226,12 +227,25 @@ export class Shares {
     return funnelReady(state.status, state.serve, this.funnelPort);
   }
 
-  /** Make a link to `port` on this computer for `minutes`; resolves once the link works. */
-  async create({ agentId = null, agentName = null, port, minutes = 120 }) {
+  /**
+   * Make a link to `port` on this computer for `minutes`; resolves once the link works. `page`: a
+   * server of ours to link to instead (workshare.js: the agent's work, read-only), closed when the
+   * link ends, whether it is made or not.
+   */
+  async create({ agentId = null, agentName = null, port, minutes = 120, page = null }) {
+    try {
+      return await this.make({ agentId, agentName, port: page ? page.address().port : port, minutes, page });
+    } catch (e) {
+      page?.close();
+      throw e;
+    }
+  }
+
+  async make({ agentId, agentName, port, minutes, page }) {
     const p = Number(port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw err(400, 'Which port? A number like 3000');
     const mins = DURATIONS.includes(Number(minutes)) ? Number(minutes) : 120;
-    const already = [...this.live.values()].find((s) => s.port === p);
+    const already = !page && [...this.live.values()].find((s) => s.port === p && !s.page);
     if (already) return this.view(already);
     const fun = await this.funnel();
     const via = fun.ok ? 'tailscale' : 'cloudflared';
@@ -270,7 +284,7 @@ export class Shares {
     }
     const id = crypto.randomBytes(4).toString('hex');
     const at = Date.now();
-    const s = { id, agentId, agentName, port: p, url: `${base}/?k=${key}`, via, at: new Date(at).toISOString(), until: new Date(at + mins * 60_000).toISOString(), proc, gate, key };
+    const s = { id, agentId, agentName, port: p, url: `${base}/?k=${key}`, via, at: new Date(at).toISOString(), until: new Date(at + mins * 60_000).toISOString(), proc, gate, key, page, kind: page ? 'work' : 'page' };
     s.timer = setTimeout(() => this.stop(id, 'its time was up'), mins * 60_000);
     s.timer.unref?.();
     proc.once('exit', () => {
@@ -278,7 +292,7 @@ export class Shares {
     });
     this.live.set(id, s);
     this.savePids();
-    this.log(`share: ${base} (${via}) → localhost:${p} for ${mins} min${agentName ? ` (${agentName})` : ''}`);
+    this.log(`share: ${base} (${via}) → ${page ? 'the work, read-only' : `localhost:${p}`} for ${mins} min${agentName ? ` (${agentName})` : ''}`);
     return this.view(s);
   }
 
@@ -316,6 +330,8 @@ export class Shares {
     this.live.delete(id);
     s.gate?.close();
     s.gate?.closeAllConnections?.();
+    s.page?.close();
+    s.page?.closeAllConnections?.();
     this.savePids();
     this.unpost(s);
     this.log(`share: ${s.url.replace(/\/\?k=.*/, '')} stopped (${why})`);

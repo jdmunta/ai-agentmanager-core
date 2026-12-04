@@ -2604,6 +2604,9 @@ body.held .toast { bottom: 76px; }
 .share-dialog { width: min(600px, calc(100vw - 32px)); }
 .share-list { list-style: none; margin: 8px 0; padding: 0; font-size: 13px; }
 .share-list li { padding: 6px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.share-form { padding: 14px 18px 16px; }
+.share-form h2 { margin-top: 0; padding-right: 32px; }
+.share-form h3 { font-size: 0.95rem; margin: 16px 0 4px; }
 .share-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 10px 0; }
 .share-new select, .share-new input { max-width: 100%; }
 
@@ -2618,6 +2621,10 @@ body.held .toast { bottom: 76px; }
 
 /* Cloud runs (cloud.js): the setup line, the request and the runs. */
 .cloud-dialog { width: min(620px, calc(100vw - 32px)); }
+.cloud-form { padding: 14px 18px 16px; }
+.cloud-form h2 { margin-top: 0; padding-right: 32px; }
+.cloud-looks { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.cloud-looks img { width: 96px; height: 64px; object-fit: cover; object-position: top; border: 1px solid var(--border); border-radius: 6px; display: block; }
 .cloud-form textarea, .cloud-form select { width: 100%; box-sizing: border-box; }
 .cloud-runs { list-style: none; margin: 8px 0; padding: 0; }
 .cloud-runs li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }

@@ -85,6 +85,7 @@ import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
 import { Vault } from './vault.js';
 import { Shares } from './share.js';
+import { servePage, workSnapshot } from './workshare.js';
 import { Slackbot } from './slackbot.js';
 import { Cloud } from './cloud.js';
 import { SystemDesigns } from './systemdesign.js';
@@ -1073,6 +1074,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/cloud/runs', wrap(() => cloud.list()));
   api.get('/cloud/status/:project', wrap((req) => cloud.status(req.params.project)));
   api.post('/cloud/setup/:project', wrap((req) => (yoursOnly(req, 'Setting up cloud runs'), cloud.setup(req.params.project))));
+  api.post('/cloud/update/:project', wrap((req) => (yoursOnly(req, 'Updating the cloud workflow'), cloud.update(req.params.project))));
+  api.get('/cloud/runs/:id/looks/:file', (req, res) => {
+    try {
+      res.type('image/png').sendFile(cloud.lookFile(req.params.id, req.params.file));
+    } catch (e) {
+      res.status(e.status ?? 500).json({ error: e.message });
+    }
+  });
   api.post('/cloud/runs', wrap((req) => (yoursOnly(req, 'Starting a cloud run'), cloud.start(req.body?.project, req.body?.intent, { base: req.body?.base ?? '' }))));
   api.post('/cloud/runs/:id/continue', wrap((req) => (yoursOnly(req, 'Continuing a cloud run'), cloud.continueHere(req.params.id))));
   api.post('/agents/:id/cloud', wrap((req) => (yoursOnly(req, 'Moving an agent to the cloud'), cloud.move(req.params.id, { force: req.body?.force === true }))));
@@ -1292,6 +1301,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const a = manager.mustGet(req.params.id);
     if ([port, remotePort].includes(Number(req.body?.port))) throw fail(400, "That is Agent Manager's own port: it is never shared");
     return shares.create({ agentId: a.id, agentName: a.name, port: req.body?.port, minutes: req.body?.minutes });
+  }));
+  // The agent's work, read-only (workshare.js): a page of its own behind the same kind of link.
+  api.post('/agents/:id/share/work', wrap(async (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is made by the person, not by an agent');
+    const a = manager.mustGet(req.params.id);
+    mustBeShareable(a, 'Sharing the work');
+    // The vault's values, hidden wherever they show up (read once: the keychain is slow to ask).
+    const secrets = manager.vault.list().map((v) => manager.vault.store.get(v.name)).filter(Boolean);
+    const snapshot = async () => {
+      const cur = manager.mustGet(a.id);
+      mustBeShareable(cur, 'Showing the work'); // marked private after the link was made
+      const said = search.filesOf(cur).filter((f) => !f.sub).flatMap((f) => search.entriesOf(f));
+      const changes = cur.workdir ? await review.get(cur.id).catch(() => null) : null;
+      return workSnapshot({ agent: cur, project: manager.projectInfo(cur)?.name ?? null, brief: manager.briefFile(cur.id).markdown ?? '', said, changes, secrets });
+    };
+    await snapshot(); // fails here, not on the first visit
+    return shares.create({ agentId: a.id, agentName: a.name, minutes: req.body?.minutes, page: await servePage(snapshot) });
   }));
   // Post a live link on the agent's pull request: the person's click.
   api.post('/shares/:id/post', wrap(async (req) => {

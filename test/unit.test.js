@@ -9469,6 +9469,25 @@ test('look: kept with the brief, summarised on the agent; added to the pull requ
   assert.ok(fs.existsSync(a.path));
   assert.deepEqual(agent.looks, { count: 2, pages: 1, pairs: 1, errors: 0, at: a.at });
   assert.throws(() => looks.file('ag1', '../brief.md'), /Not a screenshot/);
+  // A cloud run's, after its own: numbered on, files copied, the summary counting them.
+  const from = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-from-'));
+  fs.writeFileSync(path.join(from, '1-cart.png'), 'C');
+  const added = looks.adopt('ag1', from, [{ n: 1, file: '1-cart.png', label: 'cart', before: false, url: 'http://localhost:3000/cart', errors: [], failed: [], at: a.at, cloud: 'r1' }, { n: 2, file: '2-gone.png', label: 'x', errors: [], failed: [] }]);
+  assert.deepEqual(added.map((l) => [l.n, l.file, l.cloud ?? null]), [[1, '1-settings-page-before.png', null], [2, '2-settings-page.png', null], [3, '3-cart.png', 'r1']]);
+  assert.equal(fs.readFileSync(path.join(tmpLooks, '3-cart.png'), 'utf8'), 'C');
+  assert.equal(agent.looks.count, 3);
+  // Without Agent Manager (agentmgr look --out): the same files in any folder.
+  const { lookInto } = await import('../src/look.js');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-out-'));
+  const take = async ({ url, phone }) => ({ png, title: 'T', url, status: 200, errors: [], failed: [], text: phone ? 'phone' : '', stepError: null, ms: 1 });
+  await lookInto(out, { url: 'http://localhost:5173/', label: 'home', before: true }, { take });
+  const t = await lookInto(out, { url: 'http://localhost:5173/', label: 'home', phone: true }, { take });
+  assert.deepEqual([t.entry.file, t.list.length, t.text, fs.readdirSync(out).sort()], ['2-home-phone.png', 2, 'phone', ['1-home-before.png', '2-home-phone.png', 'looks.json']]);
+  await assert.rejects(lookInto(out, { url: 'https://example.com/' }, { take }), /Only local addresses/);
+  fs.rmSync(from, { recursive: true, force: true });
+  fs.rmSync(out, { recursive: true, force: true });
+  for (const f of ['3-cart.png']) fs.rmSync(path.join(tmpLooks, f));
+  fs.writeFileSync(path.join(tmpLooks, 'looks.json'), JSON.stringify(added.slice(0, 2)));
 
   const calls = [];
   const run = async (cmd, args, opts) => {
@@ -9693,6 +9712,79 @@ test('share links on a pull request: posted once by the person, the comment edit
   await closing;
   assert.equal(closed, true);
   await assert.rejects(sh.post(s.id, 'https://ghe.acme.io/acme/shop/pull/12'), /No such link/);
+});
+
+test('share the work: one read-only page, keys hidden, drawn on each visit behind the link, closed with it', async () => {
+  const { redact, workSnapshot, workPage, servePage, MAX_ENTRIES } = await import('../src/workshare.js');
+  const { Shares, previewComment, endedComment } = await import('../src/share.js');
+  const { EventEmitter } = await import('node:events');
+  const gh = `ghp_${'a'.repeat(36)}`;
+  assert.equal(redact(`token ${gh} and hunter2secret, twice ${gh}`, ['hunter2secret', 'ab']), 'token [hidden: a GitHub token] and [hidden: a secret], twice [hidden: a GitHub token]');
+  const said = Array.from({ length: MAX_ENTRIES + 5 }, (_, i) => ({ who: i % 2 ? 'agent' : 'you', at: '2026-12-03T10:00:00Z', text: `line ${i}` }));
+  said.push({ who: 'agent', at: null, text: `I set GH_TOKEN=${gh} <script>alert(1)</script>` });
+  const agent = { id: 'a1', name: 'cart', intent: 'Fix the <cart> total', status: 'working', prs: { x: { url: 'https://github.com/acme/shop/pull/7', number: 7, state: 'OPEN' }, y: { url: 'https://github.com/acme/other/pull/1', source: 'mentioned' } } };
+  const changes = { branch: 'agent/cart-a1', base: { ref: 'origin/main' }, commits: [{ sha: 'abc1234', subject: 'Fix total', at: '2026-12-03T10:00:00Z' }], files: [{ path: 'src/cart.js', status: 'modified', added: 3, removed: 1 }], diff: 'diff --git a/src/cart.js b/src/cart.js\n@@ -1 +1 @@\n-old\n+new <b>\n' };
+  const snap = workSnapshot({ agent, project: 'shop', brief: '## Problem\nTotals off', said, changes, now: new Date('2026-12-03T12:00:00Z') });
+  assert.equal(snap.said.length, MAX_ENTRIES + 0);
+  assert.equal(snap.earlier, 6);
+  assert.deepEqual(snap.prs.map((p) => p.number), [7], 'a mentioned pull request is not the agent\'s own');
+  const html = workPage(snap);
+  assert.ok(!html.includes(gh) && html.includes('[hidden: a GitHub token]'));
+  assert.ok(!html.includes('<script>') && html.includes('&lt;script&gt;') && html.includes('Fix the &lt;cart&gt; total'));
+  assert.ok(html.includes('<span class="a">+new &lt;b&gt;</span>') && html.includes('<span class="d">-old</span>'));
+  assert.ok(html.includes('6 earlier ones are not shown') && html.includes('agent/cart-a1') && html.includes('pull/7'));
+  assert.match(workPage(workSnapshot({ agent: { name: 'x', intent: '' } })), /No changes yet[\s\S]*Nothing said yet/);
+  const { briefHtml } = await import('../src/workshare.js');
+  assert.equal(briefHtml('Hi <b onclick=x>b</b> [a](javascript:alert(1)) [w](https://x.y) ![img](https://e/i.png)').trim(), '<p>Hi &lt;b onclick=x&gt;b&lt;/b&gt; a <a href="https://x.y" rel="noopener noreferrer">w</a> img</p>');
+  assert.ok(html.includes('<h2>Problem</h2>'), 'the brief as Markdown');
+
+  let visits = 0;
+  let fail = false;
+  const page = await servePage(async () => {
+    visits++;
+    if (fail) throw Object.assign(new Error('Showing the work is held: secret patent'), { status: 409 });
+    return { ...snap, intent: `visit ${visits}` };
+  });
+  const procs = [];
+  const fake = (args) => {
+    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), args, kill: () => p.emit('exit', 0) });
+    procs.push(p);
+    setTimeout(() => (p.stderr.emit('data', 'INF |  https://w1.trycloudflare.com  |\n'), p.stderr.emit('data', 'INF Registered tunnel connection\n')), 10);
+    return p;
+  };
+  const sh = new Shares({ spawnTunnel: fake, tailscaleState: async () => null });
+  const s = await sh.create({ agentId: 'a1', agentName: 'cart', minutes: 30, page });
+  assert.equal(s.kind, 'work');
+  assert.ok(!('page' in s));
+  const gate = procs[0].args.at(-1);
+  const key = new URL(s.url).searchParams.get('k');
+  assert.equal((await fetch(`${gate}/`)).status, 404, 'no key, nothing');
+  const first = await fetch(`${gate}/?k=${key}`, { redirect: 'manual' });
+  const cookie = first.headers.get('set-cookie').split(';')[0];
+  const r = await fetch(`${gate}/`, { headers: { cookie } });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.match(await r.text(), /visit 1/);
+  assert.match(await (await fetch(`${gate}/`, { headers: { cookie } })).text(), /visit 2/, 'drawn again on each visit');
+  assert.equal((await fetch(`${gate}/api/agents`, { headers: { cookie } })).status, 404, 'only the page');
+  assert.equal((await fetch(`${gate}/`, { method: 'POST', headers: { cookie } })).status, 404);
+  fail = true;
+  const held = await fetch(`${gate}/`, { headers: { cookie } });
+  assert.equal(held.status, 503);
+  assert.equal(await held.text(), "The work can't be shown right now.\n", 'why stays here');
+  assert.match(previewComment(s), /^\*\*How this change was made:\*\* https:\/\/w1/);
+  assert.match(previewComment(s), /What cart was asked, its brief, the conversation and the changes, read-only/);
+  assert.match(endedComment(s), /^~~How this change was made~~/);
+  sh.stop(s.id);
+  await new Promise((r2) => setTimeout(r2, 20));
+  assert.equal(page.listening, false, 'the page closes with the link');
+
+  // A link that can't be made closes its page too.
+  const page2 = await servePage(async () => snap);
+  const failing = new Shares({ tailscaleState: async () => null, spawnTunnel: () => { const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} }); setTimeout(() => p.emit('exit', 1), 10); return p; } });
+  await assert.rejects(failing.create({ minutes: 30, page: page2 }), /cloudflared stopped/);
+  await new Promise((r2) => setTimeout(r2, 20));
+  assert.equal(page2.listening, false);
 });
 
 test('share links: tunnels left by a run that was killed are ended at the next start; nothing else is', async () => {
@@ -9974,7 +10066,7 @@ test('network limits: hosts cleaned, and Claude Code sandbox settings with Agent
 });
 
 test('cloud runs: the workflow (valid, inputs never pasted into a script), setup, start, follow, collect and continue, through a stand-in gh', async () => {
-  const { Cloud, WORKFLOW, githubSlug, workflowYaml } = await import('../src/cloud.js');
+  const { Cloud, WORKFLOW, WORKFLOW_VERSION, githubSlug, workflowYaml, workflowVersion } = await import('../src/cloud.js');
   const YAML = (await import('yaml')).default;
   assert.equal(githubSlug('git@github.com:acme/web.git'), 'acme/web');
   assert.equal(githubSlug('https://github.com/acme/web'), 'acme/web');
@@ -9984,16 +10076,29 @@ test('cloud runs: the workflow (valid, inputs never pasted into a script), setup
   assert.equal(wf['run-name'], 'agentmgr ${{ inputs.run_id }}');
   for (const step of wf.jobs.agent.steps) if (step.run) assert.doesNotMatch(step.run, /\$\{\{/, `no expression inside a script: ${step.name}`);
   assert.equal(wf.jobs.agent.env.INTENT, '${{ inputs.intent }}');
+  assert.equal(workflowVersion(workflowYaml()), WORKFLOW_VERSION);
+  assert.equal(workflowVersion('name: Agent Manager cloud agent\n'), 1, 'a file from before versions');
+  const names = wf.jobs.agent.steps.map((x) => x.name ?? x.uses);
+  assert.ok(names.indexOf("Install the project's dependencies") < names.indexOf('Run the agent'), 'ready before the agent starts');
+  assert.equal(wf.jobs.agent.steps.find((x) => x.name === "Install the project's dependencies")['continue-on-error'], true, 'a failed install does not stop the run');
+  assert.ok(wf.jobs.agent.steps.some((x) => x.uses === 'actions/cache@v4' && /package-lock\.json/.test(x.with.key)));
+  assert.match(wf.jobs.agent.steps.find((x) => x.name === 'Run the agent').run, /agentmgr look <url> --out \$RUNNER_TEMP\/agentmgr\/looks/);
+  assert.match(wf.jobs.agent.steps.find((x) => /screenshot tool/.test(x.name ?? '')).run, /npm install -g --ignore-scripts ai-agentmanager/);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-cloud-'));
   const calls = [];
   let runState = { status: 'in_progress', conclusion: null };
   let workflowThere = false;
+  let workflowText = workflowYaml();
   const run = async (cmd, args, opts = {}) => {
     calls.push([args.join(' '), opts.input ?? null]);
     const a = args.join(' ');
     if (cmd === 'git') return 'git@github.com:acme/web.git\n';
-    if (a.startsWith(`api repos/acme/web/contents/${WORKFLOW}`)) { if (!workflowThere) throw new Error('404'); return 'sha'; }
+    if (a.startsWith(`api repos/acme/web/contents/${WORKFLOW}`)) {
+      if (!workflowThere) throw new Error('404');
+      // As GitHub gives it: base64 in lines.
+      return a.endsWith('.sha') ? 'f1le5ha\n' : `${Buffer.from(workflowText).toString('base64').replace(/.{60}/g, '$&\n')}\n`;
+    }
     if (a.startsWith('secret list')) return 'CLAUDE_CODE_OAUTH_TOKEN\n';
     if (a === 'api repos/acme/web --jq .default_branch') return 'main\n';
     if (a.startsWith('api repos/acme/web/git/ref/heads/main')) return 'abc\n';
@@ -10003,13 +10108,25 @@ test('cloud runs: the workflow (valid, inputs never pasted into a script), setup
       const out = args[args.indexOf('-D') + 1];
       fs.writeFileSync(path.join(out, 'BRIEF.md'), '## Problem\nx\n## Results\nOutcome: done\n- Delivered: the fix\n');
       fs.writeFileSync(path.join(out, 'result.txt'), 'https://github.com/acme/web/pull/9\n');
+      fs.writeFileSync(path.join(out, 'install.txt'), 'added 120 packages\nexit 0 in 14 s\n');
+      // What `agentmgr look --out` left on the runner; the runner is the agent's, so not all of it is taken as is.
+      fs.mkdirSync(path.join(out, 'looks'));
+      fs.writeFileSync(path.join(out, 'looks', '1-cart-before.png'), 'PNG1');
+      fs.writeFileSync(path.join(out, 'looks', '2-cart.png'), 'PNG2');
+      fs.writeFileSync(path.join(out, 'looks', 'looks.json'), JSON.stringify([
+        { n: 1, file: '1-cart-before.png', label: 'cart', before: true, url: 'http://localhost:3000/cart', title: 'Cart', status: 200, errors: [], failed: [], at: '2026-12-03T10:00:00Z' },
+        { n: 2, file: '2-cart.png', label: 'cart', before: false, url: 'http://localhost:3000/cart', title: 'Cart', status: 200, errors: [{ type: 'console', text: 'x'.repeat(900) }], failed: [], extra: 'dropped' },
+        { n: 3, file: '../../etc/passwd', label: 'escape' },
+        { n: 4, file: '4-missing.png', label: 'gone' },
+      ]));
       return '';
     }
     if (a.startsWith('pr list')) return JSON.stringify([{ url: 'https://github.com/acme/web/pull/9', state: 'OPEN' }]);
     return '';
   };
   const created = [];
-  const manager = { resolveProject: (ref) => (ref === 'web' ? { shortcut: 'web', dir: '/w' } : null), createMany: ([intent], opts) => (created.push([intent, opts]), [{ id: 'loc1', name: opts.name }]) };
+  const adopted = [];
+  const manager = { resolveProject: (ref) => (ref === 'web' ? { shortcut: 'web', dir: '/w' } : null), createMany: ([intent], opts) => (created.push([intent, opts]), [{ id: 'loc1', name: opts.name }]), looks: { adopt: (id, from, list) => adopted.push([id, fs.readdirSync(from).sort(), list.length]) } };
   let started;
   const notified = [];
   const cloud = new Cloud({ manager, run, gh: 'gh', token: () => 'sk-ant-oat-tok', file: path.join(dir, 'cloud.json'), pollMs: 1e9, notify: (r) => notified.push(r.id) });
@@ -10021,7 +10138,18 @@ test('cloud runs: the workflow (valid, inputs never pasted into a script), setup
   assert.equal(st.setupPr, 'https://github.com/acme/web/pull/5');
   await assert.rejects(cloud.start('web', 'fix it'), /Merge the setup pull request first/);
   workflowThere = true;
-  assert.equal((await cloud.status('web')).ready, true);
+  assert.deepEqual(await cloud.status('web').then((x) => [x.ready, x.version, x.outdated]), [true, WORKFLOW_VERSION, false]);
+  // A workflow from before: runs still start; Update opens a pull request with this version's.
+  workflowText = workflowYaml().replace(/^# agentmgr-cloud-workflow: \d+\n/m, '');
+  assert.deepEqual(await cloud.status('web').then((x) => [x.ready, x.version, x.outdated, x.updatePr]), [true, 1, true, null]);
+  const up = await cloud.update('web');
+  const put = calls.findLast((c) => c[0].startsWith(`api -X PUT repos/acme/web/contents/${WORKFLOW}`))[0];
+  assert.ok(put.includes(`branch=agentmgr/update-cloud-workflow-${WORKFLOW_VERSION}`) && put.includes('sha=f1le5ha'), put.slice(0, 200));
+  assert.equal(up.updatePr, 'https://github.com/acme/web/pull/5');
+  assert.equal((await cloud.status('web')).updatePr, 'https://github.com/acme/web/pull/5', 'remembered until merged');
+  workflowText = workflowYaml();
+  assert.deepEqual(await cloud.status('web').then((x) => [x.outdated, x.updatePr]), [false, null], 'merged');
+  assert.equal((await cloud.update('web')).outdated, false, 'nothing to update');
   await assert.rejects(cloud.start('web', '  '), /What should/);
   started = await cloud.start('web', 'Fix the cart total; "quotes" and $(rm -rf /) stay text', { base: 'dev' });
   assert.match(started.id, /^[a-f0-9]{10}$/);
@@ -10035,11 +10163,19 @@ test('cloud runs: the workflow (valid, inputs never pasted into a script), setup
   const r = cloud.list()[0];
   assert.deepEqual([r.status, r.outcome, r.pr], ['completed', 'done', 'https://github.com/acme/web/pull/9']);
   assert.match(r.brief, /Delivered: the fix/);
+  assert.equal(r.install, 'exit 0 in 14 s');
+  assert.deepEqual(r.looks.map((l) => [l.n, l.file, l.before, l.cloud]), [[1, '1-cart-before.png', true, started.id], [2, '2-cart.png', false, started.id]], 'only PNGs named as look names them, that came back');
+  assert.equal(r.looks[1].errors[0].text.length, 400);
+  assert.ok(!('extra' in r.looks[1]));
+  assert.equal(fs.readFileSync(cloud.lookFile(started.id, '2-cart.png'), 'utf8'), 'PNG2');
+  assert.throws(() => cloud.lookFile(started.id, '../cloud.json'), /No such screenshot/);
+  assert.throws(() => cloud.lookFile(started.id, '4-missing.png'), /No such screenshot/);
   assert.deepEqual(notified, [started.id]);
   const a = cloud.continueHere(started.id);
   assert.equal(a.name, `cloud-${started.id}`);
   assert.match(created[0][0], new RegExp(`git fetch origin agentmgr/cloud-${started.id}[\\s\\S]*Delivered: the fix`));
   assert.equal(created[0][1].project, 'web');
+  assert.deepEqual(adopted, [['loc1', ['1-cart-before.png', '2-cart.png'], 2]], 'its screenshots join the agent that continues it');
   assert.equal(cloud.seen(started.id).seen, true);
   // Kept across restarts.
   const again = new Cloud({ manager, run, token: () => '', file: path.join(dir, 'cloud.json'), pollMs: 1e9 });

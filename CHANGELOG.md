@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.108.0 (2026-12-03)
+
+- **Share the work, read-only.** **🔗 Share → Share the work** (`agentmgr share <agent> --work`) makes a link to one page showing what the agent was asked, its brief, its changes (files, commits and the diff) and the conversation, for a teammate or client without Agent Manager. The page is drawn again on each visit while the link lasts. It has the same secret key, time limit and **Stop** as Share, and is served by a small page server of its own, so nothing else of Agent Manager is reachable through it; the page runs no scripts. Keys, tokens and the vault's secret values are shown as "[hidden]". Work kept private can't be shared, and a link stops showing it once it is. **Post on the PR** works for it, worded "How this change was made".
+- **Cloud runs check pages in a browser.** On GitHub's runner the agent can check pages it changed with `agentmgr look <url> --out …` in a headless Chrome. The screenshots come back as thumbnails in the run's window, and with **Continue here** they join the agent's own in **Proof**, marked "in the cloud". `agentmgr look --out <dir>` also works without the daemon, for CI.
+- **Cloud runs ready sooner.** The workflow installs the project's dependencies (npm, pnpm, yarn, pip, Go) before the agent starts, from a cache kept between runs. A failed install doesn't stop the run; the agent and the run's window say so.
+- **Update the workflow.** Projects set up with an older cloud workflow keep working; the Cloud runs window and `agentmgr cloud status` say so, and **Update the workflow** (`agentmgr cloud update <project>`) opens a pull request with the new one.
+- The Share and Cloud runs windows have padding again, so their text no longer touches the border on a phone.
+- **Tests:** the check that lists processes with `ps` has a larger output buffer, so a computer with many processes doesn't fail it.
+
 ## 1.107.0 (2026-12-03)
 
 - **Notifications on your devices, privately.** **☰ → Notifications on this device → Turn on for this device**, on the phone (on an iPhone, from Agent Manager added to the home screen) or a computer. Alerts then arrive like an app's, and a tap opens the agent, also when the page is already open. Each alert is encrypted on your computer for that device alone (Web Push, RFC 8291) and signed with a key made on your computer (VAPID, RFC 8292). Apple, Google or Mozilla only carry it and can't read it, with no app, no account and no ntfy. It needs an address with a real certificate, such as your Tailscale one (`….ts.net`); the window says so on the self-signed Wi-Fi address, and how to add the app to the home screen on an iPhone in Safari. The window lists every device with **Test** and **Remove**; a device that turned them off is removed by itself. Only browsers' push services are sent to. ntfy still works as before.
