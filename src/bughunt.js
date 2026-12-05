@@ -26,6 +26,17 @@
 // through the judge like any finding (and is filed as an issue when the hunt says so). What's
 // left is checked (only tests changed, the suite passes, the judge finds the tests real) and
 // opened as a draft pull request.
+//
+// Or steady flaky tests (mode "flaky"): before the agent starts, the app gathers which tests fail
+// now and then: checks Landing saw pass on a re-run, and GitHub Actions runs that passed on a later
+// attempt, with the tests their first attempt failed. The agent, on its own branch, makes each fail
+// on purpose (many runs, several at once, a busy computer), finds why (a wait that passes on what
+// was there before, a race with a process starting, a shared port or file, the order of tests,
+// time zones, randomness) and fixes the test so it waits on the real thing. Longer timeouts,
+// retries and skips are not fixes. A test that is flaky because the code has a race is reported
+// as a bug. The fix goes out as a draft pull request only when only tests changed, the agent's
+// runs fail before and pass after, the test command passes several times in a row here, and the
+// judge finds the fix real.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -39,7 +50,12 @@ export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_F
 export const FIX_FILE = 'FIX.json';
 export const fixPath = (agentId) => path.join(briefDir(agentId), FIX_FILE);
 
-export const MODES = { bugs: 'Find bugs', tests: 'Write tests for what the tests leave out' };
+export const MODES = { bugs: 'Find bugs', tests: 'Write tests for what the tests leave out', flaky: 'Steady the tests that fail now and then' };
+// Name prefixes of the modes' hunts ("tests: shop/src").
+const PREFIX = { tests: 'tests: ', flaky: 'flaky: ' };
+// A flaky fix is run this many times in a row here before it goes out.
+export const FLAKY_RERUNS = 3;
+const MAX_FLAKES = 10;
 export const FOCUS = { changes: 'What changed since the last run', module: 'The whole module, a part at a time' };
 export const KINDS = {
   correctness: 'Wrong results and edge cases',
@@ -89,6 +105,7 @@ export function cleanPath(p) {
 /** The hunter's instructions: read-only, findings with evidence in `file` as JSON. */
 export function hunterPrompt(file, h) {
   if (h.mode === 'tests') return testWriterPrompt(file, h);
+  if (h.mode === 'flaky') return flakyPrompt(file, h);
   const where = h.path ? `the folder ${h.path} (and what it calls, as far as needed to judge a bug)` : 'the repository';
   const kinds = h.kinds?.length ? h.kinds.map((k) => KINDS[k] ?? k).join('; ') : 'any kind of bug';
   const scope =
@@ -249,6 +266,129 @@ export function testsPrBody(h, report, check, bugs = [], testCommand = null) {
     .join('\n\n');
 }
 
+/**
+ * The tests a CI log shows failing ("not ok 3 - name", "✖ name", "FAIL path", "--- FAIL: TestX",
+ * "FAILED path::test"), each once, from `gh run view --log-failed` (job, step and time stamp first).
+ */
+export function failingTests(log, max = 8) {
+  const out = new Set();
+  for (const raw of String(log ?? '').split('\n')) {
+    const l = raw.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z\s?/, '').trim();
+    const m = /^not ok \d+ - (.+)$/.exec(l) ?? /^✖ (.+?)(?: \([\d.]+m?s\))?$/.exec(l) ?? /^--- FAIL: (\S+)/.exec(l) ?? /^FAILED (\S+::\S+)/.exec(l) ?? /^FAIL (\S+\.\w+)\b/.exec(l);
+    if (m && !/^(tests?|failing tests:)$/i.test(m[1])) out.add(clip(m[1], 200));
+    if (out.size >= max) break;
+  }
+  return [...out];
+}
+
+/** What was seen of flaky tests, cleaned up: [{ where, what, tests[], url, at }], newest first. */
+export function normalizeFlakes(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((f) => f && (f.tests?.length || f.what))
+    .map((f) => ({ where: clip(f.where, 80) || 'CI', what: clip(f.what, 200), tests: (Array.isArray(f.tests) ? f.tests : []).slice(0, 8).map((t) => clip(t, 200)), url: /^https:\/\//.test(f.url ?? '') ? clip(f.url, 300) : null, at: f.at ?? null }))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .slice(0, MAX_FLAKES);
+}
+
+/** A flaky test steadier's instructions: make it fail, find why, fix the test (not the timeout). */
+export function flakyPrompt(file, h) {
+  const where = h.path ? `the folder ${h.path}` : 'the repository';
+  const seen = (h.flakes ?? []).map((f) => `- ${f.where}${f.what ? ` (${f.what})` : ''}${f.at ? `, ${String(f.at).slice(0, 10)}` : ''}: ${f.tests.length ? f.tests.join('; ') : 'the failing tests were not named'}${f.url ? ` ${f.url}` : ''}`);
+  return [
+    `You are steadying flaky tests in this repository for the user, in the background, on a branch of your own: tests in ${where} that fail now and then and pass when run again. Nobody will answer questions: decide yourself.`,
+    seen.length || h.named
+      ? `What was seen:\n${[...seen, h.named ? `- The user names: ${h.named}` : null].filter(Boolean).join('\n')}`
+      : `Nothing was seen failing yet. Find the likely ones: tests that wait on timers or sleeps, start processes or servers, share ports, files or global state, or depend on order, time or randomness. ${h.testCommand ? '' : 'Look at the CI config too.'}`,
+    `${h.testCommand ? `The project's tests run with: ${h.testCommand}.` : "Find how the project's tests run (package.json, Makefile, pyproject, CI config)."} Find how to run one test or one file on its own.`,
+    'For each test: first make it fail on purpose, and count. Run it many times (20 or more when it is fast), several copies at once, and with the computer busy (a few processes spinning the CPU), as a crowded CI runner is. Note the runs and the failures, and what it printed when it failed. A test you can\'t make fail: read it for the cause anyway, and fix it only if you can show the cause in the code; else say so in "notReproduced".',
+    'Then find why it fails, and fix the test so it waits on the real thing: wait for the state or event it needs, not for an amount of time; read what it needs fresh, not what an earlier step left; start what it needs before it acts (a process ready, a handler set); use its own port, folder and data; make clocks, time zones and random numbers fixed. ' +
+      "Longer timeouts alone, retries, sleeps, skipping or loosening the assertion are not fixes: don't. Then run it again the same way and count: it must not fail.",
+    "Change only tests and their helpers and fixtures. Don't commit, push or open a pull request: that's done for you once the fix is checked. If a test is flaky because the product code has a race (the test is right), don't fix the code: report it as a bug, with how you made it fail as its evidence.",
+    'Run the whole suite at the end: it must pass.',
+    `Write what you did to ${file} as JSON, and keep it current while you work:\n` +
+      '{\n' +
+      '  "headSha": "<git rev-parse HEAD>",\n' +
+      '  "flaky": {\n' +
+      '    "command": "<how you ran them many times, busy>",\n' +
+      '    "tests": [{ "name": "<test>", "file": "<test file>", "cause": "<why it failed now and then>", "fix": "<what you changed>",\n' +
+      '      "before": { "runs": <n>, "fails": <n> }, "after": { "runs": <n>, "fails": <n> } }],\n' +
+      '    "notReproduced": ["<test: what you tried, and what you think>"],\n' +
+      '    "suite": { "command": "<how you ran all the tests>", "passed": true|false, "output": "<the last lines it printed>" }\n' +
+      '  },\n' +
+      '  "findings": [{ "title": "<short: the race in the code>", "file": "<path>", "line": <line or null>,\n' +
+      `    "kind": "${Object.keys(KINDS).join('|')}", "severity": "${SEVERITIES.join('|')}",\n` +
+      '    "why": "<the timing, what happens, what should happen>",\n' +
+      '    "evidence": { "type": "test", "detail": "<how you made it fail, and what it printed>", "test": "<the test>" },\n' +
+      '    "fix": "<what would fix it>", "confidence": <0 to 1> }],\n' +
+      '  "notes": "<anything else, in a few lines>"\n' +
+      '}',
+    'When you are done, set your status as done in the brief, with how many tests you steadied, in one line.',
+  ].join('\n\n');
+}
+
+const count = (v) => Math.max(0, Math.min(1_000_000, Math.floor(Number(v) || 0)));
+
+/** A steadier's "flaky" section, cleaned up, or null. */
+export function normalizeFlaky(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const tests = (Array.isArray(raw.tests) ? raw.tests : [])
+    .filter((t) => t?.name)
+    .slice(0, 30)
+    .map((t) => ({ name: clip(t.name, 200), file: clip(t.file, 300), cause: clip(t.cause, 600), fix: clip(t.fix, 600), before: { runs: count(t.before?.runs), fails: count(t.before?.fails) }, after: { runs: count(t.after?.runs), fails: count(t.after?.fails) } }));
+  return {
+    command: raw.command ? clip(raw.command, 300) : null,
+    tests,
+    notReproduced: (Array.isArray(raw.notReproduced) ? raw.notReproduced : []).slice(0, 20).map((g) => clip(g, 400)).filter(Boolean),
+    suite: { command: raw.suite?.command ? clip(raw.suite.command, 300) : null, passed: raw.suite?.passed === true, output: clip(raw.suite?.output, 2000) },
+  };
+}
+
+/** Why a steadier's fix can't go out, or null when it can. */
+export function flakyProblem(report, files) {
+  if (!files.length) return report?.tests?.length ? 'It changed no tests' : 'It found no test it could make fail';
+  const other = files.filter((f) => !isTest(f));
+  if (other.length) return `It changed files that aren't tests: ${other.slice(0, 5).join(', ')}${other.length > 5 ? ` and ${other.length - 5} more` : ''}`;
+  if (!report?.tests?.length) return 'It wrote no report of the tests it steadied';
+  const still = report.tests.filter((t) => t.after.fails > 0 || !t.after.runs);
+  if (still.length) return `${still.map((t) => t.name).slice(0, 3).join('; ')}: ${still[0].after.runs ? `still failed ${still[0].after.fails} of ${still[0].after.runs} after the fix` : 'not run again after the fix'}`;
+  if (!report.suite.passed) return 'The test suite fails with its change (as it ran it)';
+  return null;
+}
+
+/** The judge's question: is this a real fix of the cause, or a longer wait? */
+export function flakyCheckPrompt(h, report, diff) {
+  return [
+    `An agent fixed tests that fail now and then${h.path ? ` in the folder ${h.path}` : ''}, without a person watching. Review the fix before it goes to the user as a pull request: does it remove the cause it names, so the test waits on the real state or event, uses its own resources, and fixes time and randomness? ` +
+      'Reject a fix that only makes timeouts longer, adds retries or sleeps, skips or disables tests, loosens what they check, or changes anything that is not a test, its helpers or fixtures.',
+    `What it says it found:\n${(report?.tests ?? []).map((t) => `- ${t.name}: ${t.cause} Fixed by: ${t.fix} (failed ${t.before.fails} of ${t.before.runs} before, ${t.after.fails} of ${t.after.runs} after)`).join('\n')}`,
+    `The change:\n${String(diff ?? '').slice(0, 30_000)}`,
+    'Reply with JSON only: { "ok": true|false, "confidence": <0 to 1>, "reason": "<one or two sentences>" }',
+  ].join('\n\n');
+}
+
+/** The draft pull request's description: each test, why it failed, the fix, the counts. */
+export function flakyPrBody(h, report, check, bugs = [], testCommand = null, reruns = FLAKY_RERUNS) {
+  return [
+    `Steadies tests that failed now and then${h.path ? ` in \`${h.path}\`` : ''}, from a flaky test hunt.`,
+    (report?.tests ?? []).map((t) => `**${t.name}**${t.file ? ` (\`${t.file}\`)` : ''}\n\n- Why: ${t.cause || '—'}\n- Fix: ${t.fix || '—'}\n- Failed ${t.before.fails} of ${t.before.runs} runs before, ${t.after.fails} of ${t.after.runs} after${report.command ? `, run with \`${report.command}\`` : ''}.`).join('\n\n'),
+    (h.flakes ?? []).length ? `**Seen failing**\n\n${h.flakes.map((f) => `- ${f.where}: ${f.tests.join('; ') || f.what}${f.url ? ` (${f.url})` : ''}`).join('\n')}` : null,
+    '**How it was checked**',
+    [
+      '- Only tests, their helpers and fixtures changed.',
+      `- The whole suite passes${report?.suite?.command ? ` (\`${report.suite.command}\`)` : ''}.`,
+      testCommand ? `- Run again here ${reruns} times in a row before this pull request: \`${testCommand}\` passed each time.` : null,
+      check ? `- The AI judge reviewed the fix: ${check.reason || 'it holds up'} (confidence ${Math.round(check.confidence * 100)}%).` : null,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    bugs.length ? `**Races in the code it found** (not fixed here)\n\n${bugs.map((f) => `- ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ''}\`)` : ''}${f.issueUrl ? `: ${f.issueUrl}` : ''}`).join('\n')}` : null,
+    report?.notReproduced?.length ? `**Couldn't make fail**\n\n${report.notReproduced.map((g) => `- ${g}`).join('\n')}` : null,
+    '_Opened as a draft by AI Agent Manager. Nothing was merged: look it over, then mark it ready._',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 const lineOf = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
 /** FINDINGS.json, cleaned up: unknown values dropped, lengths capped. */
@@ -278,6 +418,7 @@ export function normalizeFindings(raw) {
     findings,
     notes: clip(raw.notes, 2000),
     tests: normalizeTests(raw.tests),
+    flaky: normalizeFlaky(raw.flaky),
   };
 }
 
@@ -586,7 +727,7 @@ export class BugHunts {
     const project = String(input.project ?? prev.project ?? '').trim().replace(/^@/, '');
     if (!project) throw err(400, 'Pick a project to hunt in');
     const mode = input.mode ?? prev.mode ?? 'bugs';
-    if (!MODES[mode]) throw err(400, `The mode is ${Object.keys(MODES).join(' or ')}`);
+    if (!MODES[mode]) throw err(400, `The mode is ${Object.keys(MODES).slice(0, -1).join(', ')} or ${Object.keys(MODES).at(-1)}`);
     if (!this.manager.resolveProject(project)) throw err(400, `No project @${project}; see agentmgr project ls`);
     const focus = input.focus ?? prev.focus ?? 'changes';
     if (!FOCUS[focus]) throw err(400, `The focus is ${Object.keys(FOCUS).join(' or ')}`);
@@ -600,7 +741,9 @@ export class BugHunts {
     if (!SEVERITIES.includes(fixAt)) throw err(400, `Fix automatically from ${SEVERITIES.join(', ')}`);
     const flag = (k) => Boolean(input[k] ?? prev[k] ?? false);
     const testCommand = clip(input.testCommand ?? prev.testCommand ?? '', 300) || null;
-    // A test writer works alone, on its own branch.
+    // The tests you know are flaky, in your words (a steadier starts with them).
+    const named = mode === 'flaky' ? clip(input.named ?? prev.named ?? '', 500) || null : null;
+    // A test writer or steadier works alone, on its own branch.
     const team = mode === 'bugs' && flag('team');
     const lenses = team ? teamLenses(input.lenses ?? prev.lenses) : prev.lenses ?? null;
     if (team && splitBudget(raw, lenses.length) < MIN_HUNTER_USD) throw err(400, `A team of ${lenses.length} needs a cost limit of at least $${MIN_HUNTER_USD * lenses.length} (each hunter gets an equal share)`);
@@ -612,11 +755,12 @@ export class BugHunts {
       kinds,
       schedule,
       maxUsd: Math.round(raw * 100) / 100,
-      name: clip(input.name ?? prev.name ?? '', 80) || `${mode === 'tests' ? 'tests: ' : ''}${project}${p ? `/${p}` : ''}`,
+      name: clip(input.name ?? prev.name ?? '', 80) || `${PREFIX[mode] ?? ''}${project}${p ? `/${p}` : ''}`,
       autoFix: flag('autoFix'),
       fixAt,
       fileIssues: flag('fileIssues'),
       testCommand,
+      named,
       team,
       lenses,
     };
@@ -655,6 +799,51 @@ export class BugHunts {
     return this.run(h.id);
   }
 
+  /**
+   * Steady flaky tests now: the flaky test hunt for this project and folder (made the first time,
+   * its settings updated after), started at once with what was seen failing.
+   */
+  async steadyTests(input = {}) {
+    const want = this.settings({ focus: 'module', ...input, mode: 'flaky' });
+    const busy = this.runningAgent();
+    if (busy) throw err(409, `A hunt is running already (${busy.name}); one at a time`);
+    const same = this.hunts.find((x) => x.mode === 'flaky' && x.project === want.project && x.path === want.path);
+    const h = same ? this.mustHunt(this.update(same.id, { ...input, mode: 'flaky' }).id) : this.mustHunt(this.add({ focus: 'module', ...input, mode: 'flaky' }).id);
+    return this.start(h.id);
+  }
+
+  /**
+   * What was seen of the project's flaky tests: its agents' pull request checks that passed when
+   * Landing ran them again, and GitHub Actions runs that passed on a later attempt (with the tests
+   * their first attempt failed), kept on the hunt for its next run. Nothing seen is fine.
+   */
+  async gatherFlakes(h) {
+    const seen = [];
+    const runs = new Set();
+    const ci = this.git?.flakes ? await this.git.flakes(h.project).catch((e) => (this.log(`bughunt: ${h.name}: couldn't read CI runs: ${e.message}`), [])) : [];
+    for (const f of ci) {
+      if (f.runId) runs.add(String(f.runId));
+      seen.push(f);
+    }
+    for (const a of this.store.list()) {
+      if (a.project !== h.project) continue;
+      for (const [key, rec] of Object.entries(a.landing?.reruns ?? {})) {
+        if (rec.result !== 'passed' || (rec.runs ?? []).some((id) => runs.has(String(id)))) continue;
+        seen.push({ where: 'a pull request check', what: (rec.flaky ?? rec.checks ?? []).join(', '), tests: [], url: key.split('@')[0], at: rec.doneAt ?? rec.at });
+      }
+    }
+    h.flakes = normalizeFlakes(seen);
+    this.store.save();
+    return h.flakes;
+  }
+
+  /** Run a hunt now; a flaky test hunt first looks again at what was seen failing. */
+  async start(id, opts = {}) {
+    const h = this.mustHunt(id);
+    if (h.mode === 'flaky' && !this.runningAgent()) await this.gatherFlakes(h);
+    return this.run(id, opts);
+  }
+
   /** The hunt agent running now, if any (one at a time, so hunts never crowd out your own work). */
   runningAgent() {
     return this.store.list().find((a) => a.hunting && a.desired === 'running' && !a.hunting.ingestedAt) ?? null;
@@ -672,13 +861,15 @@ export class BugHunts {
     const base = { huntId: h.id, path: h.path, focus: h.focus, kinds: h.kinds, since: h.focus === 'changes' ? h.lastSha : null, covered: h.focus === 'module' ? h.covered : [], by };
     const what = h.focus === 'changes' ? 'recent changes' : 'whole module';
     const slug = (t) => t.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40);
-    if (h.mode === 'tests') {
+    if (h.mode === 'tests' || h.mode === 'flaky') {
       // Its tests go out as a pull request: a branch of its own, and nothing asked of you on the way.
+      const flaky = h.mode === 'flaky';
+      const bare = h.name.replace(/^(tests|flaky): /, '');
       const agent = this.manager.create({
         project: h.project,
-        intent: `Write tests: ${h.name} (${what})`,
-        name: slug(`tests-${h.name.replace(/^tests: /, '')}`),
-        hunting: { ...base, mode: 'tests', testCommand: h.testCommand ?? null },
+        intent: flaky ? `Steady flaky tests: ${bare}` : `Write tests: ${bare} (${what})`,
+        name: slug(`${flaky ? 'flaky' : 'tests'}-${bare}`),
+        hunting: { ...base, mode: h.mode, testCommand: h.testCommand ?? null, ...(flaky ? { flakes: h.flakes ?? [], named: h.named ?? null } : {}) },
         worktree: true,
         planReview: false,
         acceptance: false,
@@ -687,10 +878,10 @@ export class BugHunts {
         benchmarks: false,
       });
       this.manager.patch(agent.id, { budgetUsd: h.maxUsd });
-      h.runs.unshift({ agentId: agent.id, at: now(), by, status: 'running', mode: 'tests' });
+      h.runs.unshift({ agentId: agent.id, at: now(), by, status: 'running', mode: h.mode });
       h.runs.splice(MAX_RUNS);
       this.store.save();
-      this.log(`bughunt: ${h.name}: started ${agent.name} writing tests`);
+      this.log(`bughunt: ${h.name}: started ${agent.name} ${flaky ? 'steadying flaky tests' : 'writing tests'}`);
       return { hunt: this.view(h), agent: { id: agent.id, name: agent.name } };
     }
     if (!h.team) {
@@ -771,10 +962,10 @@ export class BugHunts {
       this.store.save();
       const fixing = h?.autoFix ? this.autoFix(h, agentId) : null;
       let tests = null;
-      if (agent.hunting.mode === 'tests' && h) {
+      if ((agent.hunting.mode === 'tests' || agent.hunting.mode === 'flaky') && h) {
         // The bugs its tests showed and nobody is fixing: filed when the hunt says so.
-        if (h.fileIssues) await this.fileFound(agentId);
-        tests = await this.settleTests(h, agentId, got?.tests ?? null);
+        if (h.fileIssues) await this.fileFound(agentId, agent.hunting.mode);
+        tests = await this.settleTests(h, agentId, (agent.hunting.mode === 'flaky' ? got?.flaky : got?.tests) ?? null);
       }
       // Its work is in the list now: the session needn't stay open.
       try {
@@ -1018,10 +1209,11 @@ export class BugHunts {
   }
 
   /** A run's kept findings that no fix is under way for, filed as issues (each once). */
-  async fileFound(agentId) {
+  async fileFound(agentId, mode = 'tests') {
+    const by = mode === 'flaky' ? '_Found by a flaky test hunt in AI Agent Manager: the test above fails now and then because of it._' : '_Found by a test writing hunt in AI Agent Manager: the test above fails._';
     for (const f of this.findings.filter((x) => x.foundBy === agentId && x.status === 'open' && !x.issueUrl)) {
       try {
-        f.issueUrl = await this.git.fileIssue(f.project, { title: f.title, body: findingMarkdown(f).replace('_Found by a bug hunt in AI Agent Manager._', '_Found by a test writing hunt in AI Agent Manager: the test above fails._') });
+        f.issueUrl = await this.git.fileIssue(f.project, { title: f.title, body: findingMarkdown(f).replace('_Found by a bug hunt in AI Agent Manager._', by) });
         if (f.issueUrl) f.status = 'filed';
       } catch (e) {
         f.issueError = clip(e.message, 300);
@@ -1031,9 +1223,10 @@ export class BugHunts {
   }
 
   /**
-   * A test writer is done: only test files changed, the suite passes (run again here when the
-   * hunt has a test command) and the judge finds the tests real; then they are committed and
-   * opened as a draft pull request. The result is kept with the run. Safe to call twice.
+   * A test writer or steadier is done: only test files changed, the suite passes (run again here
+   * when the hunt has a test command: once for new tests, a few times in a row for a flaky fix)
+   * and the judge finds the tests, or the fix, real; then they are committed and opened as a draft
+   * pull request. The result is kept with the run. Safe to call twice.
    */
   async settleTests(h, agentId, report) {
     const r = h.runs.find((x) => x.agentId === agentId);
@@ -1044,39 +1237,49 @@ export class BugHunts {
       let problem = this.git ? null : "Pull requests can't be opened from here";
       const diff = problem ? '' : await this.git.diff(agentId).catch(() => '');
       const files = changedPaths(diff);
-      problem ??= testsProblem(report, files);
-      if (!problem && h.testCommand) {
+      const flaky = h.mode === 'flaky';
+      problem ??= flaky ? flakyProblem(report, files) : testsProblem(report, files);
+      // A flaky fix that passes once proves little: a few times in a row.
+      for (let i = 0; !problem && h.testCommand && i < (flaky ? FLAKY_RERUNS : 1); i++) {
         const t = await this.git.test(agentId, h.testCommand).catch((e) => ({ passed: false, output: e.message }));
         if (!t.passed) {
           const ran = report?.suite?.command && report.suite.command !== h.testCommand ? ` It ran them with \`${report.suite.command}\`, where they passed.` : '';
-          problem = `The tests fail with ${h.testCommand}${t.output ? `: ${failedLines(t.output)}` : ''}.${ran}`;
+          problem = `The tests fail with ${h.testCommand}${flaky ? ` (run ${i + 1} of ${FLAKY_RERUNS})` : ''}${t.output ? `: ${failedLines(t.output)}` : ''}.${ran}`;
         }
       }
       let check = null;
       if (!problem && this.judge && this.judge.enabled !== false) {
-        check = await this.judge.ask(`tests:${h.id}:${agentId}`, agent, testsCheckPrompt(h, diff), (d) => typeof d.ok === 'boolean').catch(() => null);
-        if (!check) problem = "The judge couldn't review the tests";
-        else if (!(check.ok && check.confidence >= KEEP_AT)) problem = `The judge didn't accept the tests: ${clip(check.reason, 400) || 'no reason given'}`;
+        check = await this.judge.ask(`${flaky ? 'flaky' : 'tests'}:${h.id}:${agentId}`, agent, flaky ? flakyCheckPrompt(h, report, diff) : testsCheckPrompt(h, diff), (d) => typeof d.ok === 'boolean').catch(() => null);
+        if (!check) problem = `The judge couldn't review the ${flaky ? 'fix' : 'tests'}`;
+        else if (!(check.ok && check.confidence >= KEEP_AT)) problem = `The judge didn't accept the ${flaky ? 'fix' : 'tests'}: ${clip(check.reason, 400) || 'no reason given'}`;
       }
       const bugs = this.findings.filter((f) => f.foundBy === agentId && f.status !== 'dropped');
       const counted = (report?.added ?? []).reduce((t, a) => t + a.count, 0);
-      const base = { files: files.length, added: counted, coverage: report?.coverage ?? null, gaps: report?.gaps ?? [], bugs: bugs.length, doneAt: now() };
+      const base = flaky
+        ? { files: files.length, steadied: report?.tests?.map((t) => ({ name: t.name, before: t.before, after: t.after })) ?? [], notReproduced: report?.notReproduced?.length ?? 0, bugs: bugs.length, doneAt: now() }
+        : { files: files.length, added: counted, coverage: report?.coverage ?? null, gaps: report?.gaps ?? [], bugs: bugs.length, doneAt: now() };
+      // Nothing to fix (no test failed, nothing changed): said as it is, not as a failure.
+      if (flaky && !files.length && !report?.tests?.length && !bugs.length) {
+        r.tests = { ...base, state: 'none', reason: clip(problem, 600) };
+        this.store.save();
+        return r.tests;
+      }
       if (!problem) {
-        const title = `Tests: ${h.name.replace(/^tests: /, '')}`.slice(0, 100);
+        const title = `${flaky ? 'Steady flaky tests' : 'Tests'}: ${h.name.replace(/^(tests|flaky): /, '')}`.slice(0, 100);
         try {
           await this.git.commit(agentId, title).catch((e) => {
             if (!/nothing to commit/i.test(e.message)) throw e;
           });
-          const pr = await this.git.pr(agentId, { title, body: testsPrBody(h, report, check, bugs, h.testCommand ?? null), draft: true });
+          const pr = await this.git.pr(agentId, { title, body: flaky ? flakyPrBody(h, report, check, bugs, h.testCommand ?? null) : testsPrBody(h, report, check, bugs, h.testCommand ?? null), draft: true });
           r.tests = { ...base, state: 'pr', prUrl: pr.url ?? null, check: check ? { confidence: check.confidence, reason: clip(check.reason, 600) } : null };
-          this.log(`bughunt: ${h.name}: tests as a draft pull request ${r.tests.prUrl ?? '(no link)'}`);
+          this.log(`bughunt: ${h.name}: ${flaky ? 'the flaky fix' : 'tests'} as a draft pull request ${r.tests.prUrl ?? '(no link)'}`);
         } catch (e) {
           problem = `Checked, but the pull request couldn't be opened: ${e.message}`;
         }
       }
       if (problem) {
         r.tests = { ...base, state: 'failed', reason: clip(problem, 600) };
-        this.log(`bughunt: ${h.name}: the tests didn't go out: ${problem}`);
+        this.log(`bughunt: ${h.name}: ${flaky ? 'the fix' : 'the tests'} didn't go out: ${problem}`);
       }
       this.store.save();
       return r.tests;
@@ -1093,7 +1296,7 @@ export class BugHunts {
     const due = this.hunts.find((h) => h.schedule === 'nightly' && !(h.runs[0] && at.getTime() - Date.parse(h.runs[0].at) < 20 * 3_600_000));
     if (!due) return null;
     try {
-      return this.run(due.id, { by: 'schedule' });
+      return await this.start(due.id, { by: 'schedule' });
     } catch (e) {
       this.log(`bughunt: ${due.name}: ${e.message}`);
       return null;
@@ -1188,6 +1391,7 @@ export class BugHunts {
       running,
       focus: FOCUS,
       modes: MODES,
+      flakyReruns: FLAKY_RERUNS,
       lenses: Object.fromEntries(Object.entries(LENSES).map(([k, l]) => [k, l.label])),
       team: TEAM,
       kinds: KINDS,

@@ -6,6 +6,8 @@
 // a team: a hunter per lens at once, their findings put together, each marked with the lenses that
 // found it. 🧪 Write tests starts a test writing hunt on a project or folder: tests for what the
 // tests leave out, as a draft pull request, and the bugs they show listed here (and filed, if asked).
+// 🎯 Flaky tests starts a hunt that steadies the tests seen failing now and then: the fix of each,
+// as a draft pull request, and a race in the code itself listed here as a bug.
 
 import { holdWhilePicking, rowKeys } from './rowkeys.js';
 import { expandButton, expandable } from './expand.js';
@@ -145,8 +147,46 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
       : `the tests didn't go out: ${esc(t.reason ?? '')}${esc(bugs)}`;
   }
 
+  /** A flaky test hunt: where, which tests you know of, what it may cost, the command run again. */
+  function flakyForm(h) {
+    const p = h ?? { schedule: 'manual', maxUsd: 5, path: '', project: projects[0]?.shortcut ?? '', fileIssues: false, testCommand: '', named: '' };
+    const seen = h?.flakes?.length ? `<p class="hint">Seen failing last time: ${h.flakes.map((f) => `${esc(f.where)}: ${esc(f.tests.join('; ') || f.what)}`).join(' · ')}</p>` : '';
+    return `<form class="hunt-form alerts-body" data-hunt-form="${esc(h?.id ?? 'flaky')}">
+      <h3>${h ? `Edit ${esc(h.name)}` : '🎯 Steady flaky tests'}</h3>
+      <p class="hint">Tests that fail now and then and pass when run again. First the app looks at what was seen failing: the project's pull request checks that passed when run again, and its GitHub Actions runs that passed on a later attempt, with the tests their first attempt failed. An agent on a branch of its own makes each fail on purpose (many runs, several at once, a busy computer), finds why and fixes the test so it waits on the real thing. Longer timeouts, retries and skips don't count as fixes. A race in the code itself is reported here as a bug, not fixed.</p>
+      ${seen}
+      <div class="row three">
+        <label>Project <select name="project" required>${projects.map((x) => `<option value="${esc(x.shortcut)}" ${x.shortcut === p.project ? 'selected' : ''}>${esc(x.name ?? x.shortcut)}</option>`).join('')}</select></label>
+        <label>Folder <span class="hint">(empty: all of it)</span><input name="path" value="${esc(p.path)}" placeholder="test" autocomplete="off" /></label>
+        <label>Cost limit ($) <input name="maxUsd" type="number" min="0.5" max="500" step="0.5" value="${esc(p.maxUsd)}" /></label>
+      </div>
+      <label>Tests you know are flaky <span class="hint">(optional, in your words)</span><input name="named" value="${esc(p.named ?? '')}" placeholder="the checkout timeout test; sometimes login in e2e" autocomplete="off" /></label>
+      <div class="row three">
+        <label>Test command <span class="hint">(optional: run ${data.flakyReruns ?? 3} times in a row before the pull request)</span><input name="testCommand" value="${esc(p.testCommand ?? '')}" placeholder="npm test" autocomplete="off" /></label>
+        <label>When <select name="schedule">${Object.entries(data.schedules).map(([k, label]) => `<option value="${k}" ${p.schedule === k ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="fileIssues" ${p.fileIssues ? 'checked' : ''} /> File the races in the code it finds as GitHub issues <span class="hint">(after the second check; issues on a public repository are public)</span></label>
+      <p class="hint">The fix becomes a <b>draft</b> pull request once only tests changed, its own runs failed before and pass after, the test command passes each time here and the AI judge (when it's on) finds the fix real. Nothing is merged. One hunt runs at a time, and it stops at the cost limit.</p>
+      <div class="dialog-actions"><button type="button" class="ghost" data-bug="cancel-hunt">Cancel</button><button type="submit" class="primary">${h ? 'Save' : 'Steady them now'}</button></div>
+    </form>`;
+  }
+
+  /** How a flaky test run came out, in a line (and its pull request). */
+  function flakyOutcome(t) {
+    if (!t) return '';
+    const n = t.steadied?.length ?? 0;
+    const before = (t.steadied ?? []).reduce((a, x) => [a[0] + x.before.fails, a[1] + x.before.runs], [0, 0]);
+    const after = (t.steadied ?? []).reduce((a, x) => [a[0] + x.after.fails, a[1] + x.after.runs], [0, 0]);
+    const counts = n ? ` · failed ${before[0]} of ${before[1]} runs before, ${after[0]} of ${after[1]} after` : '';
+    const bugs = t.bugs ? ` · ${t.bugs} race${t.bugs === 1 ? '' : 's'} in the code` : '';
+    if (t.state === 'pr') return `${t.prUrl ? `<a href="${esc(t.prUrl)}" target="_blank" rel="noopener">draft pull request ↗</a>` : 'draft pull request'} · ${esc(n)} test${n === 1 ? '' : 's'} steadied${esc(counts)}${esc(bugs)}`;
+    if (t.state === 'none') return `nothing to steady: ${esc(t.reason ?? '')}`;
+    return `the fix didn't go out: ${esc(t.reason ?? '')}${esc(bugs)}`;
+  }
+
   function huntForm(h) {
     if (editing === 'tests' || h?.mode === 'tests') return testsForm(h);
+    if (editing === 'flaky' || h?.mode === 'flaky') return flakyForm(h);
     const p = h ?? { focus: 'changes', schedule: 'manual', maxUsd: 5, kinds: [], path: '', project: projects[0]?.shortcut ?? '', autoFix: false, fixAt: 'high', fileIssues: false, testCommand: '', team: false, lenses: null };
     const lenses = p.lenses?.length ? p.lenses : data.team.lenses;
     return `<form class="hunt-form alerts-body" data-hunt-form="${esc(h?.id ?? 'new')}">
@@ -181,24 +221,27 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
   }
 
   function huntsHtml() {
-    if (editing) return huntForm(editing === 'new' || editing === 'tests' ? null : data.hunts.find((h) => h.id === editing));
+    if (editing) return huntForm(['new', 'tests', 'flaky'].includes(editing) ? null : data.hunts.find((h) => h.id === editing));
     const rows = data.hunts
       .map((h) => {
         const tests = h.mode === 'tests';
+        const flaky = h.mode === 'flaky';
         const last = h.last
-          ? `${h.last.status === 'running' ? (tests ? 'writing tests now' : 'running now') : h.last.status === 'checking' ? 'checking what the team found' : tests ? testsOutcome(h.last.tests) || esc(`${h.last.kept ?? 0} bugs kept`) : esc(`${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`)} · ${esc(ago(h.last.at))}`
+          ? `${h.last.status === 'running' ? (tests ? 'writing tests now' : flaky ? 'steadying tests now' : 'running now') : h.last.status === 'checking' ? 'checking what the team found' : tests ? testsOutcome(h.last.tests) || esc(`${h.last.kept ?? 0} bugs kept`) : flaky ? flakyOutcome(h.last.tests) || esc(`${h.last.kept ?? 0} bugs kept`) : esc(`${h.last.kept ?? 0} kept of ${h.last.found ?? 0} new`)} · ${esc(ago(h.last.at))}`
           : 'not run yet';
         const team = h.team ? ` · a team of ${(h.lenses ?? data.team.lenses).length} (${(h.lenses ?? data.team.lenses).map(lensName).join(', ')})` : '';
         return `<tr data-hunt="${esc(h.id)}">
-          <td><div class="today-title">${tests ? '🧪 ' : ''}${esc(h.name)}</div><div class="hint">${tests ? 'writes tests · ' : ''}${esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''}${esc(team)} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}${tests && h.fileIssues ? ' · files the bugs its tests show' : ''}</div></td>
+          <td><div class="today-title">${tests ? '🧪 ' : flaky ? '🎯 ' : ''}${esc(h.name)}</div><div class="hint">${tests ? 'writes tests · ' : ''}${flaky ? `steadies flaky tests${h.flakes?.length ? ` (${h.flakes.length} seen failing)` : ''}` : esc(h.focus === 'changes' ? 'recent changes' : `whole module${h.coveredCount ? ` (${h.coveredCount} parts covered)` : ''}`)}${h.kinds.length ? ` · ${esc(h.kinds.join(', '))}` : ''}${esc(team)} · ${esc(h.schedule === 'nightly' ? 'nightly' : 'by hand')} · up to $${esc(h.maxUsd)}${h.autoFix ? ` · fixes ${esc(h.fixAt === 'critical' ? 'critical ones' : `${h.fixAt} and up`)} as draft PRs` : ''}${tests && h.fileIssues ? ' · files the bugs its tests show' : ''}${flaky && h.fileIssues ? ' · files the races it finds' : ''}</div></td>
           <td class="hint">${last}${h.open ? ` · ${h.open} open` : ''}</td>
-          <td class="nowrap today-acts"><button class="small primary" data-bug="run" ${data.running ? 'disabled title="A hunt is running; one at a time"' : 'title="Start a run now"'}>${tests ? 'Write tests now' : 'Hunt now'}</button> <button class="small" data-bug="edit">Edit</button> <button class="small ${sure === h.id ? 'danger' : ''}" data-bug="delete">${sure === h.id ? 'Delete it?' : 'Delete'}</button></td>
+          <td class="nowrap today-acts"><button class="small primary" data-bug="run" ${data.running ? 'disabled title="A hunt is running; one at a time"' : 'title="Start a run now"'}>${tests ? 'Write tests now' : flaky ? 'Steady now' : 'Hunt now'}</button> <button class="small" data-bug="edit">Edit</button> <button class="small ${sure === h.id ? 'danger' : ''}" data-bug="delete">${sure === h.id ? 'Delete it?' : 'Delete'}</button></td>
         </tr>`;
       })
       .join('');
     return `${rows ? `<div class="issues-scroll"><table class="issues today-table"><tbody>${rows}</tbody></table></div>` : '<p class="hint issues-empty">No hunts yet. A hunt looks for bugs in a project, or one folder of it, in the background: in what changed since its last run, or the whole module a part at a time. Each bug comes with evidence, and a second check keeps only those that hold up.</p>'}
-      <p><button class="small primary" data-bug="new-hunt" ${projects.length ? '' : 'disabled title="Add a project first"'}>+ New hunt</button> <button class="small" data-bug="write-tests" ${projects.length ? '' : 'disabled title="Add a project first"'}>🧪 Write tests</button></p>`;
+      <p><button class="small primary" data-bug="new-hunt" ${projects.length ? '' : 'disabled title="Add a project first"'}>+ New hunt</button> <button class="small" data-bug="write-tests" ${projects.length ? '' : 'disabled title="Add a project first"'}>🧪 Write tests</button> <button class="small" data-bug="flaky-tests" ${projects.length ? '' : 'disabled title="Add a project first"'}>🎯 Flaky tests</button></p>`;
   }
+
+  const runningMode = () => data?.hunts.find((h) => h.id === data.running?.huntId)?.mode ?? 'bugs';
 
   function draw() {
     if (!dialog.open) return;
@@ -218,6 +261,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
         <div class="chips" role="tablist">${FILTERS.map(([k, label]) => `<button class="chip ${k === filter ? 'active' : ''}" role="tab" aria-selected="${k === filter}" data-bugs-filter="${k}">${label} <span class="count">${count(k)}</span></button>`).join('')}</div>
         <span class="spacer"></span>
         <button class="small" data-bug="write-tests" title="Write tests for what a project's tests leave out, as a draft pull request; the bugs they show come here">🧪 Write tests</button>
+        <button class="small" data-bug="flaky-tests" title="Steady the tests that fail now and then, as a draft pull request; a race in the code comes here">🎯 Flaky tests</button>
         <button class="small" data-bug="refresh" title="Look again (r)">↻</button>
         ${expandButton(dialog)}
         <button class="small head-close" data-bug="close" title="Close (Esc)">Close</button>
@@ -227,7 +271,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
             .map((m) => `<li><button class="link" data-bug-agent="${esc(m.id)}">${esc(lensName(m.lens))}</button> <span class="hint">${m.status === 'done' ? `done · ${m.found ?? 0} found` : 'hunting'}</span></li>`)
             .join('')}</ul></div>`
         : data.running
-          ? `<p class="hunt-running">${data.hunts.find((h) => h.id === data.running.huntId)?.mode === 'tests' ? 'Writing tests now' : 'Hunting now'}: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. ${data.hunts.find((h) => h.id === data.running.huntId)?.mode === 'tests' ? 'Its tests go out as a draft pull request, and the bugs they show come here, when it\'s done.' : "Its findings come in when it's done."}</p>`
+          ? `<p class="hunt-running">${{ tests: 'Writing tests now', flaky: 'Steadying flaky tests now' }[runningMode()] ?? 'Hunting now'}: <button class="link" data-bug-agent="${esc(data.running.id)}">${esc(data.running.name)}</button>. ${{ tests: "Its tests go out as a draft pull request, and the bugs they show come here, when it's done.", flaky: "Its fix goes out as a draft pull request, and a race in the code comes here, when it's done." }[runningMode()] ?? "Its findings come in when it's done."}</p>`
           : ''}
       ${filter === 'hunts'
         ? huntsHtml()
@@ -310,8 +354,8 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     try {
       if (what === 'run') {
         const r = await api('POST', `/hunts/${id}/run`, {});
-        const tests = data?.hunts.find((h) => h.id === id)?.mode === 'tests';
-        toast?.(r.agents?.length > 1 ? `A team of ${r.agents.length} is hunting. Their findings come in when all are done.` : tests ? `${r.agent.name} is writing tests.` : `${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
+        const mode = data?.hunts.find((h) => h.id === id)?.mode;
+        toast?.(r.agents?.length > 1 ? `A team of ${r.agents.length} is hunting. Their findings come in when all are done.` : mode === 'tests' ? `${r.agent.name} is writing tests.` : mode === 'flaky' ? `${r.agent.name} is steadying flaky tests.` : `${r.agent.name} is hunting. Its findings come in when it's done.`, 5000);
       } else if (what === 'edit') {
         editing = id;
         sure = null;
@@ -343,6 +387,23 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     document.activeElement?.blur?.();
     const fd = new FormData(form);
     const id = form.dataset.huntForm;
+    if (id === 'flaky' || data?.hunts.find((h) => h.id === id)?.mode === 'flaky') {
+      const t = { project: fd.get('project'), path: fd.get('path'), named: fd.get('named'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), testCommand: fd.get('testCommand'), fileIssues: fd.get('fileIssues') === 'on' };
+      try {
+        if (id === 'flaky') {
+          const r = await api('POST', '/hunts/flaky', t);
+          const seen = r.hunt.flakes?.length ?? 0;
+          toast?.(`${r.agent.name} is steadying flaky tests (${seen ? `${seen} seen failing in CI` : 'none seen failing in CI'}). The fix comes as a draft pull request.`, 6000, { label: 'Open', run: () => (dialog.close(), openAgent(r.agent.id)) });
+        } else {
+          await api('PUT', `/hunts/${id}`, t);
+          toast?.('Saved', 3000);
+        }
+        editing = null;
+      } catch (err) {
+        return toast?.(err.message, 6000);
+      }
+      return load();
+    }
     if (id === 'tests' || data?.hunts.find((h) => h.id === id)?.mode === 'tests') {
       const t = { project: fd.get('project'), path: fd.get('path'), focus: fd.get('focus'), schedule: fd.get('schedule'), maxUsd: Number(fd.get('maxUsd')), testCommand: fd.get('testCommand'), fileIssues: fd.get('fileIssues') === 'on' };
       try {
@@ -393,6 +454,7 @@ export function initBugHunt({ api, $, esc, ago, toast, openAgent }) {
     if (b === 'refresh') return load();
     if (b === 'new-hunt') return (editing = 'new'), render();
     if (b === 'write-tests') return (filter = 'hunts'), (editing = 'tests'), render();
+    if (b === 'flaky-tests') return (filter = 'hunts'), (editing = 'flaky'), render();
     if (b === 'cancel-hunt') return (editing = null), render();
     const huntRow = e.target.closest('tr[data-hunt]');
     if (huntRow) return hunt(huntRow.dataset.hunt, b);

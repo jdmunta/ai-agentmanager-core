@@ -663,6 +663,22 @@ export async function main(argv) {
     });
 
   program
+    .command('flaky-tests')
+    .description("Steady tests that fail now and then: an agent on its own branch starts from the tests seen failing (pull request checks that passed when run again, GitHub Actions runs that passed on a later attempt), makes each fail on purpose (many runs, several at once, a busy computer), finds why and fixes the test so it waits on the real thing (no longer timeouts, retries or skips). The fix comes as a draft pull request once only tests changed, the test command passes several times in a row and the AI judge finds it real. A race in the code itself is reported as a bug (Bugs in the app), not fixed.")
+    .argument('<project>', 'the project (its shortcut)')
+    .argument('[folder]', 'a folder in it (default: all of it)')
+    .option('-t, --tests <names>', 'tests you know are flaky, in your words')
+    .option('--max-usd <n>', 'the cost limit for the run', '5')
+    .option('-c, --test-command <command>', 'run the tests with this several times before the pull request (like "npm test")')
+    .option('--file-bugs', 'file the races in the code it finds as GitHub issues, after the second check')
+    .action(async (project, folder, o) => {
+      await daemon();
+      const r = await api('POST', '/hunts/flaky', { project: project.replace(/^@/, ''), path: folder ?? '', named: o.tests ?? '', maxUsd: Number(o.maxUsd), testCommand: o.testCommand ?? '', fileIssues: Boolean(o.fileBugs) });
+      const seen = r.hunt.flakes?.length ?? 0;
+      console.log(`${green('✓')} ${r.agent.name} is steadying flaky tests ${dim(`(${seen ? `${seen} seen failing in CI` : 'none seen failing in CI'}${r.hunt.named ? ', and the ones you named' : ''}; up to $${r.hunt.maxUsd}; agentmgr attach ${r.agent.name} to watch). The fix comes as a draft pull request.`)}`);
+    });
+
+  program
     .command('private')
     .description("Keep an agent's work private, or allow sharing it. Work that may be patentable (the agent says part of its design is new, or Insights reads it so) is kept private by itself: publishing to Google Drive, updates, Slack, comments on the pull request and opening the pull request are held until you allow it. Publishing before filing can cost the right to a patent.")
     .argument('<agent>')
