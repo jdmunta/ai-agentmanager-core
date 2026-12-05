@@ -2909,6 +2909,12 @@ test('updates for the people who asked: written when an agent finishes, a Slack 
 test('claims check: what a brief and an update say, traced to sources by another model and checked by the app; made by itself for an update written by itself', async () => {
   try {
     assert.deepEqual((await call('GET', '/claims/settings')).body, { auto: true });
+    // 4D review by itself when a job finishes: off by default, and set by the person only.
+    assert.deepEqual((await call('GET', '/fluency/settings')).body, { auto: false });
+    assert.equal((await call('PUT', '/fluency/settings', { auto: true }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
+    assert.equal((await call('PUT', '/fluency/settings', { auto: 'yes' })).status, 400);
+    assert.deepEqual((await call('PUT', '/fluency/settings', { auto: true })).body, { auto: true });
+    assert.deepEqual((await call('PUT', '/fluency/settings', { auto: false })).body, { auto: false });
     assert.equal((await call('PUT', '/claims/settings', { auto: 'no' })).status, 400);
 
     // Nothing written: nothing to check.

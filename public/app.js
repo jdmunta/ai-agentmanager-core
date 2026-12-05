@@ -18,6 +18,7 @@ import { initBuilt } from '/built.js';
 import { addTools, download, htmlFile, initExport } from '/export.js';
 import { evalChip, evalHtml } from '/eval.js';
 import { claimsHtml, claimsNote } from '/claims.js';
+import { fluencyHtml, fluencyLine } from '/fluency.js';
 import { badgeHtml as scoreBadge, chipHtml as scoreChip, improveHtml, scorecardHtml, scorecardSpeech } from '/scorecard.js';
 import { bindListen, listenHtml, play, speakable, now as speaking, stop as stopSpeaking } from '/speak.js';
 import { initReview } from '/review.js';
@@ -738,9 +739,10 @@ const INSIGHT_WIDE = { value: ['⚖️', 'Value: now and later'], kind: ['💡',
 
 // ------------------------------------------------------------------ stakeholder documents
 
-const DOCS = { analysis: 'Analysis', design: 'Design', flow: 'Flow', proposal: 'Proposal', humanai: 'Human vs AI', estimate: 'Estimate', documentation: 'Documentation', diagrams: 'Diagrams', scorecard: 'Scorecard', update: 'Update', claims: 'Claims' };
+const DOCS = { analysis: 'Analysis', design: 'Design', flow: 'Flow', proposal: 'Proposal', humanai: 'Human vs AI', estimate: 'Estimate', documentation: 'Documentation', diagrams: 'Diagrams', scorecard: 'Scorecard', update: 'Update', claims: 'Claims', fluency: '4D review' };
 // What a document is before it's written, where "Write a … document for stakeholders" doesn't say it.
 const DOC_HINTS = {
+  fluency: 'How you handled this job, scored on the AI Fluency framework (Delegation, Description, Discernment, Diligence) with what showed each, and your request rewritten as it could have been, with how the run could have gone',
   claims: 'Check what the brief and the documents written about this work say against the work itself: each statement of fact traced to a source by another model, and the app checking the quotes, files, links and numbers are really there',
   update: 'What to tell the people who asked: a short Slack message and a short email for you to send, and the details they point to. Written by itself when the agent finishes or opens a pull request',
   estimate: 'For planning: how long a person would take to do this work by hand, split into tasks with optimistic, likely and pessimistic hours, a suggested split into tickets, the roles needed and the risks',
@@ -749,7 +751,7 @@ const DOC_HINTS = {
 /** The OpenAPI spec in a Documentation document (its ```yaml block), if the change has API changes. */
 const openApiOf = (markdown) => (markdown ?? '').match(/```ya?ml\s*\n((?:#.*\n|\s*\n)*openapi:[\s\S]*?)```/)?.[1] ?? null;
 // Optional extras that "Write all" leaves out.
-const DOC_EXTRAS = new Set(['diagrams', 'scorecard', 'update', 'claims']);
+const DOC_EXTRAS = new Set(['diagrams', 'scorecard', 'update', 'claims', 'fluency']);
 const DOC_TITLES = { ...DOCS, estimate: 'Human time estimate', eval: 'Eval', plan: 'Plan', intent: 'Intent', spec: 'Spec', designdoc: 'Design doc', benchmark: 'Benchmark' };
 // The agent's intent, spec and plan files (read from the daemon when opened; kept here by agent and kind).
 const SPEC_KINDS = { intent: 'Intent', spec: 'Spec', plan: 'Plan', designdoc: 'Design doc', benchmark: 'Benchmark' };
@@ -835,7 +837,7 @@ function docButtons(a) {
       const d = a.docs?.[k];
       const stale = d?.markdown && a.brief?.updatedAt && d.briefUpdatedAt !== a.brief.updatedAt;
       return `<button class="small doc-btn ${d?.markdown ? 'has' : ''}" data-doc="${k}" ${d?.pending ? 'disabled' : ''}
-        title="${k === 'claims' && d?.data ? `Open the claims check: ${claimsLine(d.data)}` : k === 'scorecard' ? (d?.markdown ? `Open the review scorecard: ${d.data?.overall ?? '—'}/100` : 'Score the changes for review: intent, spec, scope, plan, tests and safety, with an overall readiness and where to look') : k === 'diagrams' ? (d?.markdown ? `Open the diagrams${stale ? ' (the brief changed since)' : ''}` : 'Draw the problem and its solution for a quick grasp: architecture, design, data flow (animated) and the key interaction, diagrams only. Built from the documents already written and the agent\'s work') : d?.markdown ? `Open the ${label.toLowerCase()} document${stale ? ' (the brief changed since)' : ''}` : DOC_HINTS[k] ?? `Write a ${label.toLowerCase()} document for stakeholders`}">${d?.pending ? `${label}…` : label}${d?.markdown ? (k === 'claims' && d.data?.verdict !== 'backed' ? ' !' : stale ? ' •' : ' ✓') : ''}</button>`;
+        title="${k === 'fluency' && d?.data ? `Open the 4D review: ${fluencyLine(d.data)}` : k === 'claims' && d?.data ? `Open the claims check: ${claimsLine(d.data)}` : k === 'scorecard' ? (d?.markdown ? `Open the review scorecard: ${d.data?.overall ?? '—'}/100` : 'Score the changes for review: intent, spec, scope, plan, tests and safety, with an overall readiness and where to look') : k === 'diagrams' ? (d?.markdown ? `Open the diagrams${stale ? ' (the brief changed since)' : ''}` : 'Draw the problem and its solution for a quick grasp: architecture, design, data flow (animated) and the key interaction, diagrams only. Built from the documents already written and the agent\'s work') : d?.markdown ? `Open the ${label.toLowerCase()} document${stale ? ' (the brief changed since)' : ''}` : DOC_HINTS[k] ?? `Write a ${label.toLowerCase()} document for stakeholders`}">${d?.pending ? `${label}…` : label}${d?.markdown ? (k === 'claims' && d.data?.verdict !== 'backed' ? ' !' : stale ? ' •' : ' ✓') : ''}</button>`;
     })
     .join('')}</span>${specButtons(a)}${driveButton(a)}`;
 }
@@ -888,7 +890,7 @@ function renderDocDialog() {
   if (docView.kind === 'eval') return renderEval(a, body, d);
   body.classList.toggle('diagrams-view', docView.kind === 'diagrams');
   if (d?.pending) {
-    body.innerHTML = `<p class="hint">${docView.kind === 'humanai' ? 'Splitting the open questions and answering the AI ones, then asking a second model to check…' : docView.kind === 'diagrams' ? "Drawing the diagrams from the documents and the agent's work so far…" : docView.kind === 'claims' ? 'Checking each statement of the brief and the documents against the work, with another model… a minute or two.' : `Writing the ${label.toLowerCase()} document from the agent's work so far…`}</p>`;
+    body.innerHTML = `<p class="hint">${docView.kind === 'humanai' ? 'Splitting the open questions and answering the AI ones, then asking a second model to check…' : docView.kind === 'diagrams' ? "Drawing the diagrams from the documents and the agent's work so far…" : docView.kind === 'claims' ? 'Checking each statement of the brief and the documents against the work, with another model… a minute or two.' : docView.kind === 'fluency' ? 'Scoring how the job went on the four Ds and rewriting the request… about a minute.' : `Writing the ${label.toLowerCase()} document from the agent's work so far…`}</p>`;
     body.dataset.rendered = '';
   } else if (d?.error) body.innerHTML = `<p class="error">Couldn't ${docView.kind === 'claims' ? 'check' : 'write'} it: ${esc(d.error)}</p>`;
   else if (plan && !d?.markdown) body.innerHTML = '<p class="hint">The agent is investigating and hasn\'t written its plan yet. You\'ll see it here (and in the inbox) when it has.</p>';
@@ -900,7 +902,7 @@ function renderDocDialog() {
     const flowed = plan && a.planReview.flowAt;
     const version = docView.kind === 'scorecard' ? `${d.at}:${Boolean(a.improving)}` : flowed ? `${d.at}:${a.planReview.flowAt}` : d.at;
     if (body.dataset.rendered !== version) {
-      body.innerHTML = docView.kind === 'scorecard' ? scorecardHtml(d, esc, { actions: improveHtml(a) }) : docView.kind === 'update' ? updateHtml(a, d, { esc, docHtml }) : docView.kind === 'claims' ? claimsHtml(d, esc) : d.data ? humanAiHtml(d) : `${flowed ? '<div data-plan-flow-slot><p class="hint">Reading its flow against the code…</p></div>' : ''}${docHtml(d.markdown)}`;
+      body.innerHTML = docView.kind === 'scorecard' ? scorecardHtml(d, esc, { actions: improveHtml(a) }) : docView.kind === 'update' ? updateHtml(a, d, { esc, docHtml }) : docView.kind === 'claims' ? claimsHtml(d, esc) : docView.kind === 'fluency' ? fluencyHtml(d, a, esc, { auto: fluencyAuto }) : d.data ? humanAiHtml(d) : `${flowed ? '<div data-plan-flow-slot><p class="hint">Reading its flow against the code…</p></div>' : ''}${docHtml(d.markdown)}`;
       body.dataset.rendered = version;
       renderDiagrams(body);
       if (flowed) loadPlanFlow(a.id, body);
@@ -909,7 +911,7 @@ function renderDocDialog() {
   }
   const stale = !plan && d?.markdown && a.brief?.updatedAt && d.briefUpdatedAt !== a.brief.updatedAt;
   const by = d?.writer ? ` by ${d.writer}${d.critique ? `, checked by ${d.critique.label}` : ''}${d.from ? ` from ${d.from.length ? d.from.join(', ') : "the agent's work"}` : ''}` : '';
-  $('#doc-meta').textContent = d?.markdown ? `${plan ? `Plan · ${PLAN_LABEL[a.planReview.status]} · updated` : specKind ? 'Updated' : docView.kind === 'diagrams' ? 'Drawn' : docView.kind === 'claims' ? 'Checked' : 'Written'} ${ago(d.at)}${by}${stale && !specKind ? ' · the brief has changed since; Regenerate for the latest' : ''}${specKind ? ' · goes into the pull request description' : ''}` : '';
+  $('#doc-meta').textContent = d?.markdown ? `${plan ? `Plan · ${PLAN_LABEL[a.planReview.status]} · updated` : specKind ? 'Updated' : docView.kind === 'diagrams' ? 'Drawn' : docView.kind === 'claims' ? 'Checked' : docView.kind === 'fluency' ? 'Scored' : 'Written'} ${ago(d.at)}${by}${stale && !specKind ? ' · the brief has changed since; Regenerate for the latest' : ''}${specKind ? ' · goes into the pull request description' : ''}` : '';
   for (const id of ['doc-copy', 'doc-download', 'doc-print']) $(`#${id}`).disabled = !d?.markdown;
   // Diagrams: the whole document as one HTML file with every diagram (each also has Copy / PNG / SVG).
   $('#doc-html').hidden = !/```mermaid/.test(d?.markdown ?? '');
@@ -1069,6 +1071,31 @@ $('#doc-body').addEventListener('click', (e) => {
   const had = Boolean(agents.get(docView.agentId)?.docs?.[b.dataset.doc]?.markdown);
   openDoc(docView.agentId, b.dataset.doc);
   if (had && 'run' in b.dataset) generateDoc();
+});
+// 4D review: copy the rewritten request, start a new agent with it, or have every finished job reviewed.
+let fluencyAuto = false;
+api('GET', '/fluency/settings').then((r) => (fluencyAuto = r.auto)).catch(() => {});
+$('#doc-body').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fl-act]');
+  if (!b || !docView) return;
+  const a = agents.get(docView.agentId);
+  const text = a?.docs?.fluency?.data?.rewrite ?? '';
+  if (b.dataset.flAct === 'copy') return navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Couldn’t copy'));
+  docView = null;
+  $('#doc-dialog').close();
+  openNewDialog('now');
+  const form = $('#new-form');
+  form.split.value = 'one';
+  form.intents.value = text;
+  const project = editProject(a);
+  if (project) form.project.value = project;
+  syncIntentPlaceholder();
+  syncIntentCount();
+});
+$('#doc-body').addEventListener('change', (e) => {
+  if (!('flAuto' in e.target.dataset)) return;
+  const auto = e.target.checked;
+  act(async () => (fluencyAuto = (await api('PUT', '/fluency/settings', { auto })).auto), auto ? 'Every finished job gets a 4D review' : 'Finished jobs are not reviewed by themselves');
 });
 const haAnswers = () => Object.fromEntries([...document.querySelectorAll('#doc-body [data-ha]')].map((t) => [t.dataset.ha, t.value]));
 $('#doc-body').addEventListener('click', (e) => {

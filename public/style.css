@@ -2706,3 +2706,15 @@ body.held .toast { bottom: 76px; }
 .search-snippet { display: block; overflow-wrap: anywhere; }
 .search-snippet mark { background: color-mix(in srgb, var(--yellow) 35%, transparent); color: inherit; border-radius: 2px; }
 .search-more { margin: 4px 6px 0; }
+
+/* 4D review (fluency.js): the request as written beside the one it could have been. */
+.sc-row.fl-row { grid-template-columns: 100px 120px 36px 1fr; }
+.fl-better { display: block; margin-top: 2px; color: var(--muted); }
+.fl-requests { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.fl-requests .ha-card { margin: 10px 0 0; min-width: 0; }
+.fl-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.fl-acts { margin-top: 8px; }
+.fl-foot label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.fl-foot input[type='checkbox'] { width: auto; margin: 0; }
+.fl-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+@media (max-width: 640px) { .fl-requests { grid-template-columns: 1fr; } .sc-row.fl-row { grid-template-columns: 100px 1fr 32px; } }

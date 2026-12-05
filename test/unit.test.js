@@ -11253,3 +11253,63 @@ test('move to cloud: the work committed and pushed to its branch, the session cl
   cloud.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('fluency: a finished job scored on the four Ds from what the app counted, and the request it could have been', async () => {
+  const { fluencyFacts, fluencyMarkdown, fluencyPrompt, parseFluency, personMessages } = await import('../src/fluency.js');
+  const digest = [
+    '[user] Add CSV export to the reports page\n\nKeep your brief in .agentmgr/brief.md',
+    '[agent] Added an export button.',
+    '[user] don\'t use a library for the CSV, write it by hand instead',
+    '[action] Edit reports.js',
+    '[user] looks good',
+    '[user] always quote the fields that have commas, never leave them bare',
+  ].join('\n');
+  // The request (and what the app adds to it) is not counted among the person's messages.
+  assert.deepEqual(personMessages(digest), ["don't use a library for the CSV, write it by hand instead", 'looks good', 'always quote the fields that have commas, never leave them bare']);
+  const view = { prs: [{ url: 'https://github.com/o/r/pull/7', state: 'MERGED' }], aiReview: { verdict: 'partial', missing: ['no test for commas'] }, docs: { scorecard: { data: { overall: 72 } } }, acceptance: { status: 'drafted', points: ['x'] }, costUsd: 1.234 };
+  const f = fluencyFacts(view, digest);
+  assert.deepEqual([f.messages, f.correctionCount, f.agreed, f.scorecard, f.costUsd, f.prs], [3, 2, 0, 72, 1.23, ['https://github.com/o/r/pull/7 MERGED']]);
+  assert.equal(f.aiReview, 'partial, missing: no test for commas');
+  const prompt = fluencyPrompt({ intent: 'Add CSV export to the reports page', status: 'status: done', digest, repo: '', briefMarkdown: '' }, f);
+  assert.match(prompt, /3 messages to the agent after the request; 2 read as corrections:\n {2}- "don't use a library/);
+  assert.match(prompt, /no points of what done means were agreed before it started/);
+  assert.match(prompt, /<intent>\nAdd CSV export to the reports page\n<\/intent>/);
+  // A reply missing a D or the rewrite can't be used; scores are kept from 1 to 5.
+  const good = {
+    scores: { delegation: { score: 4, saw: 'One job, one page', better: '' }, description: { score: 2, saw: 'Said nothing of the format', better: 'Say how fields with commas are written' }, discernment: { score: 7, saw: 'Caught the library' }, diligence: { score: 0, saw: 'Merged with the review partial' } },
+    mode: 'automation',
+    modeNote: 'A set task: automation fitted.',
+    summary: 'Done after two corrections.',
+    rewrite: 'Add CSV export to the reports page.\nWrite the CSV by hand (no library); quote fields with commas.\nDone: a test exports a row with a comma.',
+    added: ['No library: said later', 'Quoting: said later'],
+    replay: 'Both corrections would have been in the request.',
+    habits: ['Say the format', 'Agree what done means', 'Read the review before merging', 'a fourth'],
+  };
+  assert.throws(() => parseFluency({ ...good, scores: { ...good.scores, diligence: undefined } }), /no score for Diligence/);
+  assert.throws(() => parseFluency({ ...good, rewrite: ' ' }), /no rewritten request/);
+  const d = parseFluency({ ...good, mode: 'whatever' });
+  assert.deepEqual([d.scores.discernment.score, d.scores.diligence.score, d.total, d.mode, d.habits.length], [5, 1, 12, null, 3]);
+  const md = fluencyMarkdown({ data: parseFluency(good) }, 'csv-export', 'Add CSV export to the reports page');
+  assert.match(md, /^# 4D review: csv-export\n\n\*\*12\/20\*\* · Automation/);
+  assert.match(md, /## Description: 2\/5\n\n- \*\*Saw:\*\* Said nothing of the format\n- \*\*Next time:\*\* Say how fields with commas are written/);
+  assert.match(md, /## The request as written\n\n> Add CSV export to the reports page\n\n## The request as it could have been\n\n> Add CSV export to the reports page\.\n> Write the CSV by hand/);
+  // The manager keeps it among the agent's documents, with the facts it was scored against.
+  const { ENGINES } = await import('../src/engines/index.js');
+  const agent = { id: 'a1', name: 'csv-export', intent: 'Add CSV export to the reports page', docs: {}, ...view };
+  const asked = [];
+  const live = {
+    store: { get: () => agent },
+    patch: (id, p) => Object.assign(agent, p),
+    view: (x) => x,
+    writerFor: () => ({ engine: ENGINES.claude, model: 'opus' }),
+    oneShot: async (_a, text) => {
+      asked.push(text);
+      return `Here it is:\n${JSON.stringify(good)}`;
+    },
+  };
+  await AgentManager.prototype.runFluency.call(live, agent, { intent: agent.intent, status: '', digest, repo: '', briefMarkdown: '' });
+  assert.equal(asked.length, 1);
+  const doc = agent.docs.fluency;
+  assert.deepEqual([doc.data.total, doc.facts.correctionCount, doc.writer, doc.pending, doc.error], [12, 2, 'Claude Code (opus)', false, null]);
+  assert.match(doc.markdown, /^# 4D review: csv-export/);
+});

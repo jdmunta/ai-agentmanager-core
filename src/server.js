@@ -935,6 +935,19 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     saveConfig({ claims: config.claims });
     return { auto: config.claims.auto };
   }));
+  // 4D review (fluency.js): written by itself when an agent finishes, when asked here (off by default: it costs a call).
+  api.get('/fluency/settings', wrap(() => ({ auto: config.fluency?.auto === true })));
+  api.put('/fluency/settings', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'How your work with agents is reviewed is set by the person, not by an agent');
+    if (typeof req.body?.auto !== 'boolean') throw fail(400, 'auto is true or false');
+    config.fluency = { ...config.fluency, auto: req.body.auto };
+    saveConfig({ fluency: config.fluency });
+    return { auto: config.fluency.auto };
+  }));
+  manager.on('finished', (a) => {
+    if (config.fluency?.auto !== true || !a || a.hunting || a.reviewing || a.docs?.fluency?.pending) return;
+    manager.summarizeInBackground(a.id, ['fluency']);
+  });
   api.put('/agents/:id/announce', wrap((req) => manager.updateState(req.params.id, req.body ?? {})));
   api.post('/agents/:id/announce/publish', wrap((req) => manager.publishUpdate(req.params.id)));
   api.post('/agents/:id/announce/slack', wrap(async (req) => {
