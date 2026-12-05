@@ -11313,3 +11313,162 @@ test('fluency: a finished job scored on the four Ds from what the app counted, a
   assert.deepEqual([doc.data.total, doc.facts.correctionCount, doc.writer, doc.pending, doc.error], [12, 2, 'Claude Code (opus)', false, null]);
   assert.match(doc.markdown, /^# 4D review: csv-export/);
 });
+
+test('prd review: every PRD line checked against the code, the evidence found in its file, and the lines no item covers', async () => {
+  const { PrdReviews, changesSince, covers, prdPath, findSnippet, gapsIntent, normalizeReport, prdLines, prdPrompt, reportMarkdown, textOf, verify } = await import('../src/prdreview.js');
+  const prd = [
+    '# Monitoring page',
+    '',
+    'Ops teams need one place to see service health.',
+    '',
+    '## Requirements',
+    '- The page shows request rate, error rate and p95 latency per service',
+    '- Errors over 2% raise an alert in PagerDuty',
+    '- The page emits a `monitoring_page_viewed` metric each time it loads',
+    '| Metric | Owner |',
+    '|---|---|',
+    '| Error budget burn rate per service | SRE |',
+    '',
+    'Alerts go to Slack only.',
+    'It should load in under one second.',
+    'Background',
+  ].join('\n');
+  // The lines that state something: bullets, table rows and must/should sentences; not headings, rules or labels.
+  // Background ("Ops teams need one place…") is not a requirement.
+  assert.deepEqual(prdLines(prd).map((l) => [l.heading, l.text]), [
+    ['Requirements', 'The page shows request rate, error rate and p95 latency per service'],
+    ['Requirements', 'Errors over 2% raise an alert in PagerDuty'],
+    ['Requirements', 'The page emits a `monitoring_page_viewed` metric each time it loads'],
+    ['Requirements', 'Error budget burn rate per service | SRE'],
+    ['Requirements', 'Alerts go to Slack only.'],
+    ['Requirements', 'It should load in under one second.'],
+  ]);
+  // Outside the story-telling sections, a plain statement counts too.
+  assert.deepEqual(prdLines('# T\nIntro text of the title here.\n## Context\nTeams want to see health today.\n## Rollout\nThe page ships behind a flag.').map((l) => l.text), ['The page ships behind a flag.']);
+  assert.equal(textOf('prd.html', '<h1>Title</h1><ul><li>One &amp; two</li></ul><script>x()</script>'), 'Title\n- One & two');
+  assert.equal(covers('The page shows request rate, error rate and p95 latency per service.', 'The page shows request rate, error rate and p95 latency per service'), true);
+  assert.equal(covers('Errors raise alerts', 'The page emits a metric each time it loads'), false);
+  // The agent's checkout: the rates are shown, the alert half done, the metric not there.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prd-')));
+  fs.mkdirSync(path.join(root, 'web'));
+  fs.mkdirSync(path.join(root, 'ops'));
+  fs.writeFileSync(path.join(root, 'ops/alerts.yml'), 'alerts:\n  - expr: error_rate > 0.05\n    notify: slack-ops\n');
+  fs.writeFileSync(path.join(root, 'web/monitoring.js'), "import { chart } from './chart.js';\n\nexport function render(svc) {\n  chart(svc, ['rps', 'errorRate', 'p95']);\n}\n");
+  assert.equal(findSnippet(fs.readFileSync(path.join(root, 'web/monitoring.js'), 'utf8'), "  chart(svc, ['rps', 'errorRate', 'p95']);"), 4);
+  const report = normalizeReport({
+    summary: 'Most is there; the page metric is not.',
+    headSha: 'abc1234def',
+    items: [
+      { id: 'R1', quote: 'The page shows request rate, error rate and p95 latency per service', section: 'Requirements', requirement: 'Rates and latency per service', kind: 'ui', status: 'met', evidence: [{ file: './web/monitoring.js', line: 9, snippet: "chart(svc, ['rps', 'errorRate', 'p95']);", what: 'the chart' }] },
+      { id: 'R2', quote: 'Errors over 2% raise an alert in PagerDuty', requirement: 'Alert over 2% errors', kind: 'observability', status: 'met', evidence: [{ file: 'ops/alerts.yml', line: 3, snippet: 'threshold: 0.02' }] },
+      { id: 'R3', quote: 'The page emits a monitoring_page_viewed metric each time it loads', requirement: 'Page view metric', kind: 'observability', status: 'missing', gap: 'No metric is emitted' },
+      { id: 'R4', quote: 'It must work offline', requirement: 'Offline', kind: 'bogus', status: 'whatever' },
+      // Done, but not as the PRD says: what it expects beside what the code does, the code found in its file.
+      { id: 'R5', quote: 'Errors over 2% raise an alert in PagerDuty', requirement: 'The alert', kind: 'observability', status: 'differs', expected: 'over 2%, to PagerDuty', actual: 'over 5%, to Slack', evidence: [{ file: 'ops/alerts.yml', line: 1, snippet: 'expr: error_rate > 0.05\nnotify: slack-ops' }] },
+      { id: 'R6', quote: 'It should load in under one second.', requirement: 'Fast', status: 'differs', expected: 'under 1 s', actual: 'no budget', evidence: [{ file: 'web/nowhere.js', snippet: 'x' }] },
+      { requirement: '' },
+    ],
+    implied: [{ requirement: 'Logs at failure points', kind: 'observability', status: 'missing', evidence: [{ file: '../../etc/passwd', snippet: 'root' }] }],
+    conflicts: [
+      { quotes: ['Errors over 2% raise an alert in PagerDuty', 'Alerts go to Slack only.'], what: 'PagerDuty or Slack?' },
+      { quotes: ['Errors over 2% raise an alert in PagerDuty', 'Alerts are never sent'], what: 'one quote is in no PRD' },
+      { quotes: ['only one'], what: 'not a contradiction' },
+    ],
+    fundamentals: [
+      { layer: 'implementation', principle: 'edges', finding: 'An empty list renders nothing', severity: 'low', evidence: [{ file: 'web/monitoring.js', snippet: 'return nothing here' }] },
+      { layer: 'requirements', principle: 'measurable', finding: 'Error rate has no denominator', severity: 'high', quote: 'Errors over 2% raise an alert in PagerDuty' },
+      { layer: 'design', principle: 'one source of truth', finding: 'The page computes rates the service owns', severity: 'medium', evidence: [{ file: 'web/monitoring.js', line: 1, snippet: "chart(svc, ['rps', 'errorRate', 'p95']);" }], suggestion: 'Read the rates from the service' },
+      { layer: 'vibes', finding: 'dropped' },
+      { layer: 'design', finding: '' },
+    ],
+  });
+  assert.deepEqual(report.items.map((x) => [x.id, x.kind, x.status]), [['R1', 'ui', 'met'], ['R2', 'observability', 'met'], ['R3', 'observability', 'missing'], ['R4', 'other', 'unclear'], ['R5', 'observability', 'differs'], ['R6', 'other', 'differs']]);
+  assert.equal(report.conflicts.length, 2, 'a contradiction needs two statements');
+  // First principles: worst first, numbered in that order; no layer or no finding, left out.
+  assert.deepEqual(report.fundamentals.map((f) => [f.id, f.layer, f.severity]), [['F1', 'requirements', 'high'], ['F2', 'design', 'medium'], ['F3', 'implementation', 'low']]);
+  const res = verify(report, prd, root);
+  // Evidence found in its file (the line put right), met with none found is not shown, a quote not in the PRD is marked.
+  assert.deepEqual(res.items[0].evidence.map((e) => [e.file, e.found, e.line]), [['web/monitoring.js', true, 4]]);
+  assert.deepEqual([res.items[1].status, res.items[1].claimed, res.items[1].evidence[0].found], ['not_shown', 'met', false]);
+  assert.deepEqual(res.items.map((x) => x.quoted), [true, true, true, false, true, true], 'the metric name quoted without its backticks is still found; R4 is in no PRD');
+  // A difference shown by the code stands; one with nothing found in the code is not shown.
+  assert.deepEqual([res.items[4].status, res.items[4].evidence[0].found, res.items[4].evidence[0].line, res.items[4].expected, res.items[4].actual], ['differs', true, 2, 'over 2%, to PagerDuty', 'over 5%, to Slack']);
+  assert.deepEqual([res.items[5].status, res.items[5].claimed], ['not_shown', 'differs']);
+  // A contradiction in the PRD only when both quotes are in it.
+  assert.deepEqual(res.conflicts.map((c) => [c.what, c.found]), [['PagerDuty or Slack?', [true, true]]]);
+  // Each finding stands on its quote or on code found in its file.
+  assert.deepEqual(res.fundamentals.map((f) => [f.id, f.shown]), [['F1', true], ['F2', true], ['F3', false]]);
+  assert.equal(res.fundamentals[1].evidence[0].line, 4);
+  assert.deepEqual(verify(normalizeReport({ items: [], fundamentals: [{ layer: 'requirements', finding: 'Latency target has no window', quote: 'p95 under 300 ms over a day' }] }), prd, root, 'The API keeps p95 under 300 ms over a day.').fundamentals.map((f) => f.shown), [true], 'a quote of the design doc counts');
+  assert.equal(res.implied[0].evidence[0].found, false, 'nothing outside the checkout is read');
+  assert.deepEqual(res.counts, { met: 1, differs: 1, partial: 0, missing: 1, unclear: 1, not_code: 0, not_shown: 2 });
+  // The PRD lines no item quotes: the table row and the speed, so neither goes missing quietly.
+  assert.deepEqual(res.unchecked.map((l) => l.text), ['Error budget burn rate per service | SRE', 'Alerts go to Slack only.']);
+  const md = reportMarkdown({ title: 'Monitoring page', project: 'ops', ref: 'main' }, res);
+  assert.match(md, /^# PRD review: Monitoring page\n\nops at main \(abc1234de\) · 1 met, 1 differ, 0 partial, 1 missing, 2 not shown, 1 unclear, 0 not for code/);
+  // The inconsistencies come first: what the code does otherwise, then where the PRD contradicts itself.
+  assert.match(md, /## Inconsistencies\n\n- ≠ \*\*R5 Differs\*\*: The alert\n {2}- PRD \(\): "Errors over 2% raise an alert in PagerDuty"|## Inconsistencies\n\n- ≠ \*\*R5 Differs\*\*: The alert\n {2}- PRD: "Errors over 2%/);
+  assert.match(md, /- PRD expects: over 2%, to PagerDuty\n {2}- The code does: over 5%, to Slack/);
+  assert.match(md, /- ↯ \*\*The PRD contradicts itself\*\*: PagerDuty or Slack\?\n {2}- "Errors over 2% raise an alert in PagerDuty"\n {2}- "Alerts go to Slack only\."\n\n## The PRD/);
+  assert.match(md, /- ⚠️ \*\*R2 Not shown\*\* \(the agent said met\): Alert over 2% errors\n {2}- PRD: "Errors over 2% raise an alert in PagerDuty"\n {2}- Evidence: `ops\/alerts.yml:3` \(not found in the file\)/);
+  assert.match(md, /## From first principles\n\n### Requirements \(for the PRD’s author\)\n\n- \*\*F1 High\*\* · measurable: Error rate has no denominator\n {2}- Says: "Errors over 2% raise an alert in PagerDuty"\n\n### Design and architecture\n\n- \*\*F2 Medium\*\* · one source of truth: The page computes rates the service owns\n {2}- Evidence: `web\/monitoring.js:4`\n {2}- To do: Read the rates from the service\n\n### Implementation\n\n- \*\*F3 Low\*\* · edges: An empty list renders nothing \(not shown: its quote or code was not found\)/);
+  assert.match(md, /## PRD lines no item checks\n\n- Requirements: Error budget burn rate per service \| SRE\n- Requirements: Alerts go to Slack only\./);
+  assert.match(md, /## Usually expected, not in the PRD\n\n- ❌ \*\*I1 Missing\*\*: Logs at failure points/);
+  const intent = gapsIntent({ title: 'Monitoring page', ref: 'main' }, res);
+  assert.match(intent, /:\n\n- \[R5\] Differs: The alert\n {2}PRD: "Errors over 2% raise an alert in PagerDuty"\n {2}Expected: over 2%, to PagerDuty\n {2}The code now: over 5%, to Slack \(ops\/alerts\.yml:2\)\n- \[R3\] Missing/);
+  assert.match(intent, /- \[R2\] Not shown: Alert over 2% errors\n {2}PRD: "Errors over 2% raise an alert in PagerDuty"/);
+  assert.match(intent, /- \[R3\] Missing: Page view metric\n {2}PRD: ".*"\n {2}Missing: No metric is emitted/);
+  assert.doesNotMatch(intent, /\[R1\]/);
+  // An agent closing the gaps gets the design and code findings the code shows, high or medium; the PRD's own are for its author.
+  assert.match(intent, /- \[F2\] Design and architecture, one source of truth: The page computes rates the service owns \(web\/monitoring\.js:4\)\n {2}To do: Read the rates from the service/);
+  assert.doesNotMatch(intent, /\[F1\]|\[F3\]/);
+  assert.match(prdPrompt('/x/PRDCHECK.json', { prd, ref: 'main', hint: 'web/monitoring' }), /at main[\s\S]*Where the work is, as the person said: web\/monitoring[\s\S]*write this JSON to \/x\/PRDCHECK\.json[\s\S]*<prd>\n# Monitoring page/);
+  // Checked again after a fix: what got better and what got worse.
+  const after = { ...res, items: res.items.map((x) => (x.id === 'R3' ? { ...x, status: 'met' } : x.id === 'R1' ? { ...x, status: 'partial' } : x)) };
+  assert.deepEqual(changesSince(after, res), { better: [{ id: 'R3', requirement: 'Page view metric', was: 'missing', now: 'met' }], worse: [{ id: 'R1', requirement: 'Rates and latency per service', was: 'met', now: 'partial' }] });
+
+  // The reviews: one at a time, by the person's agent of the project, taken in when it is done.
+  const agents = new Map();
+  const created = [];
+  const store = { data: {}, save() {}, get: (id) => agents.get(id), list: () => [...agents.values()] };
+  const { EventEmitter } = await import('node:events');
+  const manager = Object.assign(new EventEmitter(), {
+    resolveProject: (p) => (p === 'ops' ? { key: 'ops' } : null),
+    create: (o) => {
+      const a = { id: `a${agents.size + 1}`, name: o.name, desired: 'running', workdir: root, ...o };
+      agents.set(a.id, a);
+      created.push(o);
+      return a;
+    },
+    patch: (id, p) => Object.assign(agents.get(id), p),
+    stop: (id) => (agents.get(id).desired = 'stopped'),
+  });
+  const reviews = new PrdReviews({ manager, store, read: () => report });
+  assert.throws(() => reviews.start({ project: 'nope', prd }), /No project @nope/);
+  assert.throws(() => reviews.start({ project: 'ops', prd: ' ' }), /Paste the PRD/);
+  assert.throws(() => reviews.start({ project: 'ops', prd, ref: 'main; rm -rf /' }), /characters a ref cannot have/);
+  const r = reviews.start({ project: 'ops', prd, ref: 'main', hint: 'web/monitoring' });
+  assert.deepEqual([r.review.title, r.agent.name, created[0].base, created[0].worktree, created[0].hunting.mode, created[0].hunting.ref], ['Monitoring page', 'prd-monitoring-page', 'main', true, 'prd', 'main']);
+  assert.equal(r.review.prd, undefined, 'a listed review carries the start of its PRD only');
+  assert.throws(() => reviews.start({ id: r.review.id }), /one at a time/);
+  manager.emit('finished', agents.get(r.agent.id));
+  await new Promise((done) => setImmediate(done));
+  const listed = reviews.list().reviews[0];
+  assert.deepEqual([listed.running, listed.runs[0].status, listed.runs[0].result.counts.met, listed.runs[0].result.unchecked.length, agents.get(r.agent.id).desired], [false, 'done', 1, 2, 'stopped']);
+  // A review written by an agent that went quiet without saying it is done is taken in all the same.
+  const quietRun = reviews.start({ id: r.review.id });
+  fs.mkdirSync(path.dirname(prdPath(quietRun.agent.id)), { recursive: true });
+  fs.writeFileSync(prdPath(quietRun.agent.id), JSON.stringify({ items: [] }));
+  manager.runtimes = new Map([[quietRun.agent.id, { busy: false, pty: {}, lastOutputAt: Date.now() }]]);
+  await reviews.sweep();
+  assert.equal(reviews.list().reviews[0].runs[0].status, 'running', 'not while it may still be working');
+  await reviews.sweep(Date.now() + 61_000);
+  assert.equal(reviews.list().reviews[0].runs[0].status, 'done');
+  fs.rmSync(path.dirname(prdPath(quietRun.agent.id)), { recursive: true, force: true });
+  assert.match(reviews.markdown(r.review.id), /^# PRD review: Monitoring page/);
+  const fix = reviews.fixGaps(r.review.id);
+  assert.match(created.at(-1).intent, /^Close the gaps a PRD review found between "Monitoring page" and the code at main:/);
+  assert.equal(created.at(-1).hunting, undefined);
+  assert.equal(fix.agent.name, 'prd-gaps-monitoring-page');
+  fs.rmSync(root, { recursive: true, force: true });
+});

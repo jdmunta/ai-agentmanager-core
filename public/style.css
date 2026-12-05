@@ -2718,3 +2718,31 @@ body.held .toast { bottom: 76px; }
 .fl-foot input[type='checkbox'] { width: auto; margin: 0; }
 .fl-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
 @media (max-width: 640px) { .fl-requests { grid-template-columns: 1fr; } .sc-row.fl-row { grid-template-columns: 100px 1fr 32px; } }
+
+/* PRD review (prdreview.js): each item with its PRD quote and the code that shows it. */
+.prd-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.prd-counts { font-weight: 600; }
+.prd-tabs .chip.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.prd-tabs { margin: 8px 0; }
+.prd-list { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; }
+.prd-item { border: 1px solid var(--border); border-left-width: 3px; border-radius: 8px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
+.prd-item p { margin: 4px 0; }
+.prd-item.prd-met { border-left-color: var(--green); }
+.prd-item.prd-partial, .prd-item.prd-unclear { border-left-color: var(--yellow); }
+.prd-item.prd-missing, .prd-item.prd-not_shown { border-left-color: var(--red); }
+.prd-mark { margin-right: 4px; }
+.prd-quote { margin: 6px 0; padding: 2px 10px; border-left: 2px solid var(--border); color: var(--muted); }
+.prd-ev pre.sc-tail { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prd-unchecked li { margin: 3px 0; }
+.prd-acts { white-space: nowrap; text-align: right; }
+@media (max-width: 640px) { .prd-acts { white-space: normal; } }
+.prd-item.prd-differs, .prd-item.prd-differs-item { border-left-color: var(--red); }
+.prd-vs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
+.prd-vs > div { border: 1px dashed var(--border); border-radius: 6px; padding: 4px 8px; }
+.prd-vs .hint { display: block; font-size: 11px; }
+@media (max-width: 640px) { .prd-vs { grid-template-columns: 1fr; } }
+.prd-item.prd-sev-high { border-left-color: var(--red); }
+.prd-item.prd-sev-medium { border-left-color: var(--yellow); }
+.prd-item.prd-sev-low { border-left-color: var(--border); }
+#prd-body h5 { margin: 10px 0 4px; }
+#prd-body details textarea { width: 100%; margin-top: 6px; }

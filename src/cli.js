@@ -679,6 +679,40 @@ export async function main(argv) {
     });
 
   program
+    .command('prd-review')
+    .description("Check a PRD against the work done: an agent, in a checkout of the project at a branch, tag or commit, changes nothing, turns every statement of the PRD into a checklist item (quoting it) and looks for each in the code, with the files, lines and tests that show it: met, differs (done, but not as the PRD expects), partial, missing, unclear or not for code. It flags where the PRD contradicts itself, checks the requirements, design and code from first principles, and checks what PRDs often leave unsaid (metrics, logs, alerts, error and empty states...). The app then checks every quote is in the PRD and every piece of evidence is in its file, and lists the PRD lines no item covers. Without a file: the reviews, or one with --show")
+    .argument('[project]', 'the project (its shortcut)')
+    .argument('[file]', 'the PRD: a text, Markdown or HTML file, or - for stdin')
+    .option('-r, --ref <ref>', 'the branch, tag or commit the work is on (default: the project base branch)')
+    .option('--hint <text>', 'where the work is, in your words (pull requests, folders)')
+    .option('--design <file>', 'a design or architecture doc: the design is checked against it, and from first principles')
+    .option('--title <text>', 'a name for it (default: the PRD title)')
+    .option('--max-usd <n>', 'the cost limit for the run', '3')
+    .option('--show <id>', 'print the last result of a review as a Markdown checklist')
+    .option('--again <id>', 'run a review again')
+    .action(async (project, file, o) => {
+      await daemon();
+      if (o.show) return process.stdout.write(`${(await api('GET', `/prd-reviews/${o.show}/markdown`)).markdown}\n`);
+      if (o.again) {
+        const r = await api('POST', `/prd-reviews/${o.again}/run`, {});
+        return console.log(`${green('✓')} ${r.agent.name} is checking ${r.review.title} again ${dim(`(agentmgr prd-review --show ${r.review.id} when it is done)`)}`);
+      }
+      if (!project || !file) {
+        const { reviews } = await api('GET', '/prd-reviews');
+        if (!reviews.length) return console.log(dim('No PRD reviews yet: agentmgr prd-review <project> <file>'));
+        for (const r of reviews) {
+          const res = r.runs.find((x) => x.result)?.result;
+          const c = res?.counts;
+          console.log(`${r.id}  ${bold(r.title)}  ${dim(`@${r.project}${r.ref ? ` at ${r.ref}` : ''}`)}  ${r.running ? 'checking now' : c ? `${c.met} met, ${c.differs ?? 0} differ, ${c.partial} partial, ${c.missing} missing, ${c.not_shown} not shown${res.unchecked.length ? `, ${res.unchecked.length} PRD lines unchecked` : ''}${res.fundamentals?.length ? `, ${res.fundamentals.length} from first principles` : ''}` : r.runs[0]?.error ?? 'not run'}`);
+        }
+        return;
+      }
+      const prd = file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8');
+      const r = await api('POST', '/prd-reviews', { project: project.replace(/^@/, ''), prd, prdName: file === '-' ? '' : path.basename(file), design: o.design ? fs.readFileSync(o.design, 'utf8') : '', designName: o.design ? path.basename(o.design) : '', ref: o.ref ?? '', hint: o.hint ?? '', title: o.title ?? '', maxUsd: Number(o.maxUsd) });
+      console.log(`${green('✓')} ${r.agent.name} is checking ${bold(r.review.title)} against @${r.review.project}${r.review.ref ? ` at ${r.review.ref}` : ''} ${dim(`(up to $${r.review.maxUsd}; agentmgr prd-review --show ${r.review.id} when it is done)`)}`);
+    });
+
+  program
     .command('private')
     .description("Keep an agent's work private, or allow sharing it. Work that may be patentable (the agent says part of its design is new, or Insights reads it so) is kept private by itself: publishing to Google Drive, updates, Slack, comments on the pull request and opening the pull request are held until you allow it. Publishing before filing can cost the right to a patent.")
     .argument('<agent>')

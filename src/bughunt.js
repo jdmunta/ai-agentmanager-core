@@ -50,6 +50,9 @@ export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_F
 export const FIX_FILE = 'FIX.json';
 export const fixPath = (agentId) => path.join(briefDir(agentId), FIX_FILE);
 
+/** A hunt's agent: a PRD review's (prdreview.js) uses the same flag and is not one. */
+const hunter = (a) => Boolean(a?.hunting) && a.hunting.mode !== 'prd';
+
 export const MODES = { bugs: 'Find bugs', tests: 'Write tests for what the tests leave out', flaky: 'Steady the tests that fail now and then' };
 // Name prefixes of the modes' hunts ("tests: shop/src").
 const PREFIX = { tests: 'tests: ', flaky: 'flaky: ' };
@@ -696,8 +699,8 @@ export class BugHunts {
     this.checking = new Set();
     this.merging = new Set();
     this.onFinished = (agent) => {
-      if (agent?.hunting) this.ingest(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
-      else if (agent && this.autoFinding(agent.id)) this.settle(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
+      if (hunter(agent)) this.ingest(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
+      else if (agent && !agent.hunting && this.autoFinding(agent.id)) this.settle(agent.id).catch((e) => this.log(`bughunt: ${e.message}`));
     };
     manager.on('finished', this.onFinished);
     this.timer = null;
@@ -846,7 +849,7 @@ export class BugHunts {
 
   /** The hunt agent running now, if any (one at a time, so hunts never crowd out your own work). */
   runningAgent() {
-    return this.store.list().find((a) => a.hunting && a.desired === 'running' && !a.hunting.ingestedAt) ?? null;
+    return this.store.list().find((a) => hunter(a) && a.desired === 'running' && !a.hunting.ingestedAt) ?? null;
   }
 
   /**
@@ -920,7 +923,7 @@ export class BugHunts {
    */
   async ingest(agentId) {
     const agent = this.store.get(agentId);
-    if (!agent?.hunting || agent.hunting.ingestedAt || this.checking.has(agentId)) return null;
+    if (!hunter(agent) || agent.hunting.ingestedAt || this.checking.has(agentId)) return null;
     if (agent.hunting.runId) return this.ingestMember(agent);
     this.checking.add(agentId);
     try {
@@ -1062,6 +1065,7 @@ export class BugHunts {
     for (const a of this.store.list()) {
       const rt = this.manager.runtimes?.get(a.id);
       const ended = a.brief?.status === 'done' || (a.desired !== 'running' && !rt?.pty);
+      if (a.hunting?.mode === 'prd') continue; // a PRD review's (prdreview.js)
       if (a.hunting && !a.hunting.ingestedAt) {
         if (ended) await this.ingest(a.id).catch(() => {});
       } else if (ended && this.autoFinding(a.id)) await this.settle(a.id).catch(() => {});

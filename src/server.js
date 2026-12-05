@@ -115,6 +115,7 @@ import { about, latestRelease } from './about.js';
 import { Support } from './support.js';
 import { ghBin, leadingJiraKey } from './tracker.js';
 import { BugHunts, failingTests } from './bughunt.js';
+import { PrdReviews } from './prdreview.js';
 import { ModuleBenchmarks } from './benchmarks.js';
 import { Evals, readTail, stateHash } from './eval.js';
 import { engineOf } from './engines/index.js';
@@ -227,6 +228,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       child.on('error', (e) => (clearTimeout(timer), resolve({ passed: false, output: e.message })));
       child.on('close', (code) => (clearTimeout(timer), resolve({ passed: code === 0 && !timedOut, output: out, timedOut })));
     });
+  // PRD review (prdreview.js): a PRD checked against the work, item by item with its evidence.
+  const prdReviews = new PrdReviews({ manager, store, log: (m) => console.log(`[agentmgr] ${m}`) });
   const hunts = new BugHunts({ manager, store, judge: manager.judge, git: huntGit, log: (m) => console.log(`[agentmgr] ${m}`) });
   hunts.startTimer();
   // Micro benchmarks of the modules where speed matters, for the Jira issues that change them.
@@ -2370,6 +2373,21 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Steadying flaky tests at a cost, and filing what it finds, is asked by the person, not by an agent');
     return hunts.steadyTests(req.body ?? {});
   }));
+  // PRD reviews: started, changed and removed by the person; an agent may read them.
+  const prdOnly = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
+  };
+  api.get('/prd-reviews', wrap(async () => {
+    await prdReviews.sweep();
+    return prdReviews.list();
+  }));
+  api.get('/prd-reviews/:id', wrap((req) => prdReviews.get(req.params.id)));
+  api.get('/prd-reviews/:id/markdown', wrap((req) => ({ markdown: prdReviews.markdown(req.params.id) })));
+  api.post('/prd-reviews', wrap((req) => (prdOnly(req, 'Starting a PRD review at a cost'), prdReviews.start(req.body ?? {}))));
+  api.post('/prd-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a PRD review at a cost'), prdReviews.start({ id: req.params.id }))));
+  api.put('/prd-reviews/:id', wrap((req) => (prdOnly(req, 'Changing a PRD review'), prdReviews.update(req.params.id, req.body ?? {}))));
+  api.delete('/prd-reviews/:id', wrap((req) => (prdOnly(req, 'Deleting a PRD review'), prdReviews.remove(req.params.id))));
+  api.post('/prd-reviews/:id/fix', wrap((req) => (prdOnly(req, 'Starting an agent on the gaps'), prdReviews.fixGaps(req.params.id))));
   api.post('/findings/set', wrap((req) => hunts.set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [], req.body?.status, { until: req.body?.until ?? null })));
   api.post('/findings/:id/fix', wrap((req) => hunts.fix(req.params.id)));
   api.get('/findings/:id/issue', wrap((req) => hunts.issue(req.params.id)));
@@ -2944,6 +2962,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     debt.close();
     reviews.close();
     hunts.close();
+    prdReviews.close();
     benches.close();
     evals.close();
     autopilot.close();

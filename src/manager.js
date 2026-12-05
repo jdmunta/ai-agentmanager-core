@@ -148,6 +148,7 @@ import { designRows } from './designs.js';
 import { preReviewPrompt } from './prereview.js';
 import { reviewPath, reviewerPrompt } from './reviews.js';
 import { findingsPath, fixPath, fixerPrompt, hunterPrompt } from './bughunt.js';
+import { prdPath, prdPrompt } from './prdreview.js';
 import { reminderFor, reminderSettings } from './reminders.js';
 import { combine, factLines, facts as scoreFacts, improveMessage, scorecardMarkdown, scorecardPrompt } from './scorecard.js';
 import { outcomePrompt } from './outcome.js';
@@ -2304,9 +2305,11 @@ export class AgentManager extends EventEmitter {
     }
     if (agent.hunting && task) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
-      const file = path.join(fs.realpathSync(briefDir(agent.id)), path.basename(findingsPath(agent.id)));
+      // A PRD review (prdreview.js) rides on the same flag, with its own report.
+      const prd = agent.hunting.mode === 'prd';
+      const file = path.join(fs.realpathSync(briefDir(agent.id)), path.basename(prd ? prdPath(agent.id) : findingsPath(agent.id)));
       writableDir ??= path.dirname(file);
-      prompts.push(hunterPrompt(file, agent.hunting));
+      prompts.push(prd ? prdPrompt(file, agent.hunting) : hunterPrompt(file, agent.hunting));
     }
     if (agent.fixing && task) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
