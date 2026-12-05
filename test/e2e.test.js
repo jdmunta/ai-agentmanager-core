@@ -3234,6 +3234,11 @@ test('bughunt: a hunt runs a read-only agent, its checked findings are listed, a
     assert.equal(r.status, 403, route);
     assert.match(r.body.error, /asked by the person, not by an agent/);
   }
+  // A PRD review costs money too: started by you; an agent may read the list.
+  const prdAsAgent = await call('POST', '/prd-reviews', { project: 'hunted', prd: '- It must work' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' });
+  assert.deepEqual([prdAsAgent.status, prdAsAgent.body.error], [403, "Starting a PRD review at a cost is the person's to do, not an agent's"]);
+  assert.match((await call('POST', '/prd-reviews', { project: 'hunted', prd: '' })).body.error, /Paste the PRD/);
+  assert.deepEqual((await call('GET', '/prd-reviews', undefined, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).body.reviews, []);
   const h = (await call('POST', '/hunts', { project: 'hunted', path: 'src', focus: 'changes', kinds: ['correctness', 'bogus'], maxUsd: 2 })).body;
   assert.deepEqual(h.kinds, ['correctness']);
   const run = await call('POST', `/hunts/${h.id}/run`);

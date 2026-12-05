@@ -57,6 +57,7 @@ import { reviewSpeech } from '/prvoice.js';
 import { initDesigns } from '/designs.js';
 import { initReviews } from '/reviews.js';
 import { initBugHunt } from '/bughunt.js';
+import { initPrdReview } from '/prdreview.js';
 import { drawDiagram } from '/diagram.js';
 import { initValue } from '/value.js';
 import { initQuality } from '/quality.js';
@@ -414,6 +415,8 @@ $('#reviews-btn').onclick = () => reviewsUi.open();
 // Bugs: background bug hunts and what they found.
 const bugsUi = initBugHunt({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#bugs-btn').onclick = () => bugsUi.open();
+const prdUi = initPrdReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a), openAgent: (id) => (showTab('agents'), select(id)) });
+$('#prd-btn').onclick = () => prdUi.open();
 // Value: what the delivered work is worth, for you and for management.
 const valueUi = initValue({ api, $, esc, toast: (m, ms) => toast(m, ms), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#value-btn').onclick = () => valueUi.open();
@@ -5477,7 +5480,8 @@ function handleEvent(msg) {
     todayUi.changed();
     designsUi.changed();
     if (msg.agent.reviewing) reviewsUi.changed();
-    if (msg.agent.hunting) bugsUi.changed();
+    if (msg.agent.hunting?.mode === 'prd') prdUi.changed();
+    else if (msg.agent.hunting) bugsUi.changed();
     // The detail, terminal and document views show one agent; another agent's update leaves them be.
     return invalidate([
       'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst',
