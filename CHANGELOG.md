@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.112.1 (2026-12-05)
+
+- **PRD review: PDF, Word and links.** A PRD (or design doc) can be a PDF or Word file, read on this computer with nothing sent anywhere: on macOS with PDFKit and `textutil`, elsewhere with `pdftotext` and `unzip` when installed (a `.docx` only); a scanned PDF says to paste its text. Or a link: a Jira issue (`ABC-123` or its link) or a Confluence page, read from your Atlassian site with the token in Settings → Jira and from that site only (a link to another host is refused). A Confluence page gives its body; a Jira issue gives the Confluence page its PRD field links to, else its description, with headings, bullets and table rows kept. `agentmgr prd-review <project> <prd.pdf | prd.docx | ABC-123 | link>`.
+- **PRD review:** a PRD with no headings (the text of a PDF) has every statement counted for the lines no item checks, not only those with must or should; HTML headings keep their level.
+
 ## 1.112.0 (2026-12-05)
 
 - **PRD review.** Under Review in the sidebar (`agentmgr prd-review <project> <prd.md> [--ref <branch>] [--design <design.md>] [--hint "where the work is"]`): a product requirements document checked against the work done, as a checklist with the evidence for each line. An agent, in a checkout of the project at the branch you name, changes nothing: it turns every statement of the PRD into an item, quoting it, and looks for each in the code, with the files, lines and tests that show it: **Met**, **Differs**, **Partial**, **Missing**, **Unclear** or **Not for code**.

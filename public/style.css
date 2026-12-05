@@ -2746,3 +2746,5 @@ body.held .toast { bottom: 76px; }
 .prd-item.prd-sev-low { border-left-color: var(--border); }
 #prd-body h5 { margin: 10px 0 4px; }
 #prd-body details textarea { width: 100%; margin-top: 6px; }
+.prd-link { display: flex; gap: 6px; align-items: center; }
+.prd-link input { flex: 1; min-width: 0; }

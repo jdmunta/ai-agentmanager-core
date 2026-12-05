@@ -11345,7 +11345,7 @@ test('prd review: every PRD line checked against the code, the evidence found in
   ]);
   // Outside the story-telling sections, a plain statement counts too.
   assert.deepEqual(prdLines('# T\nIntro text of the title here.\n## Context\nTeams want to see health today.\n## Rollout\nThe page ships behind a flag.').map((l) => l.text), ['The page ships behind a flag.']);
-  assert.equal(textOf('prd.html', '<h1>Title</h1><ul><li>One &amp; two</li></ul><script>x()</script>'), 'Title\n- One & two');
+  assert.equal(textOf('prd.html', '<h1>Title</h1><ul><li>One &amp; two</li></ul><script>x()</script>'), '# Title\n- One & two', 'headings keep their level, for the PRD lines under them');
   assert.equal(covers('The page shows request rate, error rate and p95 latency per service.', 'The page shows request rate, error rate and p95 latency per service'), true);
   assert.equal(covers('Errors raise alerts', 'The page emits a metric each time it loads'), false);
   // The agent's checkout: the rates are shown, the alert half done, the metric not there.
@@ -11471,4 +11471,72 @@ test('prd review: every PRD line checked against the code, the evidence found in
   assert.equal(created.at(-1).hunting, undefined);
   assert.equal(fix.agent.name, 'prd-gaps-monitoring-page');
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('doctext: a dropped PDF or Word file read with what the computer has, and what to do when it cannot', async () => {
+  const { documentText, docxXmlText } = await import('../src/doctext.js');
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, args[0]]);
+    if (cmd === 'pdftotext') return '  The page shows rates.\r\n\r\n\r\n\r\nIt alerts.  \n';
+    if (cmd === 'unzip') return '<w:document><w:p><w:r><w:t>Errors &amp; alerts</w:t><w:tab/><w:t>2%</w:t></w:r></w:p><w:p><w:t>Second</w:t></w:p></w:document>';
+    if (cmd === 'osascript') return '';
+    throw Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' });
+  };
+  assert.equal(await documentText('prd.md', Buffer.from('# T\n- a')), '# T\n- a');
+  assert.equal(await documentText('prd.pdf', Buffer.from('%PDF-1.4 x'), { platform: 'linux', exec }), 'The page shows rates.\n\nIt alerts.');
+  assert.equal(await documentText('prd.docx', Buffer.from('PK'), { platform: 'linux', exec }), 'Errors & alerts\t2%\nSecond');
+  assert.equal(docxXmlText('<w:p><w:t>a</w:t><w:br/><w:t>b</w:t></w:p>'), 'a\nb');
+  // A PDF by its bytes, whatever its name; one with no text (scanned) is said so.
+  await assert.rejects(documentText('scan', Buffer.from('%PDF-1.7'), { platform: 'darwin', exec }), /scan has no text in it \(a scanned PDF\?\): paste its text/);
+  assert.deepEqual(calls.at(-1), ['osascript', '-l']);
+  await assert.rejects(documentText('prd.doc', Buffer.from('x'), { platform: 'linux', exec }), /Only a \.docx can be read here/);
+  await assert.rejects(documentText('prd.pdf', Buffer.from('%PDF'), { platform: 'freebsd', exec: async () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } }), /can't read PDFs \(pdftotext is not installed\): paste its text/);
+  await assert.rejects(documentText('photo.png', Buffer.from('x')), /A PDF, Word, text, Markdown or HTML file/);
+  // A PDF's text has no headings: every statement in it counts, not only the ones with must or should.
+  const { prdLines } = await import('../src/prdreview.js');
+  assert.deepEqual(prdLines('Monitoring page\nAlerts go to the on-call engineer.\nTwo').map((l) => l.text), ['Alerts go to the on-call engineer.']);
+  await assert.rejects(documentText('a.pdf', Buffer.alloc(0)), /empty/);
+  if (process.platform === 'darwin') {
+    // The real thing: a Word file made by textutil, read back by it.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctext-'));
+    fs.writeFileSync(path.join(dir, 'p.html'), '<h1>Monitoring</h1><ul><li>It alerts at 2%.</li></ul>');
+    execFileSync('textutil', ['-convert', 'docx', path.join(dir, 'p.html'), '-output', path.join(dir, 'p.docx')]);
+    assert.match(await documentText('p.docx', fs.readFileSync(path.join(dir, 'p.docx'))), /^Monitoring\n[\s\S]*It alerts at 2%\./);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('jira: a PRD from a Confluence page or a Jira issue, read from your Atlassian site only', async () => {
+  const { adfMarkdown, prdFromLink } = await import('../src/jira.js');
+  const { textOf } = await import('../src/prdreview.js');
+  const jira = { site: 'https://acme.atlassian.net', email: 'me@acme.com', token: 't' };
+  const asked = [];
+  const json = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => null } });
+  const fetchImpl = async (url, init) => {
+    asked.push([url, init.headers.authorization.slice(0, 5)]);
+    if (url.includes('/wiki/api/v2/pages/111')) return json({ title: 'Monitoring PRD', body: { storage: { value: '<h1>Monitoring</h1><h2>Requirements</h2><ul><li>It alerts at 2%.</li></ul>' } } });
+    if (url.includes('/wiki/api/v2/pages/222')) return json({}, 404);
+    if (url.includes('/wiki/rest/api/content/222')) return json({ title: 'Old', body: { storage: { value: '<p>From the old API</p>' } } });
+    if (url.includes('/rest/api/3/issue/OPS-1')) return json({ names: { customfield_1: 'PRD', summary: 'Summary' }, fields: { summary: 'Page', customfield_1: 'See https://acme.atlassian.net/wiki/spaces/OPS/pages/111/Monitoring and https://evil.example/wiki/spaces/X/pages/9' } });
+    if (url.includes('/rest/api/3/issue/OPS-2'))
+      return json({ names: {}, fields: { summary: 'No page', description: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Requirements' }] }, { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Show the rate' }] }] }] }, { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] }, { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'b' }] }] }] }] }] } } });
+    return json({}, 404);
+  };
+  const page = await prdFromLink('https://acme.atlassian.net/wiki/spaces/OPS/pages/111/Monitoring', { jira, fetchImpl });
+  assert.deepEqual([page.title, page.from, textOf('p.html', page.html)], ['Monitoring PRD', 'https://acme.atlassian.net/wiki/pages/111', '# Monitoring\n\n## Requirements\n- It alerts at 2%.']);
+  // Confluence without the v2 API: the older one.
+  assert.equal((await prdFromLink('https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=222', { jira, fetchImpl })).html, '<p>From the old API</p>');
+  // An issue whose PRD field links a page on the site: that page (the link elsewhere is not followed).
+  const viaIssue = await prdFromLink('OPS-1', { jira, fetchImpl });
+  assert.deepEqual([viaIssue.title, viaIssue.viaIssue], ['Monitoring PRD', 'OPS-1']);
+  assert.ok(asked.every(([u, auth]) => u.startsWith('https://acme.atlassian.net/') && auth === 'Basic'), 'only your site is asked, with your token');
+  // An issue without one: its description, headings, bullets and table rows kept.
+  const desc = await prdFromLink('https://acme.atlassian.net/browse/OPS-2', { jira, fetchImpl });
+  assert.deepEqual([desc.title, desc.text], ['OPS-2: No page', '## Requirements\n- Show the rate\n| a | b |']);
+  assert.equal(adfMarkdown('plain'), 'plain');
+  await assert.rejects(prdFromLink('https://evil.example/wiki/spaces/X/pages/9', { jira, fetchImpl }), /Only your Atlassian site \(acme\.atlassian\.net\) is read: the link is on evil\.example/);
+  await assert.rejects(prdFromLink('OPS-1', { jira: { site: '', token: '' }, fetchImpl }), /needs your Atlassian site and API token/);
+  await assert.rejects(prdFromLink('OPS-404', { jira, fetchImpl }), /acme\.atlassian\.net answered 404/);
+  await assert.rejects(prdFromLink('not a link', { jira, fetchImpl }), /A Jira issue \(ABC-123, or its link\) or a Confluence page link/);
 });

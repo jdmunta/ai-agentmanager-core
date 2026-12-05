@@ -682,7 +682,7 @@ export async function main(argv) {
     .command('prd-review')
     .description("Check a PRD against the work done: an agent, in a checkout of the project at a branch, tag or commit, changes nothing, turns every statement of the PRD into a checklist item (quoting it) and looks for each in the code, with the files, lines and tests that show it: met, differs (done, but not as the PRD expects), partial, missing, unclear or not for code. It flags where the PRD contradicts itself, checks the requirements, design and code from first principles, and checks what PRDs often leave unsaid (metrics, logs, alerts, error and empty states...). The app then checks every quote is in the PRD and every piece of evidence is in its file, and lists the PRD lines no item covers. Without a file: the reviews, or one with --show")
     .argument('[project]', 'the project (its shortcut)')
-    .argument('[file]', 'the PRD: a text, Markdown or HTML file, or - for stdin')
+    .argument('[file]', 'the PRD: a PDF, Word, text, Markdown or HTML file, - for stdin, or a Jira issue (ABC-123, or its link) or Confluence page link')
     .option('-r, --ref <ref>', 'the branch, tag or commit the work is on (default: the project base branch)')
     .option('--hint <text>', 'where the work is, in your words (pull requests, folders)')
     .option('--design <file>', 'a design or architecture doc: the design is checked against it, and from first principles')
@@ -707,8 +707,14 @@ export async function main(argv) {
         }
         return;
       }
-      const prd = file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8');
-      const r = await api('POST', '/prd-reviews', { project: project.replace(/^@/, ''), prd, prdName: file === '-' ? '' : path.basename(file), design: o.design ? fs.readFileSync(o.design, 'utf8') : '', designName: o.design ? path.basename(o.design) : '', ref: o.ref ?? '', hint: o.hint ?? '', title: o.title ?? '', maxUsd: Number(o.maxUsd) });
+      // A PDF or Word file is read here, as the app reads one dropped on the page (doctext.js).
+      const { documentText } = await import('./doctext.js');
+      const read = async (f) => (f === '-' ? fs.readFileSync(0, 'utf8') : documentText(path.basename(f), fs.readFileSync(f)));
+      // A Jira issue or Confluence page: read from your Atlassian site by the app (jira.js).
+      const linked = /^https?:\/\//.test(file) || /^[A-Z][A-Z0-9]+-\d+$/.test(file) ? await api('POST', '/prd-reviews/link', { url: file }) : null;
+      if (linked) console.log(dim(`read ${linked.viaIssue ? `${linked.viaIssue}'s PRD page ` : ''}${linked.from}`));
+      const prd = linked ? linked.text : await read(file);
+      const r = await api('POST', '/prd-reviews', { project: project.replace(/^@/, ''), prd, prdName: linked ? linked.from : file === '-' ? '' : path.basename(file), design: o.design ? await read(o.design) : '', designName: o.design ? path.basename(o.design) : '', ref: o.ref ?? '', hint: o.hint ?? '', title: o.title || linked?.title || '', maxUsd: Number(o.maxUsd) });
       console.log(`${green('✓')} ${r.agent.name} is checking ${bold(r.review.title)} against @${r.review.project}${r.review.ref ? ` at ${r.review.ref}` : ''} ${dim(`(up to $${r.review.maxUsd}; agentmgr prd-review --show ${r.review.id} when it is done)`)}`);
     });
 
