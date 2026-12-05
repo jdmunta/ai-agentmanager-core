@@ -342,3 +342,97 @@ export async function searchIssues(jql, { jira = loadJira(), fetchImpl = fetch, 
   }
   return out;
 }
+
+/** A Jira description (Atlassian document format) as Markdown: headings, bullets and table rows kept. */
+export function adfMarkdown(d) {
+  if (typeof d === 'string') return d;
+  const out = [];
+  const inline = (n) => (n?.type === 'text' ? n.text ?? '' : n?.type === 'hardBreak' ? ' ' : (n?.content ?? []).map(inline).join(''));
+  const block = (n, depth = 0) => {
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'heading') out.push(`${'#'.repeat(Math.min(6, n.attrs?.level ?? 2))} ${inline(n)}`);
+    else if (n.type === 'paragraph') out.push(inline(n));
+    else if (n.type === 'listItem') {
+      const [first, ...rest] = n.content ?? [];
+      out.push(`${'  '.repeat(depth)}- ${inline(first)}`);
+      for (const c of rest) block(c, depth + 1);
+    } else if (n.type === 'tableRow') out.push(`| ${(n.content ?? []).map((c) => inline(c).trim()).join(' | ')} |`);
+    else if (n.type === 'codeBlock') out.push('```', inline(n), '```');
+    else for (const c of n.content ?? []) block(c, depth);
+  };
+  block(d);
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const CONFLUENCE_PAGE = /\/wiki\/(?:spaces\/[^/]+\/pages\/(\d+)|.*[?&]pageId=(\d+))/;
+
+/**
+ * A PRD from a link, read from your Atlassian site with the token in Settings → Jira (only that
+ * site is contacted): a Confluence page's body (HTML), or a Jira issue (its link or key): the
+ * Confluence page in its PRD field when it has one on the site, else its description (Markdown).
+ * Returns { title, text, html, from }; throws with what to do instead.
+ */
+export async function prdFromLink(link, { jira = loadJira(), fetchImpl = fetch, timeoutMs = 15_000 } = {}) {
+  const fail = (m) => Object.assign(new Error(m), { status: 400 });
+  if (!jira.site || !jira.token) throw fail('Reading a PRD from Jira or Confluence needs your Atlassian site and API token in Settings → Jira');
+  const site = new URL(jira.site);
+  const raw = String(link ?? '').trim();
+  const key = /^[A-Z][A-Z0-9]+-\d+$/.test(raw) ? raw : null;
+  let url = null;
+  if (!key) {
+    try {
+      url = new URL(raw);
+    } catch {
+      throw fail('A Jira issue (ABC-123, or its link) or a Confluence page link');
+    }
+    // Your token goes to your site only: a link elsewhere is not followed.
+    if (url.protocol !== 'https:' || url.host !== site.host) throw fail(`Only your Atlassian site (${site.host}) is read: the link is on ${url.host}`);
+  }
+  const headers = { accept: 'application/json', authorization: authOf(jira) };
+  const get = async (p) => {
+    let res;
+    try {
+      res = await follow(fetchImpl, `${site.origin}${p}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      throw fail(reasonOf(site.host, null, e));
+    }
+    if (!res.ok) throw fail(reasonOf(site.host, res));
+    return res.json();
+  };
+  const page = async (id) => {
+    const p = await get(`/wiki/api/v2/pages/${id}?body-format=storage`).catch(async (e) => {
+      // Confluence without the v2 API: the older one.
+      const old = await get(`/wiki/rest/api/content/${id}?expand=body.storage`).catch(() => null);
+      if (!old) throw e;
+      return { title: old.title, body: old.body };
+    });
+    const html = p?.body?.storage?.value ?? '';
+    if (!html.trim()) throw fail(`The Confluence page ${id} has no body the account can read`);
+    return { title: String(p.title ?? '').slice(0, 200), html, from: `${site.origin}/wiki/pages/${id}` };
+  };
+  const pageId = url?.pathname.concat(url.search).match(CONFLUENCE_PAGE);
+  if (pageId) return page(pageId[1] ?? pageId[2]);
+  const issue = key ?? leadingJiraKey(raw);
+  if (!issue) throw fail('A Jira issue (ABC-123, or its link) or a Confluence page link');
+  const data = await get(`/rest/api/3/issue/${encodeURIComponent(issue)}?expand=names&fields=*all`);
+  const f = data?.fields ?? {};
+  // A field named for the PRD, with a link to a page on the site: that page is the PRD.
+  for (const [id, name] of Object.entries(data?.names ?? {})) {
+    if (!/\bprd\b|product requirement/i.test(name)) continue;
+    const v = f[id];
+    const text = typeof v === 'string' ? v : v ? JSON.stringify(v) : '';
+    for (const m of text.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
+      let to;
+      try {
+        to = new URL(m[0]);
+      } catch {
+        continue;
+      }
+      const id2 = to.host === site.host && to.pathname.concat(to.search).match(CONFLUENCE_PAGE);
+      if (id2) return { ...(await page(id2[1] ?? id2[2])), viaIssue: issue };
+    }
+  }
+  const md = adfMarkdown(f.description);
+  if (!md.trim()) throw fail(`${issue} has no description and no PRD page on ${site.host}`);
+  return { title: `${issue}: ${String(f.summary ?? '').slice(0, 180)}`, text: md, from: `${site.origin}/browse/${issue}` };
+}

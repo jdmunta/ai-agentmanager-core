@@ -125,6 +125,7 @@ export function textOf(name, text) {
   if (!/\.html?$/i.test(name ?? '') && !/^\s*<(!doctype|html|body|div|h1|p)\b/i.test(s)) return s;
   return s
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<h([1-6])[^>]*>/gi, (_, n) => `\n${'#'.repeat(Number(n))} `)
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|li|tr|table|ul|ol|section)>/gi, '\n')
     .replace(/<li[^>]*>/gi, '- ')
@@ -153,7 +154,8 @@ const BACKGROUND = /\b(background|context|problem|overview|summary|motivation|wh
 export function prdLines(text) {
   const out = [];
   let heading = '';
-  let story = true; // under the title, before any section
+  // Under the title, before any section; a text with no headings at all (from a PDF) is all statements.
+  let story = /^#{1,6}\s/m.test(String(text ?? ''));
   for (const raw of String(text ?? '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;

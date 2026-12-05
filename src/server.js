@@ -53,7 +53,7 @@ import { Previews, parseUrl } from './preview.js';
 import { LiveBrowser } from './livebrowser.js';
 import * as remote from './remote.js';
 import * as service from './service.js';
-import { assignedIssues, jiraProblem, jiraView, saveJira, searchIssues } from './jira.js';
+import { assignedIssues, jiraProblem, jiraView, prdFromLink, saveJira, searchIssues } from './jira.js';
 import { ProposedIssues, issuesMarkdown } from './issues.js';
 import { MyActions } from './actions.js';
 import { designsMarkdown } from './designs.js';
@@ -115,7 +115,8 @@ import { about, latestRelease } from './about.js';
 import { Support } from './support.js';
 import { ghBin, leadingJiraKey } from './tracker.js';
 import { BugHunts, failingTests } from './bughunt.js';
-import { PrdReviews } from './prdreview.js';
+import { PrdReviews, textOf } from './prdreview.js';
+import { documentText } from './doctext.js';
 import { ModuleBenchmarks } from './benchmarks.js';
 import { Evals, readTail, stateHash } from './eval.js';
 import { engineOf } from './engines/index.js';
@@ -2382,6 +2383,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return prdReviews.list();
   }));
   api.get('/prd-reviews/:id', wrap((req) => prdReviews.get(req.params.id)));
+  // A PRD from a Jira issue or a Confluence page on your Atlassian site (jira.js prdFromLink).
+  api.post('/prd-reviews/link', wrap(async (req) => {
+    const got = await prdFromLink(req.body?.url);
+    return { title: got.title, from: got.from, viaIssue: got.viaIssue ?? null, text: got.html ? textOf('page.html', got.html) : got.text };
+  }));
+  // A dropped PDF or Word file's text, read here (doctext.js); the name comes in the query.
+  api.post('/prd-reviews/text', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req) => ({ name: String(req.query.name ?? ''), text: await documentText(String(req.query.name ?? ''), req.body) })));
   api.get('/prd-reviews/:id/markdown', wrap((req) => ({ markdown: prdReviews.markdown(req.params.id) })));
   api.post('/prd-reviews', wrap((req) => (prdOnly(req, 'Starting a PRD review at a cost'), prdReviews.start(req.body ?? {}))));
   api.post('/prd-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a PRD review at a cost'), prdReviews.start({ id: req.params.id }))));

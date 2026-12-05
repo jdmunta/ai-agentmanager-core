@@ -67,11 +67,13 @@ export function initPrdReview({ api, $, esc, ago, toast, openAgent }) {
         <label>Cost limit ($) <input name="maxUsd" type="number" min="0.5" max="100" step="0.5" value="3" /></label>
       </div>
       <label>Where the work is <span class="hint">(optional: pull requests, folders, in your words)</span><input name="hint" placeholder="the monitoring page is under web/monitoring, PRs #412 and #418" autocomplete="off" /></label>
-      <label>The PRD <span class="hint">(paste it, or drop a .md, .txt or .html file here)</span>
+      <label>The PRD <span class="hint">(paste it, or drop a PDF, Word, Markdown, text or HTML file here)</span>
         <textarea name="prd" rows="10" required placeholder="# Monitoring page&#10;&#10;- The page shows request rate, error rate and p95 latency per service&#10;- Errors over 2% raise an alert…">${esc(draft.prd)}</textarea></label>
-      <div class="row"><input type="file" name="file" accept=".md,.markdown,.txt,.html,.htm,text/*" /> <span class="hint" data-prd-name>${esc(draft.prdName)}</span></div>
+      <div class="row prd-link"><input name="link" placeholder="Or from a link: a Jira issue (ABC-123) or a Confluence page" autocomplete="off" /> <button type="button" class="small" data-prd-act="link" title="Read it from your Atlassian site, with the token in Settings → Jira">Read it</button></div>
+      <div class="row"><input type="file" name="file" accept=".pdf,.docx,.doc,.rtf,.odt,.md,.markdown,.txt,.html,.htm,text/*" /> <span class="hint" data-prd-name>${esc(draft.prdName)}</span></div>
       <details ${draft.design ? 'open' : ''}><summary>Design or architecture doc <span class="hint">(optional: the design is checked against it, and from first principles)</span></summary>
-        <textarea name="design" rows="6" placeholder="Paste the design doc, if there is one">${esc(draft.design)}</textarea></details>
+        <textarea name="design" rows="6" placeholder="Paste the design doc, if there is one">${esc(draft.design)}</textarea>
+        <div class="row"><input type="file" name="designFile" accept=".pdf,.docx,.doc,.rtf,.odt,.md,.markdown,.txt,.html,.htm,text/*" /> <span class="hint" data-prd-design-name></span></div></details>
       <label>Name <span class="hint">(optional: the PRD's title)</span><input name="title" autocomplete="off" /></label>
       <div class="dialog-actions"><button type="button" class="ghost" data-prd-act="cancel">Cancel</button><button type="submit" class="primary">Check it</button></div>
     </form>`;
@@ -162,6 +164,24 @@ export function initPrdReview({ api, $, esc, ago, toast, openAgent }) {
       if (what === 'cancel' || what === 'back') return (view = 'list'), render();
       if (what === 'open') return (view = id), (shown = null), render();
       if (what === 'agent') return dialog.close(), openAgent(el.dataset.agent);
+      if (what === 'link') {
+        const form = body.querySelector('[data-prd-form]');
+        const url = form.link.value.trim();
+        if (!url) return form.link.focus();
+        el.disabled = true;
+        el.textContent = 'Reading…';
+        try {
+          const got = await api('POST', '/prd-reviews/link', { url });
+          draft = { ...draft, prd: got.text, prdName: got.from };
+          form.prd.value = got.text;
+          form.querySelector('[data-prd-name]').textContent = `${got.viaIssue ? `${got.viaIssue}'s PRD page` : 'Read from'} ${got.from} · ${Math.round(got.text.length / 6)} words`;
+          if (!form.title.value) form.title.value = got.title;
+        } finally {
+          el.disabled = false;
+          el.textContent = 'Read it';
+        }
+        return;
+      }
       if (what === 'run') {
         const r = await api('POST', `/prd-reviews/${id}/run`, {});
         toast?.(`${r.agent.name} is checking it. The checklist comes here when it's done.`, 5000);
@@ -197,18 +217,43 @@ export function initPrdReview({ api, $, esc, ago, toast, openAgent }) {
     if (b) act(b.dataset.prdAct, b);
   });
 
-  async function readFile(file) {
+  /** A file's text: as it is for text, Markdown and HTML; read by the app for a PDF or Word file. */
+  async function textOf(file) {
+    if (/\.(md|markdown|txt|html?)$/i.test(file.name) || file.type.startsWith('text/')) return file.text();
+    const res = await fetch(`/api/prd-reviews/text?name=${encodeURIComponent(file.name)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream', 'x-agentmgr': '1' }, body: file });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data.text;
+  }
+
+  /** Into the form: the PRD, or (`design`) the design doc. */
+  async function readFile(file, { design = false } = {}) {
     if (!file) return;
-    if (!/\.(md|markdown|txt|html?)$/i.test(file.name) && !file.type.startsWith('text/')) return toast?.('A text, Markdown or HTML file, please. For a PDF or Word file, paste its text.', 6000);
-    draft = { prd: await file.text(), prdName: file.name };
     const form = body.querySelector('[data-prd-form]');
+    const label = form?.querySelector(design ? '[data-prd-design-name]' : '[data-prd-name]');
+    if (label) label.textContent = `Reading ${file.name}…`;
+    let text;
+    try {
+      text = await textOf(file);
+    } catch (err) {
+      if (label) label.textContent = '';
+      return toast?.(`${file.name}: ${err.message}`, 7000);
+    }
+    if (design) draft.design = text;
+    else draft = { ...draft, prd: text, prdName: file.name };
     if (!form) return;
-    form.prd.value = draft.prd;
-    form.querySelector('[data-prd-name]').textContent = file.name;
-    if (!form.title.value) form.title.value = draft.prd.match(/^#\s+(.+)$/m)?.[1] ?? file.name.replace(/\.[^.]+$/, '');
+    if (label) label.textContent = `${file.name} · ${Math.round(text.length / 6)} words`;
+    if (design) {
+      form.design.value = text;
+      form.querySelector('details').open = true;
+      return;
+    }
+    form.prd.value = text;
+    if (!form.title.value) form.title.value = text.match(/^#\s+(.+)$/m)?.[1] ?? file.name.replace(/\.[^.]+$/, '');
   }
   body.addEventListener('change', (e) => {
     if (e.target.name === 'file') readFile(e.target.files?.[0]);
+    if (e.target.name === 'designFile') readFile(e.target.files?.[0], { design: true });
   });
   body.addEventListener('dragover', (e) => {
     if (body.querySelector('[data-prd-form]')) e.preventDefault();
@@ -216,7 +261,8 @@ export function initPrdReview({ api, $, esc, ago, toast, openAgent }) {
   body.addEventListener('drop', (e) => {
     if (!body.querySelector('[data-prd-form]') || !e.dataTransfer?.files?.length) return;
     e.preventDefault();
-    readFile(e.dataTransfer.files[0]);
+    // Dropped on the design doc's part: the design doc; anywhere else: the PRD.
+    readFile(e.dataTransfer.files[0], { design: Boolean(e.target.closest('details')) });
   });
   body.addEventListener('input', (e) => {
     if (e.target.name === 'prd') draft.prd = e.target.value;
