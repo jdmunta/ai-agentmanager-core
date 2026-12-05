@@ -48,6 +48,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **AI News.** The frontier labs' latest releases in one list, newest first: Claude Platform, Claude Code, the OpenAI API and the Gemini API from their release notes, and the other top labs from a daily web search. Each is summarized in a sentence or two, with its links.
 - **MCP servers and tools.** See every MCP server Claude Code has in a folder (yours, the project's, claude.ai connectors and plugins) with its tools, sign in to the ones that need it, and run any tool directly, through Claude Code, or in an agent's session.
 - **Human vs AI.** It splits the open questions about the work into the top 5 that need your judgment and the ones a model can answer from the evidence. It answers those, then a second model double-checks every answer.
+- **4D review.** A finished job scored on the AI Fluency framework's four Ds (Delegation, Description, Discernment, Diligence), with what showed each, and your request rewritten as it could have been, with the corrections it would have saved.
 - **Review changes.** Each agent's diff file by file, line comments sent back to the agent as one message, then **Commit all** and **Push & open PR**, without leaving the page.
 - **Standup.** Each weekday at 9:00 (or whenever you press **Standup**, or `p`), each agent with news since the last one is read aloud in a sentence or two, each in its own voice: what it did, what it's on, what it needs from you. Agents that need you go first and quiet ones are left out. It stops on an agent that needs you, with its questions beside it to answer by tap, or by voice when **Answer by voice** is on (what you say is read back, then sent when you say "send"). The wording comes from one short tool-less model call, plain wording if that fails. A Slack alert says when it's ready (Alerts). Change the time, weekends and wording in the player, or in config.json: `"standup": { "at": "09:00", "weekends": false, "ai": true, "notify": true }`. Speech is your browser's own; voice answers may be sent to your browser's maker to be turned into text.
 - **Map.** A project's folders as tiles sized by their files, with each agent as a badge on the folders it is changing (filled) or reading right now (ring), refreshed every few seconds (**Map** at the top, `m`, or `#map`). A red line joins two agents that changed the same file: they will conflict when merged. A dashed line runs from an agent reading a file to the agent that already changed it, which is the warning before they collide. Each pair is also spelled out above the map. Reading comes from the last half hour of each agent's session; changes from the conflict radar.
@@ -2051,6 +2052,21 @@ The sources are what the app measured (status, pull requests and their checks, f
 **By itself.** An update written by itself (when an agent finishes or opens a pull request) is checked before you are told it is ready, together with the brief (and the other documents above that are written); the alert says how many of its statements are not backed, and the Update shows it over the drafts with **Claims** one press away. `agentmgr claims --auto off` or `"claims": { "auto": false }` in config.json turns that off. Everything else is checked when you ask: **Claims** among the documents, **Regenerate** to check again.
 
 **Limits.** That a quote is in a source is checked by the app; that the quote really shows the statement is the checking model's reading, so read the ones that matter. A statement can be true and not backed (the sources are what this computer has, and long diffs and conversations are cut), and numbers under 10 are not checked as particulars. Each text is one model call. Standups and Value estimates are not checked. `agentmgr claims` exits with 1 when something is contradicted.
+
+## 4D review: how the job went, and the request it could have been
+
+**4D review**, among an agent's documents (`agentmgr doc <agent> fluency`), looks back at a finished job with Anthropic's [AI Fluency framework](https://www.anthropic.com/ai-fluency/overview), the four Ds by Rick Dakan and Joseph Feller. It scores how you handled the job, not the code: the agent's work is the evidence.
+
+| D | Asks |
+|---|---|
+| **Delegation** | Was this work to hand to an agent, scoped to one job, in the right project, with the right autonomy? |
+| **Description** | Did the request say what done looks like, how to go about it and what to leave alone, and how the agent should behave: when to ask, when to stop, what to report? |
+| **Discernment** | Was what came back checked (its claims, tests, changes, the review) before it was trusted? |
+| **Diligence** | Is what ships verified, reviewed before merging and honest about the AI's part? |
+
+Each gets 1 to 5 with the moment in the conversation that shows it and one thing to do next time, for a total out of 20. The job's mode is named too: automation, augmentation or agency. Then your request is shown beside **the request as it could have been**: written in your voice, with what the conversation shows had to be said later, what done looks like and how to check it. Under it is what the rewrite adds and how the run could have gone with it, which corrections it would have saved. **Copy** takes the rewrite, and **New agent with it** opens New agents with it, in the same project.
+
+The app counts what it can before the model is asked and gives it as facts: your messages after the request and the corrections among them, points of done agreed first, the AI review, the scorecard and the pull requests. It is one call to the engine that writes the agent's documents. **Review every finished job this way**, at the foot of a review, writes one by itself whenever an agent finishes (off by default; `"fluency": { "auto": true }` in config.json).
 
 ## Results and spend
 

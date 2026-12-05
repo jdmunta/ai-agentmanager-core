@@ -490,9 +490,9 @@ export async function main(argv) {
 
   program
     .command('doc')
-    .description('Write a stakeholder document from the agent work: analysis, design, flow, proposal, humanai (Human vs AI), estimate (human time estimate for planning), documentation (user, developer and OpenAPI docs), diagrams (diagrams only), walkthrough (its changes explained one by one), scorecard (its changes scored for review) or claims (what its brief and documents say, checked against the work)')
+    .description('Write a stakeholder document from the agent work: analysis, design, flow, proposal, humanai (Human vs AI), estimate (human time estimate for planning), documentation (user, developer and OpenAPI docs), diagrams (diagrams only), walkthrough (its changes explained one by one), scorecard (its changes scored for review), claims (what its brief and documents say, checked against the work) or fluency (4D review: how you handled the job, scored on Delegation, Description, Discernment and Diligence, and your request rewritten as it could have been)')
     .argument('<agent>')
-    .argument('<kind>', 'analysis, design, flow, proposal, humanai, estimate, documentation, diagrams, walkthrough, scorecard, claims, or all (background; diagrams, walkthrough, scorecard and claims not included)')
+    .argument('<kind>', 'analysis, design, flow, proposal, humanai, estimate, documentation, diagrams, walkthrough, scorecard, claims, fluency, or all (background; diagrams, walkthrough, scorecard, claims and fluency not included)')
     .option('-o, --output <file>', 'also save the Markdown to this file')
     .option('--cached', 'print the last version instead of writing a new one')
     .option('-b, --background', 'start writing and return at once (kind "all" writes all seven)')

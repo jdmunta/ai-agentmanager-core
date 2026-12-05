@@ -77,6 +77,7 @@ const SUMMARIES = {
   understanding: { doc: 'understanding', run: 'runUnderstanding' },
   update: { doc: 'update', run: 'runUpdate' },
   claims: { doc: 'claims', run: 'runClaims' },
+  fluency: { doc: 'fluency', run: 'runFluency' },
 };
 /** Read / write where a summary of `kind` is kept on the agent record. */
 const getSummary = (agent, kind) => (SUMMARIES[kind].doc ? agent.docs?.[kind] : agent[SUMMARIES[kind].field]);
@@ -151,6 +152,7 @@ import { reminderFor, reminderSettings } from './reminders.js';
 import { combine, factLines, facts as scoreFacts, improveMessage, scorecardMarkdown, scorecardPrompt } from './scorecard.js';
 import { outcomePrompt } from './outcome.js';
 import { acceptanceAgreedPrompt, acceptancePrompt, agreedMessage, cleanPoints, counts as acceptanceCounts, parseCriteria, results as acceptanceResults, SKIPPED_MESSAGE } from './acceptance.js';
+import { fluencyFacts, fluencyMarkdown, fluencyPrompt, parseFluency } from './fluency.js';
 import { CLAIM_TEXTS, claimsMarkdown, claimsPrompt, combineClaims, parseClaims, totals as claimTotals } from './claims.js';
 import { CONTAINER_ENGINES, claudeToken, containerName, containerRunning, engineMounts, gitCommonDir, removeContainer, runArgs, stopContainer } from './container.js';
 import { conflictMessage, featureFiles, findConflicts, findFeatureClashes, related, repoKey, summarize as summarizeConflicts } from './conflicts.js';
@@ -4189,6 +4191,22 @@ export class AgentManager extends EventEmitter {
         }),
         improving: null,
       }),
+    );
+  }
+
+  /**
+   * 4D review (fluency.js): how the person handled the job, scored on the AI Fluency framework's four
+   * Ds against what the app counted, and the request rewritten as it could have been.
+   */
+  async runFluency(agent, ctx) {
+    const facts = fluencyFacts(this.view(agent), ctx.digest);
+    const writer = this.writerFor(agent);
+    const data = parseFluency(parseJsonReply(await this.oneShot(agent, fluencyPrompt(ctx, facts), writer)));
+    const cur = this.store.get(agent.id);
+    if (!cur) return null;
+    const doc = { data, facts, writer: `${writer.engine.label}${writer.model ? ` (${writer.model})` : ''}` };
+    return this.view(
+      this.patch(agent.id, summaryPatch(cur, 'fluency', { ...doc, markdown: fluencyMarkdown(doc, cur.name, cur.intent), at: now(), briefUpdatedAt: cur.brief?.updatedAt ?? null, pending: false, error: null })),
     );
   }
 
