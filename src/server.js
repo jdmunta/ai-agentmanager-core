@@ -114,7 +114,7 @@ import { Store } from './store.js';
 import { about, latestRelease } from './about.js';
 import { Support } from './support.js';
 import { ghBin, leadingJiraKey } from './tracker.js';
-import { BugHunts } from './bughunt.js';
+import { BugHunts, failingTests } from './bughunt.js';
 import { ModuleBenchmarks } from './benchmarks.js';
 import { Evals, readTail, stateHash } from './eval.js';
 import { engineOf } from './engines/index.js';
@@ -189,6 +189,24 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
         /label/i.test(e.message) ? git.run(ghBin(), ['issue', 'create', ...(slug ? ['-R', slug] : []), '--title', title, '--body', body], { cwd: p?.dir ?? undefined, timeout: 60_000 }) : Promise.reject(e),
       );
       return /https:\/\/\S+\/issues\/\d+/.exec(out)?.[0] ?? null;
+    },
+    // GitHub Actions runs that passed on a later attempt (the newest few), with the tests their
+    // first attempt failed: flaky, as far as CI can tell.
+    flakes: async (project) => {
+      const p = manager.resolveProject(project);
+      const slug = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p?.repo ?? '')?.[1];
+      if (!slug || process.env.AGENTMGR_NO_GH) return [];
+      const gh = (args) => git.run(ghBin(), [...args, '--repo', slug], { cwd: os.tmpdir(), timeout: 60_000 });
+      const runs = JSON.parse((await gh(['run', 'list', '--limit', '100', '--json', 'databaseId,attempt,conclusion,headBranch,url,createdAt,workflowName'])) || '[]')
+        .filter((r) => r.attempt > 1 && r.conclusion === 'success')
+        .slice(0, 5);
+      const out = [];
+      for (const r of runs) {
+        const log = await gh(['run', 'view', String(r.databaseId), '--attempt', '1', '--log-failed']).catch(() => '');
+        const job = /^([^\t]+)\t/.exec(log)?.[1] ?? '';
+        out.push({ where: `${r.workflowName}${job ? ` · ${job}` : ''}`, what: `${r.headBranch}, passed on attempt ${r.attempt}`, tests: failingTests(log), url: r.url, at: r.createdAt, runId: r.databaseId });
+      }
+      return out;
     },
   };
   /** A shell command in an agent's folder: { passed, output } (the last lines), killed after 15 minutes. */
@@ -2329,11 +2347,15 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/hunts', wrap((req) => hunts.add(req.body ?? {})));
   api.put('/hunts/:id', wrap((req) => hunts.update(req.params.id, req.body ?? {})));
   api.delete('/hunts/:id', wrap((req) => hunts.remove(req.params.id)));
-  api.post('/hunts/:id/run', wrap((req) => hunts.run(req.params.id)));
+  api.post('/hunts/:id/run', wrap((req) => hunts.start(req.params.id)));
   // Write tests now (Bugs → 🧪 Write tests, agentmgr write-tests): the project's test writing hunt, started.
   api.post('/hunts/tests', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Writing tests at a cost, and filing what they find, is asked by the person, not by an agent');
     return hunts.writeTests(req.body ?? {});
+  }));
+  api.post('/hunts/flaky', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Steadying flaky tests at a cost, and filing what it finds, is asked by the person, not by an agent');
+    return hunts.steadyTests(req.body ?? {});
   }));
   api.post('/findings/set', wrap((req) => hunts.set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [], req.body?.status, { until: req.body?.until ?? null })));
   api.post('/findings/:id/fix', wrap((req) => hunts.fix(req.params.id)));

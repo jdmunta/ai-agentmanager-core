@@ -3222,6 +3222,12 @@ test('bughunt: a hunt runs a read-only agent, its checked findings are listed, a
   const proj = await call('POST', '/projects', { shortcut: 'hunted', repo: `file://${origin}`, base: 'main' });
   assert.equal(proj.status, 200);
   assert.equal((await call('POST', '/hunts', { project: 'hunted', path: '../x' })).status, 400);
+  // Writing tests and steadying flaky ones cost money and can file issues: asked by you, never by an agent.
+  for (const route of ['/hunts/tests', '/hunts/flaky']) {
+    const r = await call('POST', route, { project: 'hunted' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' });
+    assert.equal(r.status, 403, route);
+    assert.match(r.body.error, /asked by the person, not by an agent/);
+  }
   const h = (await call('POST', '/hunts', { project: 'hunted', path: 'src', focus: 'changes', kinds: ['correctness', 'bogus'], maxUsd: 2 })).body;
   assert.deepEqual(h.kinds, ['correctness']);
   const run = await call('POST', `/hunts/${h.id}/run`);

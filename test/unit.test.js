@@ -4376,13 +4376,13 @@ test('bughunt: write tests: a test writer on its own branch; only tests go out a
   const asked = [];
   const judge = { ask: async (key, agent, prompt) => (asked.push(key), key.startsWith('tests:') ? (/flaky/.test(prompt) ? { ok: false, confidence: 0.9, reason: 'Depends on timing' } : { ok: true, confidence: 0.8, reason: 'Real checks' }) : { real: true, confidence: 0.9 }) };
   const hunts = new BugHunts({ manager, store, judge, git, read: () => reply });
-  assert.throws(() => hunts.add({ project: 'app', mode: 'fuzz' }), /The mode is bugs or tests/);
+  assert.throws(() => hunts.add({ project: 'app', mode: 'fuzz' }), /The mode is bugs, tests or flaky/);
 
   // Write tests now: the hunt is made (a test writer works alone, the whole module by default) and started.
   const r = hunts.writeTests({ project: 'app', path: 'src/pay', maxUsd: 4, testCommand: 'npm test', fileIssues: true, team: true });
   assert.deepEqual([r.hunt.mode, r.hunt.name, r.hunt.focus, r.hunt.team, r.hunt.fileIssues], ['tests', 'tests: app/src/pay', 'module', false, true]);
   const a = agents.get(r.agent.id);
-  assert.deepEqual([a.intent, a.name, a.worktree, a.planReview, a.designDoc, a.budgetUsd, a.hunting.mode, a.hunting.testCommand, a.hunting.path], ['Write tests: tests: app/src/pay (whole module)', 'tests-app-src-pay', true, false, false, 4, 'tests', 'npm test', 'src/pay']);
+  assert.deepEqual([a.intent, a.name, a.worktree, a.planReview, a.designDoc, a.budgetUsd, a.hunting.mode, a.hunting.testCommand, a.hunting.path], ['Write tests: app/src/pay (whole module)', 'tests-app-src-pay', true, false, false, 4, 'tests', 'npm test', 'src/pay']);
   assert.throws(() => hunts.writeTests({ project: 'app', path: 'src/pay' }), /A hunt is running already/);
   assert.equal(hunts.hunts.length, 1, 'the same hunt, not a second');
 
@@ -4428,6 +4428,125 @@ test('bughunt: write tests: a test writer on its own branch; only tests go out a
   reply.findings = [];
   assert.deepEqual(await hunts.ingest(r4.agent.id), { found: 0, kept: 0 });
   assert.equal(agents.get(r4.agent.id).worktree, undefined);
+});
+
+test('bughunt: flaky tests: what CI saw failing, a steadier on its own branch, the fix out only when it is real', async () => {
+  const { BugHunts, hunterPrompt, flakyPrompt, failingTests, normalizeFindings, flakyProblem, flakyPrBody, flakyCheckPrompt } = await import('../src/bughunt.js');
+  // The tests a CI log shows failing, from gh run view --log-failed (job, step and time first), each once.
+  const log = [
+    'ubuntu-latest · Node 22\tUNKNOWN STEP\t﻿2026-12-04T01:57:28.1990796Z Current runner version',
+    'ubuntu-latest · Node 22\tUNKNOWN STEP\t2026-12-04T02:00:04.5828640Z not ok 35 - a daemon stuck shutting down is gone within its time limit',
+    'ubuntu-latest · Node 22\tUNKNOWN STEP\t2026-12-04T02:00:04.6Z # Error: timed out',
+    'go\ttest\t2026-12-04T02:00:05Z --- FAIL: TestCheckout (0.31s)',
+    'py\ttest\t2026-12-04T02:00:06Z FAILED tests/test_pay.py::test_refund - AssertionError',
+    'js\ttest\t2026-12-04T02:00:07Z ✖ logs in (12.5ms)',
+    'ubuntu-latest · Node 22\tUNKNOWN STEP\t2026-12-04T02:00:09Z not ok 35 - a daemon stuck shutting down is gone within its time limit',
+  ].join('\n');
+  assert.deepEqual(failingTests(log), ['a daemon stuck shutting down is gone within its time limit', 'TestCheckout', 'tests/test_pay.py::test_refund', 'logs in']);
+  assert.deepEqual(failingTests('all good\n# pass 4'), []);
+  // The instructions: what was seen, make it fail on purpose, fix the cause, not the timeout; tests only.
+  const h0 = { mode: 'flaky', path: 'test', testCommand: 'npm test', named: 'the login test', flakes: [{ where: 'CI · ubuntu-latest', what: 'main, passed on attempt 2', tests: ['logs in'], url: 'https://github.com/acme/app/actions/runs/7', at: '2026-12-04T02:00:00Z' }] };
+  const prompt = hunterPrompt('/b/FINDINGS.json', h0);
+  assert.equal(prompt, flakyPrompt('/b/FINDINGS.json', h0));
+  assert.match(prompt, /folder test[\s\S]*CI · ubuntu-latest \(main, passed on attempt 2\), 2026-12-04: logs in https:\/\/github\.com\/acme\/app\/actions\/runs\/7[\s\S]*The user names: the login test[\s\S]*npm test[\s\S]*make it fail on purpose[\s\S]*busy[\s\S]*Longer timeouts alone, retries, sleeps, skipping[\s\S]*Change only tests[\s\S]*don't fix the code: report it as a bug[\s\S]*"before": \{ "runs"/);
+  assert.match(flakyPrompt('/b/F.json', { mode: 'flaky', path: '' }), /Nothing was seen failing yet[\s\S]*CI config/);
+  // The report, cleaned: counts whole numbers.
+  const got = normalizeFindings({ findings: [], flaky: { command: 'for i in $(seq 30); do npm test; done', tests: [{ name: 'logs in', file: 'test/login.test.js', cause: 'read the page before the reply came', fix: 'waits for the reply', before: { runs: '30', fails: 4 }, after: { runs: 30, fails: 0 } }, { file: 'x' }], notReproduced: ['TestCheckout: 50 runs, never failed'], suite: { command: 'npm test', passed: true } } });
+  assert.deepEqual(got.flaky.tests, [{ name: 'logs in', file: 'test/login.test.js', cause: 'read the page before the reply came', fix: 'waits for the reply', before: { runs: 30, fails: 4 }, after: { runs: 30, fails: 0 } }]);
+  assert.equal(normalizeFindings({ findings: [] }).flaky, null);
+  // What may go out: tests and their helpers only, failing no more after, the suite passing.
+  assert.equal(flakyProblem(got.flaky, ['test/login.test.js', 'test/fake-server.js']), null);
+  assert.match(flakyProblem(got.flaky, ['test/login.test.js', 'src/login.js']), /files that aren't tests: src\/login\.js/);
+  assert.match(flakyProblem({ ...got.flaky, tests: [{ ...got.flaky.tests[0], after: { runs: 30, fails: 1 } }] }, ['test/login.test.js']), /logs in: still failed 1 of 30 after the fix/);
+  assert.match(flakyProblem({ ...got.flaky, tests: [{ ...got.flaky.tests[0], after: { runs: 0, fails: 0 } }] }, ['test/login.test.js']), /not run again after the fix/);
+  assert.match(flakyProblem({ ...got.flaky, suite: { passed: false } }, ['test/login.test.js']), /suite fails/);
+  assert.match(flakyProblem(null, []), /found no test it could make fail/);
+  assert.match(flakyCheckPrompt({ path: 'test' }, got.flaky, '+await waitFor(reply)'), /only makes timeouts longer, adds retries or sleeps[\s\S]*logs in: read the page before the reply came Fixed by: waits for the reply \(failed 4 of 30 before, 0 of 30 after\)[\s\S]*\+await waitFor\(reply\)/);
+  assert.match(flakyPrBody(h0, got.flaky, { confidence: 0.8, reason: 'Waits on the reply' }, [], 'npm test'), /\*\*logs in\*\* \(`test\/login\.test\.js`\)[\s\S]*Why: read the page before the reply came[\s\S]*Failed 4 of 30 runs before, 0 of 30 after[\s\S]*Seen failing[\s\S]*actions\/runs\/7[\s\S]*3 times in a row[\s\S]*Waits on the reply[\s\S]*Couldn't make fail[\s\S]*TestCheckout[\s\S]*Nothing was merged/);
+
+  const agents = new Map();
+  const store = { data: {}, save() {}, list: () => [...agents.values()], get: (id) => agents.get(id) ?? null };
+  const manager = {
+    on() {},
+    off() {},
+    resolveProject: (k) => (k === 'app' ? { key: 'app', repo: 'https://github.com/acme/app.git' } : null),
+    create(o) {
+      const a = { id: `a${agents.size + 1}`, name: o.name, project: o.project, intent: o.intent, hunting: o.hunting, worktree: o.worktree, planReview: o.planReview, desired: 'running', costUsd: 0 };
+      agents.set(a.id, a);
+      return a;
+    },
+    get: (id) => agents.get(id),
+    patch: (id, fields) => Object.assign(agents.get(id), fields),
+    stop: (id) => (agents.get(id).desired = 'stopped'),
+  };
+  // An agent's pull request whose check passed when Landing ran it again; one already in CI's list isn't counted twice.
+  agents.set('p1', { id: 'p1', name: 'pay', project: 'app', desired: 'stopped', landing: { reruns: { 'https://github.com/acme/app/pull/9@abc': { at: '2026-12-01T10:00:00Z', runs: ['11'], checks: ['e2e'], result: 'passed', flaky: ['e2e'], doneAt: '2026-12-01T10:05:00Z' }, 'https://github.com/acme/app/pull/8@def': { at: '2026-12-02T10:00:00Z', runs: ['7'], checks: ['unit'], result: 'passed', flaky: ['unit'] }, 'https://github.com/acme/app/pull/6@0aa': { runs: ['5'], checks: ['lint'], result: 'failed' } } } });
+  const reply = { headSha: 'abc1234', findings: [], flaky: got.flaky };
+  const calls = [];
+  const diff = 'diff --git a/test/login.test.js b/test/login.test.js\n--- a/test/login.test.js\n+++ b/test/login.test.js\n@@ -1 +1 @@\n-x\n+y\n';
+  let changed = diff;
+  let fails = 0;
+  const git = {
+    diff: async () => changed,
+    commit: async (id, m) => calls.push(['commit', id, m]),
+    pr: async (id, o) => (calls.push(['pr', id, o.title, o.draft, o.body]), { url: 'https://github.com/acme/app/pull/12' }),
+    test: async (id, cmd) => (calls.push(['test', id, cmd]), calls.filter((c) => c[0] === 'test').length === fails ? { passed: false, output: 'not ok 3 - logs in\n# fail 1' } : { passed: true, output: 'ok' }),
+    fileIssue: async (project, o) => (calls.push(['issue', project, o.title, o.body]), 'https://github.com/acme/app/issues/5'),
+    flakes: async (project) => (calls.push(['flakes', project]), [{ where: 'CI · ubuntu-latest', what: 'main, passed on attempt 2', tests: ['logs in'], url: 'https://github.com/acme/app/actions/runs/7', at: '2026-12-04T02:00:00Z', runId: 7 }]),
+  };
+  const asked = [];
+  const judge = { ask: async (key, agent, prompt) => (asked.push(key), key.startsWith('hunt:') ? { real: true, confidence: 0.9 } : /retry/.test(prompt) && /\+.*retry/.test(prompt.split('The change:')[1] ?? '') ? { ok: false, confidence: 0.9, reason: 'Only retries it' } : { ok: true, confidence: 0.8, reason: 'Waits on the reply' }) };
+  const hunts = new BugHunts({ manager, store, judge, git, read: () => reply });
+
+  // Steady now: the hunt is made (alone, on its own branch), what was seen gathered, then started with it.
+  const r = await hunts.steadyTests({ project: 'app', path: 'test', named: 'the login test', maxUsd: 3, testCommand: 'npm test', team: true });
+  assert.deepEqual([r.hunt.mode, r.hunt.name, r.hunt.team, r.hunt.named], ['flaky', 'flaky: app/test', false, 'the login test']);
+  assert.deepEqual(r.hunt.flakes.map((f) => [f.where, f.tests.join(), f.url]), [
+    ['CI · ubuntu-latest', 'logs in', 'https://github.com/acme/app/actions/runs/7'],
+    ['a pull request check', '', 'https://github.com/acme/app/pull/9'],
+  ]);
+  assert.equal(r.hunt.flakes[1].what, 'e2e');
+  const a = agents.get(r.agent.id);
+  assert.deepEqual([a.intent, a.name, a.worktree, a.planReview, a.budgetUsd, a.hunting.mode, a.hunting.named, a.hunting.flakes.length], ['Steady flaky tests: app/test', 'flaky-app-test', true, false, 3, 'flaky', 'the login test', 2]);
+  await assert.rejects(hunts.steadyTests({ project: 'app', path: 'test' }), /A hunt is running already/);
+  assert.equal(hunts.hunts.length, 1);
+
+  // Done: run here 3 times in a row, judged, a draft pull request.
+  const done = await hunts.ingest(a.id);
+  assert.deepEqual([done.tests.state, done.tests.prUrl, done.tests.steadied], ['pr', 'https://github.com/acme/app/pull/12', [{ name: 'logs in', before: { runs: 30, fails: 4 }, after: { runs: 30, fails: 0 } }]]);
+  assert.deepEqual(calls.map((c) => c[0]), ['flakes', 'test', 'test', 'test', 'commit', 'pr']);
+  assert.deepEqual([calls[4][2], calls[5][2], calls[5][3]], ['Steady flaky tests: app/test', 'Steady flaky tests: app/test', true]);
+  assert.match(calls[5][4], /Failed 4 of 30 runs before, 0 of 30 after[\s\S]*3 times in a row/);
+  assert.deepEqual(asked, [`flaky:${r.hunt.id}:${a.id}`]);
+
+  // Next run (Steady now on the hunt, which looks at CI again): its second run here fails, so nothing goes out.
+  calls.length = 0;
+  fails = 2;
+  const r2 = await hunts.start(r.hunt.id);
+  assert.equal(calls[0][0], 'flakes');
+  const d2 = await hunts.ingest(r2.agent.id);
+  assert.equal(d2.tests.state, 'failed');
+  assert.match(d2.tests.reason, /fail with npm test \(run 2 of 3\): not ok 3 - logs in/);
+  assert.equal(calls.filter((c) => c[0] === 'pr').length, 0);
+  // A retry is not a fix: the judge says no.
+  fails = 0;
+  changed = `${diff}+test('logs in', { retry: 3 })\n`;
+  const r3 = await hunts.start(r.hunt.id);
+  assert.match((await hunts.ingest(r3.agent.id)).tests.reason, /judge didn't accept the fix: Only retries it/);
+  // It couldn't make anything fail and changed nothing: said so, not as a failure.
+  changed = '';
+  reply.flaky = { ...got.flaky, tests: [] };
+  const r4 = await hunts.start(r.hunt.id);
+  const d4 = await hunts.ingest(r4.agent.id);
+  assert.deepEqual([d4.tests.state, d4.tests.reason, d4.tests.notReproduced], ['none', 'It found no test it could make fail', 1]);
+  // A race in the code it found: listed, filed when asked, with its own words.
+  hunts.update(r.hunt.id, { fileIssues: true });
+  reply.findings = [{ title: 'Login reply sent before the session is saved', why: 'the reply goes out first', file: 'src/login.js', line: 4, kind: 'concurrency', severity: 'high', evidence: { type: 'test', detail: 'failed 3 of 40 under load' }, confidence: 0.8 }];
+  const r5 = await hunts.start(r.hunt.id);
+  await hunts.ingest(r5.agent.id);
+  const issue = calls.find((c) => c[0] === 'issue');
+  assert.match(issue[3], /a flaky test hunt[\s\S]*fails now and then because of it/);
+  assert.equal(hunts.findings[0].status, 'filed');
 });
 
 test('today: answering agents from the list, shipping finished work, and questions for you', () => {

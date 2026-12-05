@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.110.0 (2026-12-05)
+
+- **🎯 Flaky tests.** A button in **Bugs** and on the **Hunts** tab (`agentmgr flaky-tests <project> [folder] [-t "tests you know of"] [-c "npm test"] [--file-bugs] [--max-usd 5]`) starts an agent on its own branch that steadies tests which fail now and then. Before it starts, the app gathers what was seen failing, with no model: pull request checks that passed when Landing reran them, and GitHub Actions runs that passed on a later attempt, with the tests their first attempt failed. The agent makes each test fail on purpose (many runs, several at once, a busy computer), counts the failures, finds the cause and fixes the test to wait on the real thing; longer timeouts, retries, sleeps and skips don't count. A test that is flaky because the code has a race is not changed: the race is listed in **Bugs**, and filed as a GitHub issue when **File the races in the code it finds** is ticked. The fix goes out as a draft pull request only when nothing but tests changed, the agent's counts show failures before and none after, the project's test command passes 3 times in a row and the AI judge accepts it; otherwise the Hunts list says why. In a real trial it steadied three tests (16 failures in 100 runs before, none in 100 after), finding a shared-port clash that wasn't in the evidence.
+- **Write tests:** the agent's request no longer repeats the mode in the name ("Write tests: tests: …").
+
 ## 1.109.1 (2026-12-04)
 
 - **DOMPurify 3.5.1**, which cleans the markdown the app shows, for two advisories about its `SAFE_FOR_TEMPLATES` option. Agent Manager doesn't use that option, so it wasn't open to them; the version is now required all the same.
