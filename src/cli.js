@@ -2086,7 +2086,11 @@ export async function main(argv) {
       for (const r of repos) {
         console.log(`${bold(r.name)} ${dim(r.key)}`);
         console.log(`  Lessons: ${r.lessons.length}${r.proposed.length ? yellow(`, ${r.proposed.length} proposed`) : ''}`);
-        for (const l of r.lessons) console.log(`    ${dim(l.id)} ${l.text}`);
+        for (const l of r.lessons) {
+          console.log(`    ${dim(l.id)} ${l.text}${l.usage?.checked ? dim(` (scored ${l.usage.checked}: followed ${l.usage.followed}, not followed ${l.usage.broken}${l.usage.overruled ? `, ${l.usage.overruled} merged anyway` : ''})`) : ''}`);
+          if (l.stale) console.log(`      ${yellow('may retire:')} ${l.stale.text} ${dim(`agentmgr standards lesson ${r.key} --retire ${l.id}   (or --keep)`)}`);
+        }
+        for (const l of r.retired ?? []) console.log(`    ${dim(l.id)} ${dim(`retired: ${l.text}`)}`);
         for (const l of r.proposed) console.log(`    ${dim(l.id)} ${yellow('proposed')} ${l.text || dim('(not worded yet)')} ${dim(`#${l.source?.number ?? '?'} ${truncate(l.source?.title ?? '', 40)}: ${l.source?.detail ?? ''}`)}`);
         console.log(`  High-risk paths: ${r.risk.length ? '' : dim('none')}`);
         for (const x of r.risk) console.log(`    ${x.pattern}${x.why ? dim(` (${x.why})`) : ''}`);
@@ -2097,12 +2101,18 @@ export async function main(argv) {
     });
   standardsCmd
     .command('lesson <repo> [text]')
-    .description('Add a lesson (one line); or with --accept, --dismiss or --draft and an id, decide a proposed one')
+    .description('Add a lesson (one line); or with --accept, --dismiss or --draft and an id, decide a proposed one; --retire, --keep or --unretire one that has had its day')
     .option('--accept <id>', 'accept a proposed lesson (with [text] as its wording, if given)')
     .option('--dismiss <id>', 'dismiss a lesson')
     .option('--draft <id>', 'have a model word a proposed lesson')
+    .option('--retire <id>', 'retire a lesson: agents are no longer given it, and it is kept to put back')
+    .option('--keep <id>', 'keep a lesson that offers to retire (it asks again once its count doubles)')
+    .option('--unretire <id>', 'put a retired lesson back')
     .action(async (repo, text, o) => {
       await daemon();
+      if (o.retire) return (await api('PUT', `/standards/lessons/${o.retire}`, { key: repo, state: 'retired' }), console.log(`${green('✓')} retired`));
+      if (o.keep) return (await api('PUT', `/standards/lessons/${o.keep}`, { key: repo, keep: true }), console.log(`${green('✓')} kept`));
+      if (o.unretire) return (await api('PUT', `/standards/lessons/${o.unretire}`, { key: repo, state: 'accepted' }), console.log(`${green('✓')} put back`));
       if (o.draft) return console.log((await api('POST', `/standards/lessons/${o.draft}/draft`, { key: repo })).text);
       if (o.dismiss) return (await api('DELETE', `/standards/lessons/${o.dismiss}?key=${encodeURIComponent(repo)}`), console.log(`${green('✓')} dismissed`));
       const l = o.accept ? await api('PUT', `/standards/lessons/${o.accept}`, { key: repo, state: 'accepted', ...(text ? { text } : {}) }) : await api('POST', '/standards/lessons', { key: repo, text });

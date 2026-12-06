@@ -24,7 +24,20 @@ export function initStandards({ api, esc, toast, rerender }) {
   }
 
   const repo = () => data?.repos.find((r) => r.key === repoKey) ?? data?.repos[0] ?? null;
-  const proposed = () => (data?.repos ?? []).reduce((n, r) => n + r.proposed.length, 0);
+  // What waits on you: lessons proposed, and lessons that offer to retire.
+  const asks = (r) => r.proposed.length + r.lessons.filter((l) => l.stale).length;
+  const proposed = () => (data?.repos ?? []).reduce((n, r) => n + asks(r), 0);
+  const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  // How a lesson has fared in the scorecards since it was added.
+  const usage = (u) =>
+    u?.checked
+      ? `<div class="hint">Scored in ${plural(u.checked, 'change')}: ${[u.followed ? `followed in ${u.followed}` : null, u.broken ? `not followed in ${u.broken}${u.overruled ? ` (${u.overruled} merged anyway)` : ''}` : null, u.na ? `nothing to do with ${u.na}` : null].filter(Boolean).join(', ')}</div>`
+      : '';
+  const stale = (s) =>
+    s
+      ? `<div class="std-stale"><b>${s.reason === 'overruled' ? 'Overruled' : 'Never comes up'}.</b> ${esc(s.text)}
+        <span class="std-acts"><button type="button" class="small" data-std="retire" title="Agents are no longer given it and the scorecard stops checking it; you can put it back">Retire</button><button type="button" class="small ghost" data-std="keep" title="It doesn't ask again for this reason until its count doubles">Keep</button></span></div>`
+      : '';
 
   const source = (s) =>
     s ? `<div class="hint">${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">#${esc(s.number ?? '?')} ${esc(s.title ?? '')}</a>` : esc(s.title ?? '')}${s.detail ? ` · ${esc(s.detail)}` : ''}</div>` : '';
@@ -42,14 +55,19 @@ export function initStandards({ api, esc, toast, rerender }) {
           </div></li>`,
       )
       .join('');
-    const acc = r.lessons
-      .map((l) => `<li data-std-lesson="${esc(l.id)}"><div class="std-line"><span class="std-text">${esc(l.text)}</span><button type="button" class="link" data-std="remove" title="Agents are no longer given it">Remove</button></div>${source(l.source)}</li>`)
+    const acc = [...r.lessons]
+      .sort((a, b) => Boolean(b.stale) - Boolean(a.stale))
+      .map((l) => `<li data-std-lesson="${esc(l.id)}"><div class="std-line"><span class="std-text">${esc(l.text)}</span><button type="button" class="link" data-std="remove" title="Agents are no longer given it">Remove</button></div>${source(l.source)}${usage(l.usage)}${stale(l.stale)}</li>`)
+      .join('');
+    const retired = (r.retired ?? [])
+      .map((l) => `<li data-std-lesson="${esc(l.id)}"><div class="std-line"><span class="std-text">${esc(l.text)}</span><button type="button" class="link" data-std="unretire" title="Agents are given it again, and the scorecard checks it">Put back</button></div></li>`)
       .join('');
     return `<section class="std-section">
       <h3>Lessons <span class="hint">${r.lessons.length} of ${data.limits.lessons}</span></h3>
-      <p class="hint">One line each. Every later agent in this repository is told to follow them, and the review scorecard checks each one against the changes: a lesson not followed means "Not ready".</p>
+      <p class="hint">One line each. Every later agent in this repository is told to follow them, and the review scorecard checks each one against the changes: a lesson not followed means "Not ready". One that never comes up, or keeps being overruled, offers to retire.</p>
       ${prop ? `<h4>Proposed, from pull requests that had a problem and corrections you keep giving</h4><ul class="std-list">${prop}</ul>` : ''}
       ${acc ? `<ul class="std-list">${acc}</ul>` : prop ? '' : '<p class="hint">No lessons yet. One is proposed here whenever a merged pull request is reverted, fixed afterwards, fails its checks or had changes requested, and when you tell two or more agents here much the same thing (“don’t…”, “always…”, “use X instead”).</p>'}
+      ${retired ? `<details class="std-retired"><summary>Retired <span class="hint">${r.retired.length}</span></summary><ul class="std-list">${retired}</ul></details>` : ''}
       <form data-std-form="lesson" class="std-line"><input type="text" name="text" maxlength="300" required placeholder="Add a lesson: e.g. Every new endpoint checks the caller's permissions in a test" aria-label="A new lesson" /><button class="small">Add lesson</button></form>
     </section>`;
   }
@@ -81,7 +99,7 @@ export function initStandards({ api, esc, toast, rerender }) {
     const r = repo();
     if (!r) return '<p class="hint issues-empty">Standards are per repository. Start an agent in one, and it shows here.</p>';
     return `<div class="std">
-      <p class="std-repo"><label>Repository <select data-std-repo aria-label="Repository">${data.repos.map((x) => `<option value="${esc(x.key)}" ${x.key === r.key ? 'selected' : ''}>${esc(x.name)}${x.proposed.length ? ` (${x.proposed.length} proposed)` : ''}</option>`).join('')}</select></label>
+      <p class="std-repo"><label>Repository <select data-std-repo aria-label="Repository">${data.repos.map((x) => `<option value="${esc(x.key)}" ${x.key === r.key ? 'selected' : ''}>${esc(x.name)}${x.proposed.length ? ` (${x.proposed.length} proposed)` : ''}${x.lessons.some((l) => l.stale) ? ' (may retire)' : ''}</option>`).join('')}</select></label>
         <span class="hint">${r.agents} agent${r.agents === 1 ? '' : 's'} here now · what is set applies to agents started from now on, and to every change scored from now on</span></p>
       ${data.enabled ? '' : '<p class="hint"><b>Standards are turned off</b> in config.json ("standards": { "enabled": false }): nothing below is applied.</p>'}
       ${lessonsHtml(r)}${riskHtml(r)}${barHtml(r)}
@@ -111,7 +129,10 @@ export function initStandards({ api, esc, toast, rerender }) {
     if (act === 'accept') {
       if (!text) return toast?.('Word the lesson first: one line', 4000), true;
       save(() => api('PUT', `/standards/lessons/${id}`, { key: r.key, state: 'accepted', text }), 'Accepted: agents started from now on are given it');
-    } else if (act === 'dismiss' || act === 'remove') save(() => api('DELETE', `/standards/lessons/${id}?key=${encodeURIComponent(r.key)}`));
+    } else if (act === 'retire') save(() => api('PUT', `/standards/lessons/${id}`, { key: r.key, state: 'retired' }), 'Retired: agents started from now on are not given it');
+    else if (act === 'unretire') save(() => api('PUT', `/standards/lessons/${id}`, { key: r.key, state: 'accepted' }), 'Put back: agents started from now on are given it');
+    else if (act === 'keep') save(() => api('PUT', `/standards/lessons/${id}`, { key: r.key, keep: true }), 'Kept');
+    else if (act === 'dismiss' || act === 'remove') save(() => api('DELETE', `/standards/lessons/${id}?key=${encodeURIComponent(r.key)}`));
     else if (act === 'draft') {
       busy = id;
       rerender(true);

@@ -5,6 +5,8 @@
 //   risk    - paths that are high risk (auth, payments, migrations, public APIs). A change that
 //             touches one is never shipped or merged without you, is reviewed by another model,
 //             and can't be scored "ready".
+//             A lesson that has had its day offers to retire: one no scored change has had anything
+//             to do with for a month, or one whose broken verdicts keep being merged anyway.
 //   bar     - checks the app runs itself on the agent's changes before they are scored: your
 //             commands (lint, types, tests, a dependency scan), tests changed along with the code,
 //             and no secrets in the diff. A failed one means "not ready", whatever the agent says.
@@ -26,6 +28,10 @@ const now = () => new Date().toISOString();
 export const MAX_LESSONS = 40; // accepted per repository: every agent reads them all
 export const MAX_RULES = 50;
 export const MAX_CHECKS = 12;
+// When a lesson offers to retire: scored this many changes, over this many days, none of them touching
+// it; or this many changes merged although it was scored broken in them.
+export const RETIRE = { minChecks: 10, minDays: 30, overruled: 3 };
+const MAX_USES = 200; // the agents a lesson remembers its verdict for, newest kept
 const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[a-z]+$|_test\.go$|Test\.java$/i;
 const NOT_CODE = /\.(md|txt|rst|adoc|json|ya?ml|toml|lock|css|svg|png|jpe?g|gif)$|(^|\/)docs?\//i;
 
@@ -254,6 +260,48 @@ export function standardsPrompt({ lessons = [], risk = [] } = {}) {
 
 // ---------------------------------------------------------------- per repository, in the store
 
+/** When lessons offer to retire (config "standards": { "retire": { … } }, or false for never). */
+export function retireSettings(c) {
+  if (c === false) return null;
+  const n = (v, d, lo, hi) => (Number.isFinite(Number(v)) && Number(v) >= lo ? Math.min(Number(v), hi) : d);
+  return { minChecks: n(c?.minChecks, RETIRE.minChecks, 1, 1000), minDays: n(c?.minDays, RETIRE.minDays, 0, 3650), overruled: n(c?.overruled, RETIRE.overruled, 1, 1000) };
+}
+
+/**
+ * How a lesson has fared in the scorecards: { checked, followed, broken, na, overruled }.
+ * `merged(agentId)`: whether that agent's pull request merged.
+ */
+export function usageOf(lesson, merged = () => false) {
+  const u = { checked: 0, followed: 0, broken: 0, na: 0, overruled: 0 };
+  for (const [agentId, v] of Object.entries(lesson?.uses ?? {})) {
+    u.checked++;
+    if (v.s === 'followed') u.followed++;
+    else if (v.s === 'not_applicable') u.na++;
+    else if (v.s === 'broken') {
+      u.broken++;
+      if (merged(agentId)) u.overruled++;
+    }
+  }
+  return u;
+}
+
+const pl = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Why a lesson may have had its day, or null: { reason: 'never_applies' | 'overruled', text, n }.
+ * A reason you said Keep to comes back only once its count has doubled.
+ */
+export function staleness(lesson, usage, settings = RETIRE, at = Date.now()) {
+  if (!settings || lesson?.state !== 'accepted') return null;
+  const kept = (reason, n) => lesson.kept?.[reason] != null && n < 2 * lesson.kept[reason];
+  const days = Math.floor((at - Date.parse(lesson.at ?? 0)) / 86_400_000);
+  if (usage.overruled >= settings.overruled && usage.overruled >= 0.75 * usage.broken && !kept('overruled', usage.overruled))
+    return { reason: 'overruled', n: usage.overruled, text: `Scored as not followed in ${pl(usage.broken, 'change')}, and ${usage.overruled === usage.broken ? (usage.broken === 1 ? 'it was' : 'all of them were') : `${usage.overruled} of them were`} merged anyway: the lesson may be wrong, or worded too widely.` };
+  if (usage.checked >= settings.minChecks && days >= settings.minDays && usage.followed + usage.broken === 0 && !kept('never_applies', usage.checked))
+    return { reason: 'never_applies', n: usage.checked, text: `${usage.checked === 1 ? 'The one change' : `None of the ${usage.checked} changes`} scored since it was added ${days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`} had ${usage.checked === 1 ? 'nothing' : 'anything'} to do with it, yet every agent here still reads it.` };
+  return null;
+}
+
 export class Standards {
   constructor({ manager, store, config = {}, quality = null, onChange = () => {}, log = (m) => console.log(`[agentmgr] ${m}`) }) {
     Object.assign(this, { manager, store, config, quality, onChange, log });
@@ -304,7 +352,7 @@ export class Standards {
   /** What applies to an agent's changes. */
   forAgent(agent) {
     const r = this.repo(this.keyOf(agent));
-    return { lessons: (r?.lessons ?? []).filter((l) => l.state === 'accepted'), risk: r?.risk ?? [], bar: barSettings(r?.bar ?? BAR_DEFAULTS) };
+    return { lessons: (r?.lessons ?? []).filter((l) => l.state === 'accepted').map(({ uses, kept, ...l }) => l), risk: r?.risk ?? [], bar: barSettings(r?.bar ?? BAR_DEFAULTS) };
   }
 
   prompt(agent) {
@@ -391,6 +439,46 @@ export class Standards {
 
   // -------------------------------------------------------------- settings
 
+  get retire() {
+    return retireSettings(this.config.standards?.retire);
+  }
+
+  /** Whether an agent's own pull request merged. */
+  merged(agentId) {
+    return Object.values(this.store.get(agentId)?.prs ?? {}).some((p) => p.source !== 'mentioned' && p.state === 'MERGED');
+  }
+
+  usage(l) {
+    return usageOf(l, (id) => this.merged(id));
+  }
+
+  /**
+   * A scorecard's verdict on each lesson, kept on the lesson (the latest per agent, so scoring the
+   * same work again replaces it): what tells when a lesson has had its day.
+   */
+  record(agent, checked = []) {
+    const r = this.repo(this.keyOf(agent));
+    if (!r || !agent?.id) return 0;
+    let n = 0;
+    for (const c of checked) {
+      const l = r.lessons.find((x) => x.id === c.id && x.state === 'accepted');
+      if (!l || !['followed', 'broken', 'not_applicable'].includes(c.status)) continue;
+      l.uses ??= {};
+      delete l.uses[agent.id];
+      l.uses[agent.id] = { s: c.status, at: now() };
+      const ids = Object.keys(l.uses);
+      for (const old of ids.slice(0, Math.max(0, ids.length - MAX_USES))) delete l.uses[old];
+      n++;
+    }
+    if (n) this.saved();
+    return n;
+  }
+
+  /** Accepted lessons that offer to retire, over all repositories. */
+  stale() {
+    return Object.values(this.state.repos).reduce((n, r) => n + r.lessons.filter((l) => l.state === 'accepted' && staleness(l, this.usage(l), this.retire)).length, 0);
+  }
+
   update(key, patch = {}) {
     const r = this.ensure(key);
     if (patch.risk !== undefined) r.risk = riskRules(patch.risk);
@@ -418,13 +506,24 @@ export class Standards {
   }
 
   /** Accept (with its wording), dismiss, reword, or put back as proposed. */
-  setLesson(key, id, { state, text } = {}) {
+  setLesson(key, id, { state, text, keep } = {}) {
     const l = this.lesson(key, id);
+    // Keep a lesson that offered to retire: it doesn't ask again for that reason until its count doubles.
+    if (keep) {
+      const st = staleness(l, this.usage(l), this.retire);
+      if (st) l.kept = { ...l.kept, [st.reason]: st.n };
+    }
     if (text !== undefined) l.text = state === 'dismissed' ? clip(text, 300) : cleanLesson(text);
     if (state !== undefined) {
-      if (!['accepted', 'dismissed', 'proposed'].includes(state)) throw err(400, 'state is accepted, dismissed or proposed');
+      if (!['accepted', 'dismissed', 'proposed', 'retired'].includes(state)) throw err(400, 'state is accepted, dismissed, proposed or retired');
+      if (state === 'retired' && l.state !== 'accepted') throw err(409, 'Only an accepted lesson is retired');
       if (state === 'accepted') {
         l.text = cleanLesson(l.text);
+        // Put back after retiring: it is counted afresh.
+        if (l.state === 'retired') {
+          delete l.uses;
+          delete l.kept;
+        }
         if (l.state !== 'accepted' && this.repo(key).lessons.filter((x) => x.state === 'accepted').length >= MAX_LESSONS) throw err(409, `A repository keeps at most ${MAX_LESSONS} lessons: remove one first`);
       }
       l.state = state;
@@ -594,8 +693,13 @@ export class Standards {
       risk: r?.risk ?? [],
       bar,
       suggested: dir ? suggestChecks(dir).filter((c) => !bar.checks.some((o) => o.command === c.command)) : [],
-      lessons: lessons.filter((l) => l.state === 'accepted'),
+      lessons: lessons.filter((l) => l.state === 'accepted').map((l) => {
+        const { uses, kept, ...rest } = l;
+        const usage = this.usage(l);
+        return { ...rest, usage, stale: staleness(l, usage, this.retire) };
+      }),
       proposed: lessons.filter((l) => l.state === 'proposed'),
+      retired: lessons.filter((l) => l.state === 'retired').map(({ uses, kept, ...rest }) => rest),
       dismissed: lessons.filter((l) => l.state === 'dismissed').length,
     };
   }
@@ -607,8 +711,9 @@ export class Standards {
       const k = a.kind === 'task' ? this.keyOf(a) : null;
       if (k) keys.add(k);
     }
-    const repos = [...keys].map((k) => this.repoView(k)).sort((a, b) => b.proposed.length - a.proposed.length || a.name.localeCompare(b.name));
-    return { enabled: this.config.standards?.enabled !== false, repos, limits: { lessons: MAX_LESSONS, checks: MAX_CHECKS, checkSeconds: Math.round(this.checkTimeoutMs / 1000) } };
+    const asks = (r) => r.proposed.length + r.lessons.filter((l) => l.stale).length;
+    const repos = [...keys].map((k) => this.repoView(k)).sort((a, b) => asks(b) - asks(a) || a.name.localeCompare(b.name));
+    return { enabled: this.config.standards?.enabled !== false, repos, retire: this.retire, limits: { lessons: MAX_LESSONS, checks: MAX_CHECKS, checkSeconds: Math.round(this.checkTimeoutMs / 1000) } };
   }
 
   /** Which repository: its key, or a name that fits just one. */

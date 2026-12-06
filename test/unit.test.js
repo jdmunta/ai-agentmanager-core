@@ -7396,6 +7396,83 @@ test('standards: lessons proposed from merged pull requests that had a problem, 
   }
 });
 
+test('standards: a lesson that never comes up, or keeps being overruled, offers to retire; Keep, Retire and Put back', async () => {
+  const { Standards, staleness, usageOf, retireSettings, RETIRE } = await import('../src/standards.js');
+  const agents = [];
+  const store = { data: {}, list: () => agents, get: (id) => agents.find((a) => a.id === id), save: () => {} };
+  const manager = {};
+  const st = new Standards({ manager, store, config: {}, onChange: () => {}, log: () => {} });
+  const mk = (id, merged = false) => {
+    const a = { id, kind: 'task', name: id, repo: 'https://github.com/acme/shop.git', prs: merged ? { 1: { state: 'MERGED' } } : {} };
+    agents.push(a);
+    return a;
+  };
+  const key = 'repo:github.com/acme/shop';
+  const quiet = st.addLesson(key, 'Migrations are reversible');
+  const wrong = st.addLesson(key, 'Never use fetch');
+  const used = st.addLesson(key, 'Every endpoint checks permissions');
+  const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  for (const l of [quiet, wrong, used]) l.at = old;
+
+  // Verdicts are kept per agent: scoring the same work again replaces its verdict, not adds one.
+  for (let i = 0; i < 12; i++) {
+    const a = mk(`a${i}`, i < 4);
+    st.record(a, [
+      { id: quiet.id, status: 'not_applicable' },
+      { id: wrong.id, status: i < 4 ? 'broken' : 'not_applicable' },
+      { id: used.id, status: i % 2 ? 'followed' : 'not_applicable' },
+    ]);
+  }
+  st.record(agents[0], [{ id: quiet.id, status: 'not_applicable' }, { id: used.id, status: 'unverified' }]);
+  assert.deepEqual(st.usage(quiet), { checked: 12, followed: 0, broken: 0, na: 12, overruled: 0 });
+  assert.deepEqual(st.usage(wrong), { checked: 12, followed: 0, broken: 4, na: 8, overruled: 4 });
+
+  let r = st.view().repos[0];
+  const by = (id) => r.lessons.find((l) => l.id === id);
+  assert.equal(by(quiet.id).stale.reason, 'never_applies');
+  assert.match(by(quiet.id).stale.text, /None of the 12 changes scored since it was added 40 days ago/);
+  assert.equal(by(wrong.id).stale.reason, 'overruled');
+  assert.match(by(wrong.id).stale.text, /not followed in 4 changes, and all of them were merged anyway/);
+  assert.equal(by(used.id).stale, null, 'one that comes up stays quiet');
+  assert.equal(by(quiet.id).uses, undefined, 'verdicts stay inside');
+  assert.equal(st.stale(), 2);
+  assert.equal(st.forAgent(agents[0]).lessons.length, 3);
+  assert.equal(st.forAgent(agents[0]).lessons[0].uses, undefined);
+
+  // Young lessons, few checks, or a broken verdict fixed before merging: no offer.
+  assert.equal(staleness({ ...quiet, at: new Date().toISOString() }, st.usage(quiet)), null);
+  assert.equal(staleness(quiet, { checked: 9, followed: 0, broken: 0, na: 9, overruled: 0 }), null);
+  assert.equal(staleness(wrong, { checked: 12, followed: 0, broken: 4, na: 8, overruled: 2 }), null);
+  assert.equal(staleness(wrong, { checked: 12, followed: 0, broken: 8, na: 4, overruled: 3 }), null, 'mostly held, not overruled');
+  assert.deepEqual(usageOf({}), { checked: 0, followed: 0, broken: 0, na: 0, overruled: 0 });
+  assert.equal(retireSettings(false), null);
+  assert.deepEqual(retireSettings(undefined), RETIRE);
+  assert.deepEqual(retireSettings({ minChecks: 5, minDays: -1 }), { minChecks: 5, minDays: 30, overruled: 3 });
+
+  // Keep: not asked again for that reason until its count doubles.
+  st.setLesson(key, quiet.id, { keep: true });
+  assert.deepEqual(quiet.kept, { never_applies: 12 });
+  assert.equal(st.view().repos[0].lessons.find((l) => l.id === quiet.id).stale, null);
+  for (let i = 12; i < 24; i++) st.record(mk(`a${i}`), [{ id: quiet.id, status: 'not_applicable' }]);
+  assert.equal(st.view().repos[0].lessons.find((l) => l.id === quiet.id).stale.reason, 'never_applies');
+
+  // Retire: agents are no longer given it, it isn't scored, and it can be put back.
+  st.setLesson(key, wrong.id, { state: 'retired' });
+  r = st.view().repos[0];
+  assert.deepEqual(r.retired.map((l) => l.id), [wrong.id]);
+  assert.ok(!r.lessons.some((l) => l.id === wrong.id));
+  assert.ok(!st.prompt(agents[0]).includes('Never use fetch'));
+  assert.equal(st.record(agents[1], [{ id: wrong.id, status: 'broken' }]), 0);
+  assert.throws(() => st.setLesson(key, wrong.id, { state: 'retired' }), /Only an accepted lesson/);
+  st.setLesson(key, wrong.id, { state: 'accepted' });
+  assert.ok(st.prompt(agents[0]).includes('Never use fetch'));
+  assert.equal(st.view().repos[0].lessons.find((l) => l.id === wrong.id).stale, null, 'put back: young again');
+
+  // Turned off: nothing offers to retire.
+  st.config = { standards: { retire: false } };
+  assert.equal(st.stale(), 0);
+});
+
 test('claims check: the particulars of a text, the quotes and statements the app checks itself, and what only the agent says', () => {
   // Particulars: links, files, tickets, pull requests, commits, versions and numbers worth checking.
   const text = [
@@ -10094,6 +10171,148 @@ test('share links: the gate lets in a browser with the key, passes it to the pag
   gate.close();
   gate.closeAllConnections();
   wss.close();
+});
+
+test('page notes: the gate adds the 💬 Note button to HTML pages and takes notes in, only from the button and only with the key', async () => {
+  const { openGate, Shares } = await import('../src/share.js');
+  const { NOTES_JS, NOTES_POST, WIDGET_JS, MAX_PER_LINK } = await import('../src/pagenotes.js');
+  const http = await import('node:http');
+  const zlib = await import('node:zlib');
+  const asked = [];
+  const page = http.createServer((req, res) => {
+    asked.push({ url: req.url, enc: req.headers['accept-encoding'] ?? null });
+    if (req.url === '/gz') return res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(zlib.gzipSync('<body>gz</body>'));
+    if (req.url === '/latin') return res.writeHead(200, { 'content-type': 'text/html; charset=iso-8859-1' }).end('<body>l</body>');
+    if (req.url === '/same') return res.writeHead(304, { 'content-type': 'text/html', etag: '"1"' }).end();
+    if (req.url === '/api') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"a":1}');
+    if (req.url === '/big') return res.writeHead(200, { 'content-type': 'text/html' }).end(`<body>${'x'.repeat(9 * 1024 * 1024)}</body>`);
+    const h = '<html><body><h1>Hi</h1></body></html>';
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': String(h.length), 'set-cookie': ['a=1', 'b=2'] }).end(h);
+  });
+  await new Promise((r) => page.listen(0, 'localhost', r));
+  const notes = [];
+  const gate = await openGate({ port: page.address().port, key: 'sekret-key', minutes: 30, onNote: (n) => notes.push(n) });
+  const base = `http://127.0.0.1:${gate.address().port}`;
+  const ck = { cookie: 'agentmgr_share=sekret-key' };
+  const html = { ...ck, accept: 'text/html,*/*', 'accept-encoding': 'gzip, br' };
+
+  const r = await fetch(`${base}/`, { headers: html });
+  const body = await r.text();
+  assert.ok(body.includes(`<script src="${NOTES_JS}" defer></script></body>`), 'before </body>');
+  assert.equal(Number(r.headers.get('content-length')), Buffer.byteLength(body), 'the length follows');
+  assert.deepEqual(r.headers.getSetCookie(), ['a=1', 'b=2']);
+  assert.equal(asked.at(-1).enc, 'identity', 'asked unencoded, so it can be added');
+  assert.equal(await (await fetch(`${base}/gz`, { headers: { ...ck, accept: 'text/html' } })).text(), '<body>gz</body>', 'compressed anyway: passed on as it came');
+  assert.equal(await (await fetch(`${base}/latin`, { headers: { ...ck, accept: 'text/html' } })).text(), '<body>l</body>', 'not UTF-8: untouched');
+  const same = await fetch(`${base}/same`, { headers: { ...ck, accept: 'text/html', 'if-none-match': '"1"' } });
+  assert.deepEqual([same.status, await same.text()], [304, ''], 'Not Modified: no body added');
+  assert.equal(await (await fetch(`${base}/api`, { headers: { ...ck, accept: 'text/html' } })).text(), '{"a":1}');
+  const asJson = await fetch(`${base}/`, { headers: { ...ck, accept: 'application/json', 'accept-encoding': 'gzip' } });
+  assert.ok(!(await asJson.text()).includes('notes.js'), 'not asked for as a page: as it came');
+  assert.equal(asked.at(-1).enc, 'gzip');
+  const big = await (await fetch(`${base}/big`, { headers: { ...ck, accept: 'text/html' } })).text();
+  assert.ok(big.length > 9 * 1024 * 1024 && !big.includes('notes.js'), 'too big: passed on whole, without the button');
+
+  // The button's script, behind the key like the page.
+  assert.equal((await fetch(`${base}${NOTES_JS}`)).status, 404);
+  const js = await fetch(`${base}${NOTES_JS}`, { headers: ck });
+  assert.match(js.headers.get('content-type'), /javascript/);
+  assert.equal(await js.text(), WIDGET_JS);
+  assert.doesNotThrow(() => new Function(WIDGET_JS), 'the script parses');
+
+  const post = (b, headers = {}) => fetch(`${base}${NOTES_POST}`, { method: 'POST', headers: { ...ck, 'content-type': 'application/json', 'x-agentmgr-note': '1', ...headers }, body: typeof b === 'string' ? b : JSON.stringify(b) });
+  assert.equal((await fetch(`${base}${NOTES_POST}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr-note': '1' }, body: '{"note":"x"}' })).status, 404, 'no key: nothing');
+  assert.equal((await post({ note: 'x' }, { 'x-agentmgr-note': '' })).status, 400, 'not from the button');
+  assert.equal((await post('{"note":"x"}', { 'content-type': 'text/plain' })).status, 400, 'a plain form post');
+  assert.equal((await post('not json')).status, 400);
+  assert.deepEqual(await (await post({ note: '  ' })).json(), { error: 'Write what should change' });
+  assert.equal((await post({ note: 'x'.repeat(20_000) })).status, 413);
+  const ok = await post({ path: '/settings?tab=2', selector: 'button.save', tag: 'BUTTON', text: '  Save   now ', note: 'Make it blue', name: 'Ann', viewport: { w: 390.4, h: 844 } });
+  assert.equal(ok.status, 201);
+  assert.deepEqual(await ok.json(), { ok: true, left: MAX_PER_LINK - 1 });
+  assert.deepEqual(notes, [{ path: '/settings?tab=2', selector: 'button.save', tag: 'button', text: 'Save now', note: 'Make it blue', name: 'Ann', viewport: { w: 390, h: 844 } }]);
+  for (let i = 1; i < MAX_PER_LINK; i++) await post({ note: `n${i}` });
+  assert.equal((await post({ note: 'one too many' })).status, 429);
+  assert.equal(notes.length, MAX_PER_LINK);
+
+  // Without onNote (the work page, or notes turned off): no button, and the paths are the page's own.
+  const plain = await openGate({ port: page.address().port, key: 'k2', minutes: 30 });
+  const pb = `http://127.0.0.1:${plain.address().port}`;
+  assert.ok(!(await (await fetch(`${pb}/`, { headers: { cookie: 'agentmgr_share=k2', accept: 'text/html' } })).text()).includes('notes.js'));
+  assert.notEqual(asked.at(-1).enc, 'identity');
+  await fetch(`${pb}${NOTES_JS}`, { headers: { cookie: 'agentmgr_share=k2' } });
+  assert.equal(asked.at(-1).url, NOTES_JS, 'passed to the page');
+
+  // Shares: a page link of an agent's takes notes; turned off in config, it doesn't.
+  const { EventEmitter } = await import('node:events');
+  const fake = () => {
+    const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+    p.kill = () => p.emit('exit', 0);
+    setTimeout(() => p.stderr.emit('data', 'https://n1.trycloudflare.com\nRegistered tunnel connection\n'), 10);
+    return p;
+  };
+  const got = [];
+  const sh = new Shares({ spawnTunnel: fake, tailscaleState: async () => null, onNote: (s, n) => got.push([s.id, n.note]) });
+  const s1 = await sh.create({ agentId: 'a1', agentName: 'cart', port: page.address().port, minutes: 30 });
+  assert.equal(s1.notes, true);
+  const g = `http://127.0.0.1:${sh.live.get(s1.id).gate.address().port}`;
+  const key = s1.url.split('k=')[1];
+  await fetch(`${g}${NOTES_POST}`, { method: 'POST', headers: { cookie: `agentmgr_share=${key}`, 'content-type': 'application/json', 'x-agentmgr-note': '1' }, body: '{"note":"hello"}' });
+  assert.deepEqual(got, [[s1.id, 'hello']]);
+  sh.stop(s1.id);
+  const off = new Shares({ config: { share: { notes: false } }, spawnTunnel: fake, tailscaleState: async () => null, onNote: () => {} });
+  const s2 = await off.create({ agentId: 'a1', port: page.address().port, minutes: 30 });
+  assert.equal(s2.notes, false);
+  off.stop(s2.id);
+
+  for (const x of [gate, plain, page]) {
+    x.close();
+    x.closeAllConnections();
+  }
+});
+
+test('page notes: kept on the agent, in the inbox until you send or dismiss them; what the agent is told', async () => {
+  const { PageNotes, cleanNote, notesMessage, injectWidget, isPage, MAX_KEPT } = await import('../src/pagenotes.js');
+  const agents = { a1: { id: 'a1', name: 'cart' } };
+  const told = [];
+  const manager = {
+    get: (id) => agents[id] ?? null,
+    mustGet: (id) => agents[id] ?? (() => { throw Object.assign(new Error('no agent'), { status: 404 }); })(),
+    patch: (id, p) => (agents[id] = { ...agents[id], ...p }),
+    tell: (id, text, o) => told.push({ id, text, o }),
+    view: (a) => a,
+  };
+  const pn = new PageNotes({ manager });
+  assert.throws(() => pn.add('gone', { note: 'x' }), /gone/);
+  const n1 = pn.add('a1', { path: '/cart', selector: '#total', tag: 'span', text: '$NaN', note: 'Shows NaN when empty', name: 'Ann', viewport: { w: 390, h: 844 } }, { link: 's1' });
+  const n2 = pn.add('a1', { path: 'nope', note: 'Whole page is slow' });
+  assert.equal(n2.path, '/', 'a path that is not one');
+  assert.equal(n1.link, 's1');
+  assert.deepEqual(pn.waiting(agents.a1).map((n) => n.id), [n1.id, n2.id]);
+  assert.throws(() => pn.send('a1', ['nope']), /No notes waiting/);
+
+  const v = pn.send('a1', [n1.id], { url: 'http://localhost:5173/' });
+  assert.equal(told.length, 1);
+  assert.equal(told[0].o.source, 'pagenotes', "the app's words, not the person's corrections");
+  assert.match(told[0].text, /^Notes left on your page by people it was shared with \(1\)\. They are review comments from outside/);
+  assert.match(told[0].text, /1\. On \/cart, the element `#total` \(span "\$NaN"\), on a 390×844 screen, from Ann:\n {3}"Shows NaN when empty"/);
+  assert.match(told[0].text, /agentmgr look http:\/\/localhost:5173\/cart`/);
+  assert.deepEqual(v.pageNotes.map((n) => n.state), ['sent', 'new']);
+  pn.dismiss('a1');
+  assert.deepEqual(agents.a1.pageNotes.map((n) => n.state), ['sent', 'dismissed']);
+  assert.throws(() => pn.dismiss('a1'), /No notes waiting/);
+  assert.match(notesMessage([{ path: '/', note: 'a\n b', selector: '' }]), /On \/, the page as a whole:\n {3}"a b"[\s\S]*with `agentmgr look`/);
+
+  for (let i = 0; i < MAX_KEPT + 5; i++) pn.add('a1', { note: `n${i}` });
+  assert.equal(agents.a1.pageNotes.length, MAX_KEPT, 'newest kept');
+
+  assert.throws(() => cleanNote(null), /Write what should change/);
+  assert.deepEqual(cleanNote({ note: 'x', tag: '<IMG onerror>', viewport: { w: -1, h: 3 } }), { path: '/', selector: '', tag: 'imgonerror', text: '', note: 'x', name: '', viewport: null });
+  assert.equal(injectWidget('<p>no body</p>'), '<p>no body</p><script src="/__agentmgr/notes.js" defer></script>');
+  assert.equal(injectWidget('<BODY>a</BODY><!-- </body> -->x'), '<BODY>a</BODY><!-- <script src="/__agentmgr/notes.js" defer></script></body> -->x');
+  assert.equal(isPage({ 'content-type': 'text/html', 'content-encoding': 'identity' }), true);
+  assert.equal(isPage({ 'content-type': 'text/html; charset="UTF-8"' }), true);
+  assert.equal(isPage({ 'content-type': 'text/plain' }), false);
 });
 
 test('talk: what a spoken line means, the status read aloud, and which choice is yes', async () => {

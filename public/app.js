@@ -1807,6 +1807,9 @@ function needsFor(a, { both = false } = {}) {
   for (const g of a.conflicts ?? []) if (both || g.mergeFirst !== a.id) items.push({ a, kind: 'conflict', key: `conflict:${a.id}:${g.agent.id}`, g });
   // A procedure it proposes keeping as a skill, not decided yet (skills.js).
   if (a.skillProposal && !a.skillProposal.decided) items.push({ a, kind: 'skill', key: `skill:${a.id}:${a.skillProposal.sig}`, p: a.skillProposal });
+  // Notes people left on its shared page (pagenotes.js): sent to it only when you say.
+  const notes = (a.pageNotes ?? []).filter((n) => n.state === 'new');
+  if (notes.length) items.push({ a, kind: 'pagenote', key: `pagenote:${a.id}:${notes.at(-1).id}`, notes });
   // A secret it asked for by name (vault.js): you give it, or say no.
   for (const s of a.secretAsks ?? []) items.push({ a, kind: 'secret', key: `secret:${a.id}:${s.name}`, s });
   return items;
@@ -1851,7 +1854,7 @@ function inboxItems() {
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', skilldrift: 'Skill out of date', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -1914,6 +1917,13 @@ function needCard(it, { inDetail = false } = {}) {
       <p class="hint">${s.why ? `For: ${esc(s.why)}. ` : ''}It reads it inside its commands as <code>$(agentmgr secret get ${esc(s.name)})</code>, on this computer only; it is kept in ${esc(vaultKept)}, never in the repository or the chat.</p>
       ${kept ? `<p class="hint">You already keep ${esc(s.name)}.</p>` : `<label class="secret-value">Value <input type="password" data-secret-value data-draft="${esc(it.key)}:value" value="${draft('value')}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste or type it"></label>`}
       <div class="need-actions"><button class="small primary" data-ib="secret-agent">Allow for this agent</button>${project ? `<button class="small" data-ib="secret-project" title="Every agent in ${esc(project)}, now and later">Allow for ${esc(project)}</button>` : ''}<button class="small" data-ib="secret-no">No</button></div>`;
+  } else if (it.kind === 'pagenote') {
+    const n = it.notes.length;
+    const where = (x) => (x.selector ? `${esc(x.tag || 'element')}${x.text ? ` “${esc(x.text.length > 60 ? `${x.text.slice(0, 60)}…` : x.text)}”` : ''}` : 'the whole page');
+    body = `<p class="need-title">${n} note${n === 1 ? '' : 's'} on its shared page</p>
+      <p class="hint">Left with 💬 Note by people you shared the link with. Anyone with the link can write one, so read them before the agent does.</p>
+      <ul class="pn-list">${it.notes.map((x) => `<li><label class="check"><input type="checkbox" data-pn="${esc(x.id)}" checked /> <span><span class="hint"><code>${esc(x.path)}</code> · ${where(x)}${x.name ? ` · ${esc(x.name)}` : ''}</span><br>${esc(x.note)}</span></label></li>`).join('')}</ul>
+      <div class="need-actions"><button class="small primary" data-ib="pagenote-send" title="Typed into its session, with where each note points">Send to the agent</button><button class="small" data-ib="pagenote-dismiss">Dismiss</button></div>`;
   } else if (it.kind === 'skill') {
     const p = it.p;
     const c = p.check ?? {};
@@ -2255,6 +2265,16 @@ async function onNeed(e) {
         renderInbox();
         toast(r.via === 'pr' ? `Pull request opened${r.pr ? `: ${r.pr}` : ''}. Agents get the skill once it is merged.` : 'Skill added. Agents started from now on will use it.', 6000);
       });
+    }
+    case 'pagenote-send':
+    case 'pagenote-dismiss': {
+      const ids = [...card.querySelectorAll('[data-pn]:checked')].map((x) => x.dataset.pn);
+      if (!ids.length) return toast('Tick the notes first');
+      const send = el.dataset.ib === 'pagenote-send';
+      return act(async () => {
+        upsert(await api('POST', `/agents/${id}/page-notes/${send ? 'send' : 'dismiss'}`, { ids }));
+        renderInbox();
+      }, send ? `Sent ${ids.length} note${ids.length === 1 ? '' : 's'} to the agent` : 'Dismissed');
     }
     case 'skill-dismiss':
       return act(async () => {

@@ -4174,6 +4174,8 @@ export class AgentManager extends EventEmitter {
     const sc = combine(parseJsonReply(await this.oneShot(agent, prompt, writer)), f, hunks, { lessons: standards?.lessons ?? [], bar: standards?.bar ?? null });
     const cur = this.store.get(agent.id);
     if (!cur) return null;
+    // Each lesson's verdict, kept on the lesson: what tells when one has had its day (standards.js).
+    if (sc.lessons?.length) this.standards?.record?.(cur, sc.lessons);
     return this.view(
       this.patch(agent.id, {
         ...summaryPatch(cur, 'scorecard', {

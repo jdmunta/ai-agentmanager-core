@@ -2220,6 +2220,13 @@ table.value-items tr.value-edit td { background: var(--panel-2); }
 .std-line { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .std-line input[type="text"] { flex: 1 1 220px; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0; }
 .std-line input.std-short { flex: 0 1 140px; }
+.pn-list { list-style: none; margin: 6px 0; padding: 0; }
+.pn-list li { padding: 4px 0; border-bottom: 1px dashed var(--border); overflow-wrap: anywhere; }
+.pn-list .check { display: flex; gap: 8px; align-items: flex-start; }
+.pn-list input[type=checkbox] { width: auto; margin-top: 3px; }
+.std-stale { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--warn, #d29922) 12%, transparent); font-size: 13px; }
+.std-stale .std-acts { display: inline-flex; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.std-retired summary { cursor: pointer; font-size: 13px; margin: 6px 0; }
 .std-line .std-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .value-settings summary { cursor: pointer; font-weight: 600; }
 .value-report-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }

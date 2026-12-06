@@ -675,6 +675,7 @@ An agent never asks you to paste a key into its chat, and never writes one into 
 - The link carries a secret key. A gate in Agent Manager lets in a browser that has it (with a cookie, so the page's own links and live reload work) and turns away anyone else, even someone who knows the address. **Anyone with the whole link can open the page while it lasts.**
 - You pick how long it lasts (30 minutes to a day). It ends then, when you press **Stop** (`agentmgr share --stop <id>`), or when Agent Manager stops. Only you can make or stop one, and Agent Manager's own port is never shared.
 - **Share the work** (or `agentmgr share <agent> --work`) links to the agent's work instead, read-only: what it was asked, its brief, the conversation and its changes (files, commits and the diff) on one page. Someone without Agent Manager can follow along or review how a change was made. The page is drawn again on each visit, so it keeps up while the link lasts. It runs no scripts, and nothing on it can be changed. Keys and tokens, and the values of your vault's secrets, are hidden. Work kept private (patents) isn't shared, and a link already made stops showing it once the work is marked private.
+- **💬 Note on the page.** A link to a page carries a **💬 Note** button in its corner. Whoever opens the link presses it, taps or clicks the part they mean (or takes the whole page) and writes what should change, with their name if they like. The notes wait in your inbox on the agent, **Page notes**, each with the page, the part it points at and what it says. **Send to the agent** types the ones you tick into its session, with where each points (the page, a CSS selector, the element's text and the screen size) and how to open it with `agentmgr look`; it is told they are review comments from outside, to weigh against its task. **Dismiss** puts them away. Nothing reaches the agent without you, since anyone with the link can write one. A link takes at most 30 notes. The button is added to the page's HTML as it passes through the gate, in a corner of its own that the page's styles don't reach; a page the server compresses anyway, or that isn't UTF-8, goes through as it is, without one. `"share": { "notes": false }` in config.json leaves pages as they are.
 - **Post on the PR** (or `agentmgr share <agent> --pr`) puts a live link on the agent's open pull request as a comment, so reviewers try the change instead of only reading it. Everyone who can see the pull request can open the page (on a public repository, anyone). When the link ends, the comment is edited to say so. It's only posted when you press it.
 
 ## Talk: a conversation with an agent, out loud
@@ -2004,6 +2005,13 @@ The **Standards** tab in Quality (or `agentmgr standards`) holds, per repository
 - is reviewed by another model when the agent finishes, also with review rounds turned off; the pull request is then yours to open
 
 Agents are told which paths are high risk and to say in their brief what they will change there before they do.
+
+**Lessons that have had their day.** Every agent reads every lesson, so one that no longer helps costs attention on every change. Each scorecard's verdict on a lesson is kept with it (the latest per agent), and its row says how it has fared: *Scored in 14 changes: followed in 3, not followed in 1, nothing to do with 10*. A lesson offers to retire, with **Retire** or **Keep**, when:
+
+- **It never comes up:** at least 10 changes scored over at least 30 days since it was added, and none of them had anything to do with it.
+- **It is overruled:** scored as not followed in at least 3 changes, and at least three quarters of those were merged anyway. The lesson may be wrong, or worded too widely.
+
+**Retire** stops giving it to agents and checking it; it stays under **Retired**, and **Put back** gives it to agents again, counted afresh. **Keep** stops the offer for that reason until its count doubles. The Standards tab's badge counts these with the proposals. From the command line: `agentmgr standards` shows the counts, and `agentmgr standards lesson <repo> --retire <id>` (or `--keep`, `--unretire`). In config.json, `"standards": { "retire": { "minChecks": 10, "minDays": 30, "overruled": 3 } }`, or `"retire": false` for never.
 
 **The quality bar.** Checks the app runs itself, in the agent's folder, before its changes are scored:
 
