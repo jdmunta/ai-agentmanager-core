@@ -11942,3 +11942,74 @@ test('jira: a PRD from a Confluence page or a Jira issue, read from your Atlassi
   await assert.rejects(prdFromLink('OPS-404', { jira, fetchImpl }), /acme\.atlassian\.net answered 404/);
   await assert.rejects(prdFromLink('not a link', { jira, fetchImpl }), /A Jira issue \(ABC-123, or its link\) or a Confluence page link/);
 });
+
+test('sandbox for checks: settings checked, packages from the project, routed by kind, never run here when it cannot start', async () => {
+  const { sandboxSettings, packagesFor, checkRunner, runSandboxed, patchSandbox, sandboxStatus, setupSandbox, DEFAULT_FOR, UNKERNEL_VERSION } = await import('../src/sandbox.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-sandbox-'));
+  // Settings: off by default, the checks an agent or a model wrote, no network; junk dropped.
+  assert.deepEqual(sandboxSettings({}), { on: false, for: DEFAULT_FOR, net: [], memoryMiB: 2048, packages: [] });
+  const s = sandboxSettings({ sandbox: { on: true, for: ['stack', 'rm -rf', 'mutate'], net: ['Registry.npmjs.org', 'not a host', 'x'], memoryMiB: 99999, packages: ['py3-numpy', '$(evil)'] } });
+  assert.deepEqual([s.on, s.for, s.net, s.memoryMiB, s.packages], [true, ['stack', 'mutate'], ['registry.npmjs.org'], 8192, ['py3-numpy']]);
+  const config = {};
+  patchSandbox(config, { on: true, for: ['stack'], net: 'registry.npmjs.org, pypi.org' });
+  assert.deepEqual(config.sandbox, { on: true, for: ['stack'], net: ['registry.npmjs.org', 'pypi.org'] });
+  assert.throws(() => patchSandbox(config, { net: ['evil host;rm'] }), /Not a host name: evil host;rm/);
+
+  // Packages: from the project's files.
+  const proj = path.join(tmp, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'package.json'), '{}');
+  fs.writeFileSync(path.join(proj, 'requirements.txt'), '');
+  assert.deepEqual(packagesFor(proj, ['jq']), ['git', 'jq', 'nodejs', 'npm', 'py3-pip', 'py3-pytest', 'python3']);
+
+  // Routed by kind: on and listed goes to the sandbox, the rest runs here as before.
+  const here = [];
+  const there = [];
+  const run = async (c) => (here.push(c), { ok: true });
+  const sandboxed = async (c) => (there.push(c), { ok: true, sandbox: 'unkernel' });
+  await checkRunner('stack', { config, run, sandboxed })('npm test', { cwd: proj });
+  await checkRunner('mutate', { config, run, sandboxed })('npm test', { cwd: proj });
+  config.sandbox.on = false;
+  await checkRunner('stack', { config, run, sandboxed })('make', { cwd: proj });
+  assert.deepEqual([there, here], [['npm test'], ['npm test', 'make']]);
+
+  // Not set up: the check fails and says how, instead of running on this computer.
+  const none = path.join(tmp, 'none');
+  const r0 = await runSandboxed('touch /tmp/ran-here', { cwd: proj, config: { sandbox: { on: true } }, dir: none });
+  assert.equal(r0.ok, false);
+  assert.match(r0.tail, /unkernel is not set up\. Set it up with: agentmgr sandbox checks setup/);
+  assert.equal(sandboxStatus({}, none).ready, false);
+
+  // Set up (a stand-in unkernel and runner): the job it is handed, and its result read back.
+  const dir = path.join(tmp, 'sb');
+  fs.mkdirSync(path.join(dir, 'node_modules', 'unkernel'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules', 'unkernel', 'package.json'), JSON.stringify({ name: 'unkernel', version: UNKERNEL_VERSION }));
+  const runner = path.join(tmp, 'runner.mjs');
+  fs.writeFileSync(runner, `let s='';for await (const d of process.stdin) s+=d; const j=JSON.parse(s);
+    if (j.command === 'boom') { console.log(JSON.stringify({ sandbox: 1, error: 'setting up the machine failed: no mirror' })); process.exit(0); }
+    if (j.command === 'hang') await new Promise(() => {});
+    console.log('kernel noise'); console.log(JSON.stringify({ sandbox: 1, code: j.command === 'fail' ? 2 : 0, tail: JSON.stringify({ packages: j.packages, net: j.net, links: j.links.map((l) => l.name), cwd: j.cwd }), ms: 5, setupMs: 7 }));`);
+  fs.mkdirSync(path.join(tmp, 'deps'));
+  fs.symlinkSync(path.join(tmp, 'deps'), path.join(proj, 'node_modules'));
+  const on = { sandbox: { on: true, net: ['registry.npmjs.org'] } };
+  const r1 = await runSandboxed('npm test', { cwd: proj, config: on, dir, runner, node: process.execPath });
+  assert.deepEqual([r1.ok, r1.code, r1.sandbox, r1.setupMs], [true, 0, 'unkernel', 7]);
+  assert.deepEqual(JSON.parse(r1.tail), { packages: ['git', 'nodejs', 'npm', 'py3-pip', 'py3-pytest', 'python3'], net: ['registry.npmjs.org'], links: ['node_modules'], cwd: proj });
+  // Your home folder is never mounted: the check starts in an empty folder.
+  const rh = await runSandboxed('ls', { cwd: os.homedir(), config: on, dir, runner, node: process.execPath });
+  assert.deepEqual([JSON.parse(rh.tail).cwd, JSON.parse(rh.tail).links], [null, []]);
+  const r2 = await runSandboxed('fail', { cwd: proj, config: on, dir, runner, node: process.execPath });
+  assert.deepEqual([r2.ok, r2.code], [false, 2]);
+  const r3 = await runSandboxed('boom', { cwd: proj, config: on, dir, runner, node: process.execPath });
+  assert.deepEqual([r3.ok, r3.code, r3.tail], [false, null, 'The sandbox could not run it: setting up the machine failed: no mirror']);
+  assert.equal(sandboxStatus(on, dir).unkernel, UNKERNEL_VERSION);
+
+  // Setup: unkernel's tried build (and Node 24 when this one is older), into its own folder.
+  const calls = [];
+  await setupSandbox({ dir: path.join(tmp, 'setup'), run: async (cmd, args, o) => calls.push([cmd, args, o.cwd]) });
+  assert.equal(calls[0][0], 'npm');
+  assert.ok(calls[0][1].includes(`unkernel@${UNKERNEL_VERSION}`) && !calls[0][1].includes('-g'));
+  assert.equal(calls[0][1].includes('node@24'), Number(process.versions.node.split('.')[0]) < 24);
+  assert.equal(calls[0][2], path.join(tmp, 'setup'));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

@@ -30,7 +30,7 @@ export function stackHtml(a, { esc, openPr = null, files = 0, hasRemote = true, 
     .map((p, i) => {
       const r = result(i);
       return `<li class="stk-part" data-stk-part="${i}">
-        <div class="rv-row"><b>${i + 1}.</b><input type="text" data-stk-title="${i}" value="${esc(p.title)}" maxlength="100" aria-label="Title of part ${i + 1}" />${r ? `<span class="${r.ok ? 'stk-ok' : 'stk-bad'}">${r.ok ? '✓ tests pass' : '✗ tests fail'}</span>` : ''}</div>
+        <div class="rv-row"><b>${i + 1}.</b><input type="text" data-stk-title="${i}" value="${esc(p.title)}" maxlength="100" aria-label="Title of part ${i + 1}" />${r ? `<span class="${r.ok ? 'stk-ok' : 'stk-bad'}">${r.ok ? '✓ tests pass' : '✗ tests fail'}</span>${r.sandbox ? ' <span class="hint" title="Run in the sandbox: a throwaway Linux machine with the folder read-only and no network">in the sandbox</span>' : ''}` : ''}</div>
         ${p.why ? `<p class="hint">${esc(p.why)}</p>` : ''}
         <ul class="stk-files">${p.files.map((f) => `<li><code>${esc(f)}</code><select data-stk-file="${esc(f)}" aria-label="Part for ${esc(f)}" ${busy}>${s.parts.map((_, j) => `<option value="${j}" ${j === i ? 'selected' : ''}>Part ${j + 1}</option>`).join('')}${n < 5 ? `<option value="${n}">A new part</option>` : ''}</select></li>`).join('')}</ul>
         ${r && !r.ok ? `<details><summary class="hint">What failed</summary><pre class="stk-tail">${esc(r.tail)}</pre></details>` : ''}

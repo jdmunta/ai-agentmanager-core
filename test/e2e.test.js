@@ -8094,3 +8094,14 @@ test('search agents: a word in any agent\'s conversation and record, from the AP
   }
   await waitFor(async () => !((await call('GET', '/update')).body.working ?? []).some((x) => x.id === id), 15000, 'it idle again');
 });
+
+test('sandbox for checks: off until turned on, kept in config.json, set by the person only, and a check says it is not set up', async () => {
+  const st = (await call('GET', '/sandbox')).body;
+  assert.deepEqual([st.on, st.net, st.ready, st.setup], [false, [], false, 'agentmgr sandbox checks setup']);
+  assert.equal((await call('PUT', '/sandbox', { on: true }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403, "an agent can't move its checks out of the sandbox, or into it");
+  assert.match((await call('PUT', '/sandbox', { net: ['bad host'] })).body.error, /Not a host name/);
+  const on = (await call('PUT', '/sandbox', { on: true, for: ['proof'], net: ['registry.npmjs.org'] })).body;
+  assert.deepEqual([on.on, on.for, on.net], [true, ['proof'], ['registry.npmjs.org']]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).sandbox, { on: true, for: ['proof'], net: ['registry.npmjs.org'] });
+  await call('PUT', '/sandbox', { on: false });
+});

@@ -410,7 +410,58 @@ export async function main(argv) {
       }
     });
 
-  const sb = program.command('sandbox').description('Agents in Docker containers: status, building the agent image, the Claude token');
+  const sb = program.command('sandbox').description('Agents in Docker containers (status, building the agent image, the Claude token), and checks in a throwaway Linux machine (checks)');
+  sb.command('checks [action] [command...]')
+    .description('The checks Agent Manager runs by itself (a stack\'s parts, proof, the night watch, outcomes) in a throwaway Linux machine (unkernel), not a container. Actions: setup (install it into ~/.agentmanager/sandbox), try <command> (run one in it, in --dir); none: how it is')
+    .option('--on', 'turn it on')
+    .option('--off', 'turn it off')
+    .option('--for <kinds>', 'which checks, comma separated: stack, proof, nightwatch, outcome, mutate')
+    .option('--net <hosts>', 'hosts a check may reach, comma separated ("" for none)')
+    .option('--dir <dir>', 'for try: the folder (default: here)')
+    .option('--json', 'as JSON')
+    .action(async (action, command, opts) => {
+      const sbx = await import('./sandbox.js');
+      const { loadConfig, saveConfig } = await import('./config.js');
+      if (action === 'setup') {
+        await sbx.setupSandbox({ log: (m) => console.log(dim(m)) });
+        const st = sbx.sandboxStatus(loadConfig());
+        if (!st.ready) throw new Error(`Still not ready: ${st.problems.join('; ')}`);
+        return console.log(`${green('✓')} unkernel ${st.unkernel} on Node ${st.node}${st.on ? '' : dim('. Turn it on: agentmgr sandbox checks --on (or in Settings)')}`);
+      }
+      if (action === 'try') {
+        const cmd = command.join(' ').trim();
+        if (!cmd) throw new Error('Which command? agentmgr sandbox checks try npm test');
+        const cwd = path.resolve(opts.dir ?? '.');
+        console.log(dim(`In the sandbox, in a copy of ${cwd} (the first run sets up the machine)…`));
+        const r = await sbx.runSandboxed(cmd, { cwd, config: loadConfig() });
+        if (opts.json) return console.log(JSON.stringify(r, null, 2));
+        if (r.tail) console.log(r.tail);
+        console.log(`${r.ok ? green('✓ passed') : red(`✗ ${r.code === null ? 'did not finish' : `exit ${r.code}`}`)} ${dim(`in ${(r.ms / 1000).toFixed(1)} s${r.setupMs ? `, after ${(r.setupMs / 1000).toFixed(1)} s setting the machine up` : ''}`)}`);
+        if (!r.ok) process.exitCode = 1;
+        return;
+      }
+      if (action) throw new Error(`Unknown action ${action}: setup or try`);
+      const body = {
+        ...(opts.on ? { on: true } : opts.off ? { on: false } : {}),
+        ...(opts.for !== undefined ? { for: opts.for.split(/[\s,]+/).filter(Boolean) } : {}),
+        ...(opts.net !== undefined ? { net: opts.net.split(/[\s,]+/).filter(Boolean) } : {}),
+      };
+      let st;
+      if (Object.keys(body).length) {
+        if ((await health())?.pid) st = await api('PUT', '/sandbox', body);
+        else {
+          const config = loadConfig();
+          saveConfig({ sandbox: sbx.patchSandbox(config, body) });
+          st = sbx.sandboxStatus(config);
+        }
+      } else st = (await health())?.pid ? await api('GET', '/sandbox') : sbx.sandboxStatus(loadConfig());
+      if (opts.json) return console.log(JSON.stringify(st, null, 2));
+      console.log(`Sandbox for checks: ${st.on ? green('on') : dim('off')}`);
+      console.log(`  ${st.ready ? `${green('✓')} unkernel ${st.unkernel} on Node ${st.node}` : `${yellow('not set up')}: ${st.problems.join('; ')}. Run: agentmgr sandbox checks setup`}`);
+      console.log(`  checks: ${st.kinds.map((k) => (k.on ? k.words : dim(`(${k.words})`))).join(', ')}`);
+      console.log(`  network: ${st.net.length ? st.net.join(', ') : 'none'}`);
+    });
+
   sb.command('status')
     .description('Whether Docker runs, the agent image is built, and containers can sign in to Claude')
     .action(async () => {

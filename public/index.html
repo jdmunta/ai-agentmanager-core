@@ -1239,6 +1239,13 @@
           </div>
           <label class="check"><input type="checkbox" name="containerDefault" /> Run new agents in containers by default</label>
         </fieldset>
+        <fieldset class="local-only" id="settings-sandbox" hidden>
+          <legend>Sandbox for checks</legend>
+          <label class="check"><input type="checkbox" name="sandboxOn" /> Run the checks Agent Manager starts by itself in a throwaway Linux machine</label>
+          <div class="sandbox-kinds" id="settings-sandbox-kinds"></div>
+          <label>Hosts they may reach <span class="hint">none by default; e.g. registry.npmjs.org</span><input name="sandboxNet" placeholder="no network" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+          <p class="hint">The folder is copied in read-only (without <code>.git</code>): a check can't change it, see your home folder or keychain, or reach the network. About 10 to 20 times slower than here for work that computes, so it is for checks, not an agent's work; not a hardened wall against code written to break out. <span id="settings-sandbox-state"></span></p>
+        </fieldset>
         <fieldset id="settings-features">
           <legend>What you use</legend>
           <p class="hint">Turn off what you don't need: its list and button are hidden, and the assistant stops looking there. What's already listed is kept for when you turn it back on.</p>

@@ -63,6 +63,7 @@ export function initMenu({ api, esc, toast, $ }) {
   let judge = null; // the AI judge as the dialog opened
   let ground = null; // your ground rules as the dialog opened
   let autonomy = null; // the autonomy settings as the dialog opened
+  let sandbox = null; // the sandbox for checks as the dialog opened
   const modelList = (a) => (a?.models ?? []).map((m) => (typeof m === 'string' ? m : m.model)).join(', ');
   const FEATURE_KEYS = ['jira', 'slack', 'gemini'];
   function showContainers() {
@@ -101,7 +102,7 @@ export function initMenu({ api, esc, toast, $ }) {
       // programs that can be slow (Docker Desktop stopped or starting), so they fill in after it opens.
       const get = (p) => api('GET', p).catch(() => null);
       const local = !remote();
-      const slow = local ? [get('/isolation'), get('/service')] : [null, null];
+      const slow = local ? [get('/isolation'), get('/service'), get('/sandbox')] : [null, null, null];
       const [c, rules, feats, rds, jdg, gr, auto, u, jr] = await Promise.all([api('GET', '/cleanup'), get('/rules'), get('/features'), get('/prereview'), get('/judge'), get('/ground-rules'), get('/autonomy'), get('/update'), local ? get('/jira') : null]);
       form.maxRunning.value = c.maxRunning ?? '';
       form.idleHours.value = c.idleHours ?? '';
@@ -156,6 +157,17 @@ export function initMenu({ api, esc, toast, $ }) {
           showContainers();
           form.claudeToken.placeholder = containers?.hasClaudeToken ? 'saved (type to replace)' : 'from claude setup-token';
           form.containerDefault.checked = containers?.default === 'container';
+        });
+        sandbox = null;
+        $('#settings-sandbox').hidden = true;
+        slow[2].then((x) => {
+          sandbox = x;
+          $('#settings-sandbox').hidden = !sandbox;
+          if (!sandbox) return;
+          form.sandboxOn.checked = sandbox.on;
+          $('#settings-sandbox-kinds').innerHTML = sandbox.kinds.map((k) => `<label class="check"><input type="checkbox" data-sandbox-kind="${esc(k.kind)}" ${k.on ? 'checked' : ''} /> ${esc(k.words)}</label>`).join('');
+          form.sandboxNet.value = sandbox.net.join(', ');
+          $('#settings-sandbox-state').textContent = sandbox.ready ? `Set up: unkernel ${sandbox.unkernel} on Node ${sandbox.node}.` : `Not set up yet (${sandbox.problems.join('; ')}): run ${sandbox.setup} in a terminal.`;
         });
         slow[1].then((x) => {
           service = x;
@@ -252,6 +264,14 @@ export function initMenu({ api, esc, toast, $ }) {
       if (!remote() && containers?.available) {
         if (form.claudeToken.value.trim()) await api('PUT', '/isolation/token', { token: form.claudeToken.value.trim() });
         if (form.containerDefault.checked !== (containers.default === 'container')) await api('PUT', '/isolation/default', { container: form.containerDefault.checked });
+      }
+      if (!remote() && sandbox) {
+        const kinds = [...dialog.querySelectorAll('[data-sandbox-kind]')].filter((b) => b.checked).map((b) => b.dataset.sandboxKind);
+        const net = form.sandboxNet.value.split(/[\s,]+/).filter(Boolean);
+        if (form.sandboxOn.checked !== sandbox.on || kinds.join() !== sandbox.for.join() || net.join() !== sandbox.net.join()) {
+          sandbox = await api('PUT', '/sandbox', { on: form.sandboxOn.checked, for: kinds, net });
+          if (sandbox.on && !sandbox.ready) toast(`The sandbox is on, but not set up: run ${sandbox.setup} in a terminal (checks say so until then)`, 8000);
+        }
       }
       // Only when it changed: installing touches launchd / systemd.
       if (!remote() && service?.supported && form.startAtLogin.checked !== Boolean(service.installed)) {

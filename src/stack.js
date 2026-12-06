@@ -253,7 +253,7 @@ export class Stacks {
       for (const [i, b] of built.entries()) {
         await git.run('git', ['checkout', '-q', '--detach', b.sha], { cwd: tmp, timeout: 120_000 });
         const r = await this.runCheck(cmd, { cwd: tmp });
-        results.push({ part: i + 1, ok: r.ok, ms: r.ms, tail: String(r.tail ?? '').slice(-1200) });
+        results.push({ part: i + 1, ok: r.ok, ms: r.ms, tail: String(r.tail ?? '').slice(-1200), ...(r.sandbox ? { sandbox: r.sandbox } : {}) });
       }
     } finally {
       this.busy.delete(c.agent.id);

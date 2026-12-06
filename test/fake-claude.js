@@ -117,6 +117,15 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
     }
     // The AI judge: JSON verdicts (see src/judge.js).
     const json = (o) => process.stdout.write(JSON.stringify(o), () => process.exit(0));
+    if (input.startsWith('Split one change to a code repository into a stack')) {
+      // Stacks: the files under src/ first, then the rest, each part with its tests.
+      const files = [...(section('files').matchAll(/^(\S+) \(/gm) ?? [])].map((m) => m[1]);
+      const low = files.filter((f) => !/^(test|cli)\//.test(f) && !/cli/.test(f) && !/\.test\./.test(f));
+      const lowTests = files.filter((f) => /\.test\./.test(f) && low.some((l) => f.includes(path.basename(l, path.extname(l)))));
+      const first = [...low, ...lowTests];
+      const rest = files.filter((f) => !first.includes(f));
+      return json({ parts: [{ title: 'Add the core', why: 'What the rest builds on.', files: first }, { title: 'Use it', why: 'On top of the core.', files: rest }].filter((p) => p.files.length), note: 'Core first, then what uses it.' });
+    }
     if (input.startsWith('Describe the design of one layer of a code repository')) {
       // Design layers: a line on each entry; a busy folder's entries in three groups, in order.
       const ids = [...input.matchAll(/^- (\S+) \((?:file|folder)/gm)].map((m) => m[1]);
