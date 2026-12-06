@@ -238,7 +238,7 @@ export class Proof {
       ran++;
       this.log(`proof: ${agent.name}: ${e.command}`);
       const r = await this.run(e.command, { cwd: agent.workdir, timeoutMs: this.timeoutMs });
-      results.push({ title: e.title, command: e.command, code: r.code, ms: r.ms, tail: lastLines(r.tail, 12, 1000), ...compareRun(e, r) });
+      results.push({ title: e.title, command: e.command, code: r.code, ms: r.ms, tail: lastLines(r.tail, 12, 1000), ...(r.sandbox ? { sandbox: r.sandbox } : {}), ...compareRun(e, r) });
     }
     return results;
   }

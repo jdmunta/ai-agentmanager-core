@@ -599,7 +599,7 @@ The number is the agent's own statement, not a measurement.
 
 **What is not run again:** a command that changes things: deleting or moving files, committing or pushing, installing or publishing, deploying, reaching the network, writing to a file, or running as administrator. It is listed as "Not run again" with the reason. At most 12 commands are run, each for two minutes at most.
 
-**Limits.** The record is written by the agent: until you run the commands again, it is still its word, now in a form you can check. Running them again happens on your computer with your rights and without the agent's permission prompts, which is why only you can ask for it (an agent's own call is refused) and why the commands are shown first; the list of what is not run is a filter on the command's text, not a sandbox, so read the commands. The same exit code does not prove the same output (durations and dates differ between runs; the page says when the last recorded line was not printed). An agent in a container cannot be run again from here. `"proof": false` in `config.json` stops asking agents for it.
+**Limits.** The record is written by the agent: until you run the commands again, it is still its word, now in a form you can check. Running them again happens on your computer with your rights and without the agent's permission prompts (unless the [sandbox for checks](#sandbox-for-checks) is on), which is why only you can ask for it (an agent's own call is refused) and why the commands are shown first; the list of what is not run is a filter on the command's text, not a sandbox, so read the commands. The same exit code does not prove the same output (durations and dates differ between runs; the page says when the last recorded line was not printed). An agent in a container cannot be run again from here. `"proof": false` in `config.json` stops asking agents for it.
 
 ## In a browser: agents check their own pages
 
@@ -1554,6 +1554,18 @@ For isolation, an agent can run in its own Docker container: it sees only its ow
 4. Tick **Run each agent in its own container** in New agents (`agentmgr add --container`), or make it the default in Settings.
 
 Claude Code and Codex can run in containers; Antigravity and Muse Code ship macOS-only programs. Files are written as your user. Limits and extras go in config.json: `"isolation": { "cpus": 2, "memory": "4g", "network": "none", "mounts": [{ "host": "~/.npm", "readOnly": true }], "env": ["NPM_TOKEN"] }` (variables are passed by name, so their values stay out of command lines). `agentmgr sandbox status` shows what's ready.
+
+## Sandbox for checks
+
+The checks Agent Manager runs by itself can run in a throwaway Linux machine instead of on this computer: a stack's parts (**Check each part**), an agent's proof commands run again, the night watch, an outcome's read, and, if you add it, Test the tests. The machine is [unkernel](https://github.com/pithings/unkernel), a real Linux kernel compiled to WebAssembly, with Alpine inside. It needs no Docker and no virtual machine of the system's.
+
+- **What a check gets:** a copy of the folder (mounted read-only and copied in, without `.git`). The agent's dependency folders are linked in read-only, and the project's tools come from Alpine: Node and npm, Python and pytest, Go, Cargo, make and git, from the project's files.
+- **What it doesn't get:** the folder itself, your home folder, the keychain, other projects, or the network. Only the hosts you name are reachable (**Hosts they may reach**, e.g. `registry.npmjs.org`). Setting the machine up reaches Alpine's package mirror only.
+- **Speed:** the first check for a set of tools sets the machine up (seconds) and keeps it as a snapshot in `~/.agentmanager/sandbox/snaps`; later ones start from it in about 0.2 s. Work that computes runs about 10 to 20 times slower than here (a small Node project's tests: 0.3 s here, about 5 s inside), so it is for the checks, not a long test suite or an agent's own work. One machine runs at a time and takes about a gigabyte while it runs.
+- **Never here instead:** when it is on and can't start, the check fails and says why; it doesn't run on this computer.
+- **Not a hardened wall:** it keeps in a careless or nosy check (in a trial, a test reading `/Users`, writing into the project and fetching example.com was refused all three), not code written to break out of unkernel. For that, run the agent itself in a container (above).
+
+Set it up with `agentmgr sandbox checks setup`. It installs unkernel (and Node 24, when Agent Manager runs on an older one) into `~/.agentmanager/sandbox` with npm, nothing global. unkernel is MIT and GPL-2.0 (its kernel), installed by you, not shipped with Agent Manager. Then turn it on in **☰ → Settings → Sandbox for checks**, or `agentmgr sandbox checks --on [--for stack,proof,nightwatch,outcome,mutate] [--net registry.npmjs.org]`. `agentmgr sandbox checks try npm test` runs one command in it, in this folder. A stack's check results say **in the sandbox**.
 
 ## ACP agents
 

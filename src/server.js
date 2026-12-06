@@ -80,7 +80,8 @@ import { glance, glanceLine, glanceMarkdown } from '../public/glance.js';
 import { traceMarkdown, traceOf } from './trace.js';
 import { timelineMarkdown, timelineOf } from './timeline.js';
 import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
-import { Standards, runCheck } from './standards.js';
+import { Standards } from './standards.js';
+import { checkRunner, sandboxStatus, patchSandbox } from './sandbox.js';
 import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
 import { Vault } from './vault.js';
@@ -277,7 +278,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const cleanup = new Cleanup({ manager, store, config, teams });
   const landing = new Landing({ manager, store, config });
   // A big change opened as a stack of small pull requests (stack.js); merged bottom first.
-  const stacks = (manager.stacks = new Stacks({ manager, review, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) }));
+  const stacks = (manager.stacks = new Stacks({ manager, review, run: checkRunner('stack', { config }), log: (m) => console.log(`[agentmgr] ${m}`) }));
   setInterval(() => stacks.tick().catch(() => {}), 3 * 60_000).unref();
   // Pull requests you put on the train merged one after another per repository (train.js).
   const train = new Train({ manager, store, landing });
@@ -312,7 +313,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Agents that run without you (autonomy.js): routine questions answered from what is decided,
   // nudges and follow-ups sent, and at "merge" the pull request merged when everything says ready.
   const autonomy = new Autonomy({ manager, store, config, review, landing, backlog });
-  manager.proof = new Proof({ manager, store, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.proof = new Proof({ manager, store, run: checkRunner('proof', { config }), log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.vault = new Vault({ log: (m) => console.log(`[agentmgr] ${m}`) });
   // Notes left on an agent's shared page (pagenotes.js): they wait in the inbox until you send or dismiss them.
@@ -349,7 +350,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       .join('\n')
       .slice(-6000);
   const cloud = new Cloud({ manager, run: runIn, gh: ghBin(), token: cloudToken, log: (m) => console.log(`[agentmgr] ${m}`), recent: recentSaid });
-  manager.mutate = new Mutate({ manager, store, run: runCheck, changes: (id) => review.get(id), config: config.testTheTests ?? {}, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.mutate = new Mutate({ manager, store, run: checkRunner('mutate', { config }), changes: (id) => review.get(id), config: config.testTheTests ?? {}, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.mutate.recover();
   // Read as possibly patentable by Insights: the agent is told once to keep it inside the repository (private.js).
   manager.on('change', (v) => {
@@ -461,13 +462,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Standards per repository: lessons from what went wrong, high-risk paths, and the quality bar (standards.js).
   const standards = new Standards({ manager, store, config, quality, onChange: () => pushQuality() });
   // Night watch: merged work's recorded commands run again against the latest main (nightwatch.js). Off until turned on.
-  const nightWatch = new NightWatch({ manager, store, quality, run: runCheck, config, log: (m) => console.log(`[agentmgr] ${m}`) });
+  const nightWatch = new NightWatch({ manager, store, quality, run: checkRunner('nightwatch', { config }), config, log: (m) => console.log(`[agentmgr] ${m}`) });
   setInterval(() => nightWatch.tick(), 10 * 60_000).unref();
   // Outcome proof: the number the work was for, read before it merges and some days after (outcome.js).
   const outcomes = new Outcomes({
     manager,
     store,
-    run: runCheck,
+    run: checkRunner('outcome', { config }),
     readSpec: (a) => readSpecDoc(a.id, 'spec')?.markdown ?? '',
     // When its own pull request merged: Quality's record, else the first time it was seen merged.
     mergedAt: (a) => {
@@ -951,6 +952,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     config.claims = { ...config.claims, auto: req.body.auto };
     saveConfig({ claims: config.claims });
     return { auto: config.claims.auto };
+  }));
+  // The sandbox (sandbox.js): the checks Agent Manager runs by itself, in a throwaway Linux machine.
+  api.get('/sandbox', wrap(() => sandboxStatus(config)));
+  api.put('/sandbox', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Where checks run is set by the person, not by an agent');
+    saveConfig({ sandbox: patchSandbox(config, req.body ?? {}) });
+    return sandboxStatus(config);
   }));
   // 4D review (fluency.js): written by itself when an agent finishes, when asked here (off by default: it costs a call).
   api.get('/fluency/settings', wrap(() => ({ auto: config.fluency?.auto === true })));
