@@ -296,9 +296,11 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
   body.addEventListener('focusout', () => setTimeout(() => pending && !typing() && render(), 0));
 
   const run = async (fn, done) => {
+    // The tab it was asked from: another may be open by the time the answer comes.
+    const t = tab;
     try {
       const r = await fn();
-      if (r && tab !== 'decisions') data[tab] = r;
+      if (r && t !== 'decisions') data[t] = r;
       if (done) toast?.(done, 2500);
     } catch (e) {
       toast?.(e.message, 6000);
