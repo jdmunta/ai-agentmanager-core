@@ -10315,6 +10315,174 @@ test('page notes: kept on the agent, in the inbox until you send or dismiss them
   assert.equal(isPage({ 'content-type': 'text/plain' }), false);
 });
 
+test('stacks: parts checked against the change, built with plumbing to the exact tree, opened bottom first, merged in order, updated without force', async () => {
+  const { Stacks, changedFiles, checkParts, stackPrompt, partBody, partBranch } = await import('../src/stack.js');
+  const { execFileSync } = await import('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-stack-'));
+  const g = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' }).trim();
+  const origin = path.join(tmp, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  const dir = path.join(tmp, 'work');
+  execFileSync('git', ['clone', '-q', origin, dir], { stdio: 'ignore' });
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src/old.js'), 'old\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'readme\n');
+  g(dir, 'add', '.');
+  g(dir, 'commit', '-qm', 'base');
+  g(dir, 'push', '-q', 'origin', 'HEAD:main');
+  const baseSha = g(dir, 'rev-parse', 'HEAD');
+  g(dir, 'checkout', '-qb', 'agent/cart');
+  fs.writeFileSync(path.join(dir, 'src/types.js'), 'export const T = 1;\n');
+  fs.writeFileSync(path.join(dir, 'src/cart.js'), 'import { T } from "./types.js";\nexport const total = () => T;\n');
+  fs.writeFileSync(path.join(dir, 'src/cart.test.js'), 'test\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'readme\ncart\n');
+  fs.rmSync(path.join(dir, 'src/old.js'));
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'cart');
+  const head = g(dir, 'rev-parse', 'HEAD');
+
+  const agent = { id: 'a1', name: 'cart', intent: 'Add a cart total', workdir: dir, prs: {} };
+  const views = [];
+  const told = [];
+  const manager = {
+    get: () => agent,
+    mustGet: () => agent,
+    patch: (id, p) => Object.assign(agent, p),
+    view: (a) => (views.push(a.stack), { ...a }),
+    writerFor: () => ({ engine: { label: 'Fake' }, model: null }),
+    oneShot: async (a, prompt) => (told.push(prompt), manager.reply),
+    addLink: (id, l) => (agent.prs[l.value] = { url: l.value, state: 'OPEN' }),
+    store: { list: () => [agent] },
+    runtimes: new Map(),
+    auditView: (a) => a,
+  };
+  const review = { agentWithRepo: () => agent, base: async () => ({ ref: 'origin/main', sha: baseSha }) };
+  const ghCalls = [];
+  let n = 40;
+  const gh = async (args) => {
+    ghCalls.push(args);
+    if (args[1] === 'create') return `https://github.com/acme/shop/pull/${++n}`;
+    return '';
+  };
+  const ran = [];
+  const st = new Stacks({ manager, review, gh, run: async (cmd, { cwd }) => (ran.push(fs.existsSync(path.join(cwd, 'src/types.js')) && fs.existsSync(path.join(cwd, 'src/cart.js'))), { ok: fs.existsSync(path.join(cwd, 'src/types.js')) || !fs.existsSync(path.join(cwd, 'src/cart.js')), tail: 'Cannot find ./types.js', ms: 5 }) });
+
+  // What changed, deletions apart; a rename is a delete and an add.
+  const files = changedFiles('2\t0\tsrc/cart.js\n1\t0\tREADME.md\n-\t-\tlogo.png', 'A\tsrc/cart.js\nM\tREADME.md\nA\tlogo.png');
+  assert.deepEqual(files, [{ path: 'src/cart.js', status: 'added', added: 2, removed: 0 }, { path: 'README.md', status: 'modified', added: 1, removed: 0 }, { path: 'logo.png', status: 'added', added: 0, removed: 0 }]);
+  const checked = checkParts([{ title: 'A', files: ['src/cart.js', 'nope.js', 'src/cart.js'] }, { title: '', files: ['src/cart.js'] }], files);
+  assert.deepEqual(checked, { parts: [{ title: 'A', why: '', files: ['src/cart.js', 'README.md', 'logo.png'] }], unplaced: ['README.md', 'logo.png'], unknown: ['nope.js'] });
+  assert.match(stackPrompt({ intent: 'x', files, diff: 'd', failed: [{ part: 2, files: ['a.js'], tail: 'boom' }] }), /An earlier split failed[\s\S]*Part 2 \(a\.js\):\nboom/);
+  assert.equal(partBranch('agent/cart', 0), 'agent/cart-1');
+
+  // A model's plan, with a file put in the wrong part: the app checks it, you move it.
+  manager.reply = JSON.stringify({ parts: [{ title: 'Cart total', why: 'The feature', files: ['src/cart.js', 'src/cart.test.js', 'README.md'] }, { title: 'Types', why: 'What it uses', files: ['src/types.js', 'src/old.js'] }], note: 'Two parts' });
+  let v = await st.plan('a1');
+  assert.equal(agent.stack.state, 'planned');
+  assert.deepEqual(agent.stack.parts.map((p) => p.files), [['src/cart.js', 'src/cart.test.js', 'README.md'], ['src/types.js', 'src/old.js']]);
+  assert.match(told[0], /src\/old\.js \(deleted, \+0 -1\)/);
+
+  // Check each part: part 1 needs types.js from part 2, so it fails.
+  await assert.rejects(st.check('a1', ''), /Which command/);
+  await st.check('a1', 'npm test');
+  assert.deepEqual(agent.stack.checks.results.map((r) => r.ok), [false, true]);
+  assert.equal(g(dir, 'worktree', 'list').split('\n').length, 1, 'the scratch checkout is gone');
+  assert.equal(g(dir, 'status', '--porcelain'), '', "the agent's folder untouched");
+  assert.equal(g(dir, 'rev-parse', 'HEAD'), head);
+  await assert.rejects(st.openStack('a1'), /Part 1 failed npm test with only the parts below/);
+
+  // Planned again: the model is told what failed.
+  manager.reply = JSON.stringify({ parts: [{ title: 'Types', files: ['src/types.js', 'src/old.js'] }, { title: 'Cart total', files: ['src/cart.js', 'src/cart.test.js'] }], note: 'Types first' });
+  await st.plan('a1');
+  assert.match(told[1], /An earlier split failed[\s\S]*Part 1 \(src\/cart\.js, src\/cart\.test\.js, README\.md\):\nCannot find/);
+  assert.deepEqual(agent.stack.unplaced, ['README.md'], 'left out by the model: in the last part, said so');
+  await assert.rejects(st.edit('a1', [{ title: 'x', files: ['src/types.js', 'ghost.js'] }]), /Not changed by this agent: ghost\.js/);
+  await assert.rejects(st.edit('a1', [{ title: 'x', files: agent.stack.files.map((f) => f.path) }]), /at least 2 parts/);
+  await st.edit('a1', [agent.stack.parts[0], { ...agent.stack.parts[1], title: 'Add the cart total' }]);
+  await st.check('a1', 'npm test');
+  assert.deepEqual(agent.stack.checks.results.map((r) => r.ok), [true, true]);
+
+  // An open pull request of the whole change is replaced only when you say.
+  agent.prs['https://github.com/acme/shop/pull/7'] = { url: 'https://github.com/acme/shop/pull/7', state: 'OPEN' };
+  await assert.rejects(st.openStack('a1'), /pull request open for the whole change .*pull\/7.*tick Replace it/);
+  v = await st.openStack('a1', { replace: true });
+  const s = agent.stack;
+  assert.equal(s.state, 'opened');
+  assert.equal(s.replaced, 'https://github.com/acme/shop/pull/7');
+  assert.deepEqual(s.parts.map((p) => [p.branch, p.url]), [['agent/cart-1', 'https://github.com/acme/shop/pull/41'], ['agent/cart-2', 'https://github.com/acme/shop/pull/42']]);
+  const creates = ghCalls.filter((a) => a[1] === 'create');
+  assert.deepEqual(creates.map((a) => a.slice(2, 6)), [['--head', 'agent/cart-1', '--base', 'main'], ['--head', 'agent/cart-2', '--base', 'agent/cart-1']]);
+  assert.match(creates[1][9], /\*\*Part 2 of 2\*\* of cart's change[\s\S]*merge that first\.\n\n\*\*The stack\*\*\n\n1\. Types \(https:\/\/github\.com\/acme\/shop\/pull\/41\)\n👉 2\. Add the cart total\n\n<sub>/);
+  const edits = ghCalls.filter((a) => a[1] === 'edit');
+  assert.match(edits[0][4], /👉 1\. Types \(https:\/\/github\.com\/acme\/shop\/pull\/41\)\n2\. Add the cart total \(https:\/\/github\.com\/acme\/shop\/pull\/42\)/);
+  assert.deepEqual(ghCalls.find((a) => a[1] === 'close').slice(0, 3), ['pr', 'close', 'https://github.com/acme/shop/pull/7']);
+  // Pushed: part 1 has only its files, part 2 the agent's whole tree.
+  assert.equal(g(origin, 'rev-parse', 'agent/cart-2^{tree}'), g(dir, 'rev-parse', 'HEAD^{tree}'));
+  assert.deepEqual(g(origin, 'diff', '--name-only', baseSha, 'agent/cart-1').split('\n'), ['src/old.js', 'src/types.js']);
+  assert.equal(g(origin, 'rev-parse', 'agent/cart-2~1'), g(origin, 'rev-parse', 'agent/cart-1'), 'part 2 on part 1');
+  assert.equal(partBody({ parts: s.parts, i: 0, agentName: 'cart' }).includes('Merge this one first'), true);
+  await assert.rejects(st.openStack('a1'), /open already/);
+  await assert.rejects(Promise.resolve().then(() => st.discard('a1')), /close them on GitHub/);
+
+  // Merged bottom first, whoever asks.
+  assert.deepEqual(st.mayMerge(agent, s.parts[1].url), { ok: false, why: `Part 2 of a stack: merge part 1 (${s.parts[0].url}) first` });
+  assert.deepEqual(st.mayMerge(agent, s.parts[0].url), { ok: true });
+  assert.deepEqual(st.mayMerge(agent, 'https://github.com/acme/shop/pull/99'), { ok: true });
+  assert.equal(st.partOf(agent).url, s.parts[0].url, 'the lowest open part');
+  await st.bringUp(agent, s.parts[1]);
+  assert.deepEqual(ghCalls.at(-1), ['api', '-X', 'PUT', 'repos/acme/shop/pulls/42/update-branch']);
+
+  // The agent fixes part 1's file and adds a new one: new commits on the parts, nothing forced.
+  fs.writeFileSync(path.join(dir, 'src/types.js'), 'export const T = 2;\n');
+  fs.writeFileSync(path.join(dir, 'src/extra.js'), 'x\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'Fix from review');
+  const before1 = g(origin, 'rev-parse', 'agent/cart-1');
+  const before2 = g(origin, 'rev-parse', 'agent/cart-2');
+  const r = await st.update('a1');
+  assert.deepEqual(r.updated, [s.parts[0].url, s.parts[1].url]);
+  assert.equal(g(origin, 'rev-parse', 'agent/cart-1~1'), before1, 'on top, not forced');
+  assert.equal(g(origin, 'rev-parse', 'agent/cart-2~1'), before2);
+  assert.equal(g(origin, 'show', 'agent/cart-1:src/types.js'), 'export const T = 2;');
+  assert.equal(g(origin, 'log', '-1', '--format=%s', 'agent/cart-1'), 'Fix from review');
+  assert.ok(agent.stack.parts[1].files.includes('src/extra.js'), 'a new file goes to the top part');
+  assert.deepEqual((await st.update('a1')).updated, [], 'nothing new');
+
+  // Part 1 merges: part 2 moves onto main, once; a part 1 file changed later goes to part 2.
+  agent.prs[s.parts[0].url].state = 'MERGED';
+  assert.deepEqual(st.mayMerge(agent, s.parts[1].url), { ok: true });
+  await st.tick();
+  assert.deepEqual(ghCalls.at(-1), ['pr', 'edit', s.parts[1].url, '--base', 'main']);
+  const edits1 = ghCalls.length;
+  await st.tick();
+  assert.equal(ghCalls.length, edits1, 'moved once');
+  fs.writeFileSync(path.join(dir, 'src/types.js'), 'export const T = 3;\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'Later');
+  await st.tick();
+  assert.equal(g(origin, 'show', 'agent/cart-2:src/types.js'), 'export const T = 3;', 'by itself, when the agent is idle');
+  assert.ok(agent.stack.parts[1].files.includes('src/types.js'));
+  assert.ok(agent.stack.parts[0].moved === undefined && agent.stack.parts[1].moved);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('stacks in landing: a part never merges before the one below, and is brought up to date on GitHub, not in the worktree', async () => {
+  const { Landing } = await import('../src/landing.js');
+  const { Stacks } = await import('../src/stack.js');
+  const { EventEmitter } = await import('node:events');
+  const u = (n) => `https://github.com/acme/shop/pull/${n}`;
+  const agent = { id: 'a1', name: 'cart', workdir: '/nowhere', prs: { 1: { url: u(1), state: 'OPEN' }, 2: { url: u(2), state: 'OPEN' } }, stack: { state: 'opened', target: 'main', parts: [{ title: 'One', url: u(1), files: ['a'] }, { title: 'Two', url: u(2), files: ['b'] }] } };
+  const manager = Object.assign(new EventEmitter(), { mustGet: () => agent, get: () => agent, runtimes: new Map(), refresh: async () => {} });
+  const gh = [];
+  manager.stacks = new Stacks({ manager, review: {}, gh: async (a) => gh.push(a) });
+  const landing = new Landing({ manager, store: { list: () => [agent] }, config: {}, log: () => {} });
+  await assert.rejects(landing.merge('a1', { url: u(2) }), /Part 2 of a stack: merge part 1 .* first/);
+  assert.deepEqual(await landing.updateBranch('a1', { url: u(2) }), { merged: true, part: u(2), onGitHub: true });
+  assert.deepEqual(gh.at(-1), ['api', '-X', 'PUT', 'repos/acme/shop/pulls/2/update-branch']);
+  assert.equal((await landing.updateBranch('a1')).part, u(1), 'no link: the lowest part open');
+  manager.off('prs', landing.onPrs);
+});
+
 test('talk: what a spoken line means, the status read aloud, and which choice is yes', async () => {
   const { statusSpeech, talkIntent, yesKey } = await import('../src/talk.js');
   assert.equal(talkIntent('What are you doing?'), 'status');

@@ -210,6 +210,12 @@ export class Train {
         await this.ask(car, now, 5 * ASK_MS);
         continue;
       }
+      // A part of a stack waits for the part below it to merge (stack.js).
+      const may = this.manager.stacks?.mayMerge(this.manager.get(car.agentId), car.url);
+      if (may && !may.ok) {
+        changed = this.set(car, 'review', may.why) || changed;
+        continue;
+      }
       // The front of this repository's train; the next one when it went back to its agent.
       changed = (await this.front(car, pr, land, now)) || changed;
       if (car.state !== 'agent' && car.state !== 'held') return changed;
@@ -261,7 +267,7 @@ export class Train {
       }
       car.updatedFrom = pr.head;
       try {
-        const r = await this.landing.updateBranch(car.agentId);
+        const r = await this.landing.updateBranch(car.agentId, { url: car.url });
         if (r.conflict) return this.toAgent(car, pr, `Conflicts with ${r.target}`);
         if (r.asked) car.agentTouched = true;
         this.set(car, 'updating', r.asked ? `Its agent was asked to bring it up to date (${r.why})` : `${r.merged ?? 0} commit${r.merged === 1 ? '' : 's'} from ${r.target} merged in`);

@@ -4,6 +4,7 @@
 import { cardHtml, explainButton, listenParts as walkParts, stepOf, walkthroughOf } from './walkthrough.js';
 import { listenHtml, now as speaking, stop as stopSpeaking } from './speak.js';
 import { improveHtml, scorecardHtml, scorecardOf } from './scorecard.js';
+import { moveFile, stackHtml } from './stackui.js';
 
 /** Unified diff -> [{ path, status, binary, hunks: [{ head, lines: [{ t, old, new, text }] }] }] */
 export function parseDiff(text) {
@@ -60,7 +61,7 @@ const BIG = 600; // files with more changed lines start collapsed
 export function initReview({ api, esc, toast, agents, $ }) {
   const dlg = $('#review-dialog');
   const body = $('#review-body');
-  const st = { id: null, data: null, files: [], comments: [], collapsed: new Set(), editing: null, loading: false, step: null, why: null };
+  const st = { id: null, data: null, files: [], comments: [], collapsed: new Set(), editing: null, loading: false, step: null, why: null, stack: {} };
   const walk = () => walkthroughOf(agents.get(st.id), st.data?.diffHash);
 
   const key = (id) => `agentmgr.review.${id}`;
@@ -297,10 +298,11 @@ export function initReview({ api, esc, toast, agents, $ }) {
           <div class="rv-row">
             <input id="rv-prtitle" placeholder="${openPr ? 'Pull request already open' : 'PR title (empty: from the commits)'}" value="${esc(st.prTitle ?? '')}" ${openPr ? 'disabled' : ''} />
             <label class="check"><input type="checkbox" id="rv-draft" ${openPr ? 'disabled' : ''} /> Draft</label>
-            <button type="button" class="small primary" data-rv-pr ${!d.hasRemote || d.uncommitted || !d.commits.length ? 'disabled' : ''}
-              title="${!d.hasRemote ? 'No origin remote' : d.uncommitted ? 'Commit first' : !d.commits.length ? 'No commits on this branch yet' : openPr ? 'Push the branch to the open pull request' : 'Push the branch and open a pull request on GitHub'}">${openPr ? 'Push' : 'Push & open PR'}</button>
+            <button type="button" class="small primary" data-rv-pr ${!d.hasRemote || d.uncommitted || !d.commits.length || a?.stack?.state === 'opened' ? 'disabled' : ''}
+              title="${a?.stack?.state === 'opened' ? 'Open as a stack: its parts get what the agent commits' : !d.hasRemote ? 'No origin remote' : d.uncommitted ? 'Commit first' : !d.commits.length ? 'No commits on this branch yet' : openPr ? 'Push the branch to the open pull request' : 'Push the branch and open a pull request on GitHub'}">${openPr ? 'Push' : 'Push & open PR'}</button>
           </div>
         </div>
+        ${stackHtml(a, { esc, openPr, files: d.files.length, hasRemote: d.hasRemote, uncommitted: d.uncommitted, ui: st.stack })}
       </div>`;
     const diffs = body.querySelector('.rv-diffs');
     if (diffs) diffs.scrollTop = scroll;
@@ -311,7 +313,26 @@ export function initReview({ api, esc, toast, agents, $ }) {
     st.note = $('#rv-note')?.value ?? st.note;
     st.msg = $('#rv-msg')?.value ?? st.msg;
     st.prTitle = $('#rv-prtitle')?.value ?? st.prTitle;
+    const cmd = body.querySelector('[data-stk-cmd]');
+    if (cmd) st.stack.command = cmd.value;
   };
+
+  // The stack (stackui.js): each call returns the agent, shown at once.
+  async function stackCall(busy, method, url, payload, said) {
+    keepInputs();
+    st.stack.busy = busy;
+    render();
+    try {
+      const r = await api(method, `/agents/${st.id}/stack${url}`, payload);
+      const a = r?.agent ?? r;
+      if (a?.id) agents.set(a.id, a);
+      if (said) toast(said, 5000);
+    } catch (err) {
+      toast(`Error: ${err.message}`, 7000);
+    }
+    st.stack.busy = null;
+    render();
+  }
 
   function saveForm(form) {
     const text = form.querySelector('textarea').value.trim();
@@ -332,6 +353,20 @@ export function initReview({ api, esc, toast, agents, $ }) {
 
   body.addEventListener('click', async (e) => {
     const t = e.target;
+    const stk = t.closest('[data-stk]');
+    if (stk) {
+      const act = stk.dataset.stk;
+      if (act === 'plan') return stackCall('plan', 'POST', '/plan', {});
+      if (act === 'check') {
+        keepInputs();
+        if (!st.stack.command?.trim()) return toast('Type your test command first, like npm test');
+        return stackCall('check', 'POST', '/check', { command: st.stack.command }, 'Each part checked');
+      }
+      if (act === 'open') return stackCall('open', 'POST', '/open', { replace: Boolean(st.stack.replace), anyway: Boolean(st.stack.anyway) }, 'The stack is open');
+      if (act === 'update') return stackCall('update', 'POST', '/update', {});
+      if (act === 'discard') return stackCall('discard', 'DELETE', '', undefined);
+      if (act === 'land') return stackCall('land', 'POST', '/land', {}, 'On the landing train: each part merges after the one below');
+    }
     if (t.closest('[data-rv-why-close]')) return keepInputs(), (st.why = null), render();
     const why = t.closest('.rv-why');
     if (why) {
@@ -528,6 +563,18 @@ export function initReview({ api, esc, toast, agents, $ }) {
   });
 
   // Typing in the note or the inputs must survive re-renders; keep it on every keystroke.
+  // The stack: a file moved to another part, a title changed, a box ticked.
+  body.addEventListener('change', (e) => {
+    const t = e.target;
+    const a = agents.get(st.id);
+    const parts = a?.stack?.parts;
+    if (t.matches('[data-stk-replace]')) return keepInputs(), (st.stack.replace = t.checked), render();
+    if (t.matches('[data-stk-anyway]')) return keepInputs(), (st.stack.anyway = t.checked), render();
+    if (!parts) return;
+    if (t.matches('[data-stk-file]')) return stackCall('move', 'PUT', '', { parts: moveFile(parts, t.dataset.stkFile, Number(t.value)) });
+    if (t.matches('[data-stk-title]') && t.value.trim()) return stackCall('title', 'PUT', '', { parts: parts.map((p, i) => (i === Number(t.dataset.stkTitle) ? { ...p, title: t.value.trim() } : p)) });
+  });
+
   body.addEventListener('input', (e) => {
     if (['rv-note', 'rv-msg', 'rv-prtitle'].includes(e.target.id)) keepInputs();
   });
@@ -544,7 +591,7 @@ export function initReview({ api, esc, toast, agents, $ }) {
     if (!dlg.open || a.id !== st.id || !st.data) return;
     const w = a.docs?.walkthrough;
     const sc = a.docs?.scorecard;
-    const sig = `${w?.at}|${w?.pending}|${w?.error}|${sc?.at}|${sc?.pending}|${sc?.error}|${sc?.postedTo}`;
+    const sig = `${w?.at}|${w?.pending}|${w?.error}|${sc?.at}|${sc?.pending}|${sc?.error}|${sc?.postedTo}|${JSON.stringify(a.stack ?? null)}|${Object.values(a.prs ?? {}).map((p) => p.state).join()}`;
     if (sig === st.walkSig) return;
     st.walkSig = sig;
     keepInputs();

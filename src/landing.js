@@ -334,8 +334,11 @@ export class Landing {
    * Bring the branch up to date with the one it targets: merge it in here when the agent is idle
    * and its worktree clean (and push), else ask the agent. A conflict is aborted and handed to the agent.
    */
-  async updateBranch(ref, { via = 'auto' } = {}) {
+  async updateBranch(ref, { via = 'auto', url = null } = {}) {
     const agent = this.manager.mustGet(ref);
+    // A part of a stack lives on a branch of its own, not in the worktree: GitHub brings it up to date (stack.js).
+    const part = this.manager.stacks?.partOf(agent, url);
+    if (part) return this.manager.stacks.bringUp(agent, part);
     if (!agent.workdir || NO_REPO.has(agent.kind)) throw err(400, 'This agent has no repository');
     const dir = agent.workdir;
     const opts = { cwd: dir, timeout: 120_000 };
@@ -375,7 +378,8 @@ export class Landing {
     const parts = [];
     if (pr.checks?.state === 'failed') parts.push(checksMessage(pr));
     if (pr.review === 'CHANGES_REQUESTED') parts.push(reviewMessage(pr));
-    if (pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY' || pr.mergeState === 'BEHIND') {
+    // A part of a stack isn't on the agent's branch: Update brings it up to date on GitHub instead.
+    if (!this.manager.stacks?.partOf(agent, pr.url) && (pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY' || pr.mergeState === 'BEHIND')) {
       const b = parseBaseRef(agent.baseRef);
       parts.push(updateMessage(b?.ref && b.ref !== 'HEAD' ? b.ref : 'the base branch'));
     }
@@ -387,6 +391,9 @@ export class Landing {
   /** Merge the PR with gh (or turn on auto-merge so GitHub merges it once it may). */
   async merge(ref, { url, method, auto = false } = {}) {
     const { agent, pr } = this.agentPr(ref, url);
+    // A part of a stack merges only after the part below it (stack.js), whoever asks.
+    const may = this.manager.stacks?.mayMerge(agent, pr.url);
+    if (may && !may.ok) throw err(409, may.why);
     const s = this.settings;
     method = method ?? s.mergeMethod;
     if (!MERGE_METHODS.includes(method)) throw err(400, `method must be one of ${MERGE_METHODS.join(', ')}`);

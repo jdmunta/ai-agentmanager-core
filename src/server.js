@@ -86,6 +86,7 @@ import { Looks } from './look.js';
 import { Vault } from './vault.js';
 import { Shares } from './share.js';
 import { PageNotes } from './pagenotes.js';
+import { Stacks } from './stack.js';
 import { servePage, workSnapshot } from './workshare.js';
 import { Slackbot } from './slackbot.js';
 import { Cloud } from './cloud.js';
@@ -275,6 +276,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const teams = new Teams({ manager, store, config });
   const cleanup = new Cleanup({ manager, store, config, teams });
   const landing = new Landing({ manager, store, config });
+  // A big change opened as a stack of small pull requests (stack.js); merged bottom first.
+  const stacks = (manager.stacks = new Stacks({ manager, review, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) }));
+  setInterval(() => stacks.tick().catch(() => {}), 3 * 60_000).unref();
   // Pull requests you put on the train merged one after another per repository (train.js).
   const train = new Train({ manager, store, landing });
   /** Commit what's left, push and open the agent's pull request, titled after the issue or request. */
@@ -1374,6 +1378,30 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     if (!pr) throw fail(409, `${a.name} has no open pull request to post it on`);
     return shares.post(s.id, pr.url);
   }));
+  // A stack of pull requests from one agent's change: planned, checked and opened by the person only.
+  const stackAsk = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `A stack is ${what} by the person, not by an agent`);
+    return req.body ?? {};
+  };
+  api.post('/agents/:id/stack/plan', wrap((req) => (stackAsk(req, 'planned'), stacks.plan(req.params.id))));
+  api.put('/agents/:id/stack', wrap((req) => stacks.edit(req.params.id, stackAsk(req, 'changed').parts)));
+  api.post('/agents/:id/stack/check', wrap((req) => stacks.check(req.params.id, stackAsk(req, 'checked').command)));
+  api.post('/agents/:id/stack/open', wrap((req) => {
+    const b = stackAsk(req, 'opened');
+    return stacks.openStack(req.params.id, { replace: b.replace === true, anyway: b.anyway === true });
+  }));
+  // Every open part on the landing train: merged bottom first, each after the one below (train.js waits).
+  api.post('/agents/:id/stack/land', wrap((req) => {
+    stackAsk(req, 'landed');
+    const a = manager.mustGet(req.params.id);
+    if (a.stack?.state !== 'opened') throw fail(409, 'Its change is not open as a stack');
+    const open = a.stack.parts.filter((p) => p.url && Object.values(a.prs ?? {}).some((x) => x.url === p.url && x.state === 'OPEN'));
+    if (!open.length) throw fail(409, 'No part is open');
+    for (const p of open) train.add(a.id, p.url);
+    return train.view();
+  }));
+  api.post('/agents/:id/stack/update', wrap((req) => (stackAsk(req, 'updated'), stacks.update(req.params.id))));
+  api.delete('/agents/:id/stack', wrap((req) => (stackAsk(req, 'discarded'), stacks.discard(req.params.id))));
   // Notes from a shared page: sent to the agent or dismissed, by the person only.
   const notesFor = (req, what) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, `Notes from a shared page are ${what} by the person, not by an agent`);
