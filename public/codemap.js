@@ -113,6 +113,9 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
   let rulesOpen = false; // the architecture rules shown
   let ruleDraft = null; // { from, to }: a rule being written, from a link's Not allowed…
   let findingParts = false;
+  // Each load numbered: an answer that comes back after a later one was asked (the refresh every
+  // few seconds, then a tap to another layer) is dropped, so it never takes the view back.
+  let loadSeq = 0;
   try {
     project = localStorage.getItem(SAVED) || null;
     const saved = localStorage.getItem(LAYER);
@@ -139,9 +142,12 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
   async function load() {
     if (layer === 'design') return loadDesign();
     if (layer === 'logical') return loadLogical();
+    const mine = ++loadSeq;
     try {
       const q = new URLSearchParams({ ...(project ? { project } : {}), ...(layer !== 'agents' ? { layer } : {}) });
-      data = await api('GET', `/codemap${q.size ? `?${q}` : ''}`);
+      const got = await api('GET', `/codemap${q.size ? `?${q}` : ''}`);
+      if (mine !== loadSeq) return;
+      data = got;
       if (data.project && data.project.key !== project) project = data.project.key;
     } catch (e) {
       toast?.(e.message, 5000);
@@ -151,9 +157,12 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
 
   async function loadDesign() {
     const before = JSON.stringify(data);
+    const mine = ++loadSeq;
     try {
       const q = new URLSearchParams({ ...(project ? { project } : {}), ...(designAgent ? { agent: designAgent } : {}), ...(designFocus ? { focus: '1' } : designAt ? { at: designAt } : {}) });
-      data = await api('GET', `/layers${q.size ? `?${q}` : ''}`);
+      const got = await api('GET', `/layers${q.size ? `?${q}` : ''}`);
+      if (mine !== loadSeq) return;
+      data = got;
       if (data.project && data.project.key !== project) project = data.project.key;
       designFocus = false;
       designAt = data.layer?.at ?? '';
@@ -176,9 +185,12 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
 
   async function loadLogical() {
     const before = JSON.stringify(data);
+    const mine = ++loadSeq;
     try {
       const q = new URLSearchParams({ ...(project ? { project } : {}), ...(designAgent ? { agent: designAgent } : {}), ...(logicalFeature ? { feature: logicalFeature } : {}) });
-      data = await api('GET', `/logical${q.size ? `?${q}` : ''}`);
+      const got = await api('GET', `/logical${q.size ? `?${q}` : ''}`);
+      if (mine !== loadSeq) return;
+      data = got;
       if (data.project && data.project.key !== project) project = data.project.key;
       designAgent = data.agent;
     } catch (e) {
@@ -229,7 +241,9 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
     findingParts = true;
     draw();
     try {
-      data = await api('POST', '/logical/describe', { project, ...(designAgent ? { agent: designAgent } : {}), ...(logicalFeature ? { feature: logicalFeature } : {}) });
+      const got = await api('POST', '/logical/describe', { project, ...(designAgent ? { agent: designAgent } : {}), ...(logicalFeature ? { feature: logicalFeature } : {}) });
+      // Kept unless the view moved on meanwhile; a refresh asked before it is dropped.
+      if (layer === 'logical') (data = got), loadSeq++;
       logicalPick = null;
     } catch (e) {
       toast?.(e.message, 6000);
@@ -242,9 +256,10 @@ export function initCodeMap({ api, $, esc, agents, openAgent, openBugs, openCode
   async function describeLayer() {
     describing = true;
     draw();
+    const at = designAt;
     try {
-      data = await api('POST', '/layers/describe', { project, ...(designAgent ? { agent: designAgent } : {}), at: designAt });
-      designAt = data.layer?.at ?? designAt;
+      const got = await api('POST', '/layers/describe', { project, ...(designAgent ? { agent: designAgent } : {}), at });
+      if (layer === 'design' && designAt === at) (data = got), (designAt = data.layer?.at ?? designAt), loadSeq++;
     } catch (e) {
       toast?.(e.message, 6000);
     }

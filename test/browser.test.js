@@ -259,7 +259,8 @@ test('three columns: the views at the left in groups, back in the top bar by the
   assert.equal(await js(`localStorage.getItem('agentmgr.list')`), 'hidden');
   await js(`document.querySelector('#page-toggle').click()`);
   assert.deepEqual(await cols(), { list: true, page: false, pageLeft: 0 }, 'hiding the page shows the list');
-  // Picking an agent shows the page again.
+  // Picking an agent shows the page again (the list is drawn a moment after the reload).
+  await until(`document.querySelector('#agent-list li[data-id]')`, 'the agent list');
   await js(`document.querySelector('#agent-list li[data-id]').click()`);
   assert.equal((await cols()).page, true);
   assert.equal(await js(`document.querySelector('#page-toggle').getAttribute('aria-pressed')`), 'true');
@@ -353,6 +354,7 @@ test('three columns: the views at the left in groups, back in the top bar by the
 
 test('agent list by priority: P0 first, each with its priority shown, remembered', { skip }, async () => {
   const ids = `[...document.querySelectorAll('#agent-list li[data-id]')].map((l) => l.dataset.id)`;
+  await until(`${ids}.length === 3`, 'the three agents listed', undefined, ids);
   const before = await js(ids);
   const [a, b, c] = before;
   await api('PATCH', `/agents/${c}`, { priority: 0 });
@@ -699,7 +701,7 @@ test('design layers: from an agent to where its changes sit, out to the system, 
   assert.equal(await js(`document.querySelectorAll('#map-box .design-arrow.risk').length`), 1, 'the arrow from web to what changed');
   // Described by a model: a summary and a line on each box.
   await js(`document.querySelector('[data-design-describe]').click()`);
-  await until(`document.querySelector('#map-warn .design-summary') && document.querySelectorAll('#map-box .design-purpose').length === 2`, 'the layer described', 30_000);
+  await until(`document.querySelector('#map-warn .design-summary') && document.querySelectorAll('#map-box .design-purpose').length === 2`, 'the layer described', 30_000, `({ crumbs: ${crumbs}, button: document.querySelector('[data-design-describe]')?.textContent, purposes: document.querySelectorAll('#map-box .design-purpose').length, boxes: [...document.querySelectorAll('#map-box [data-design-at]')].map((b) => b.dataset.designAt), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) })`);
   assert.match(await js(`document.querySelector('#map-warn .design-summary').textContent`), /Fake summary of the whole repository/);
   assert.equal(await js(`document.querySelector('[data-design-describe]').textContent`), 'Describe again');
   // A box's ⋯: ask the agent about it.
@@ -1018,7 +1020,8 @@ test("Screen: off until turned on here, the screen sharing sign-in, the screen d
   await settle(() => pointer[1] >= 36 && pointer[2] === 24, 'moved right, not down');
   assert.deepEqual(clicks, [], 'a drag is not a click');
   const [, px, py] = pointer;
-  assert.equal(await js(`(() => { const c = document.querySelector('#screen-view canvas').getBoundingClientRect(); const a = document.querySelector('.screen-pointer').getBoundingClientRect(); return Math.abs(a.left - (c.left + c.width * ${px} / 64)) < c.width / 32; })()`), true, 'the arrow is drawn where the pointer is');
+  // Drawn on the next frame or so: waited for.
+  await until(`(() => { const c = document.querySelector('#screen-view canvas').getBoundingClientRect(); const a = document.querySelector('.screen-pointer').getBoundingClientRect(); return Math.abs(a.left - (c.left + c.width * ${px} / 64)) < c.width / 32; })()`, 'the arrow drawn where the pointer is', 5000);
   // A tap clicks where the pointer is, not under the finger.
   await touch('touchStart', [at.x, at.y]);
   await sleep(40);
@@ -1705,7 +1708,7 @@ test('Open Terminal on a phone: a swipe scrolls back through what was printed, a
   await js(`document.querySelector('#machine-term textarea').focus()`);
   await send('Input.insertText', { text: `printf 'L%s-\\n' $(seq 1 300)` });
   await key('Enter', 'Enter', 13);
-  await until(`${rows}.includes('L300-')`, 'the lines printed', 15_000);
+  await until(`${rows}.includes('L300-')`, 'the lines printed', 15_000, `${rows}.slice(-300)`);
   const at = await js(`(() => { const r = document.querySelector('#machine-term').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 3 }; })()`);
   const swipe = async (dy) => {
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
@@ -1746,8 +1749,9 @@ test('Inbox, one at a time: a single card with the next after it, stepped throug
   await js(`document.querySelector('#inbox-view [data-inbox-one]').click()`);
   await until(`${seen}.length === 1 && document.querySelector('.inbox-step')`, 'one card');
   // Where the steps are gone, say what the inbox looks like instead of failing on a missing element.
-  const now = () => js(`document.querySelector('.inbox-step span') ? document.querySelector('.inbox-step span').textContent + ' ' + ${seen}[0].dataset.need
-    : 'no steps: ' + JSON.stringify({ at: location.href, cards: [...${cards}].map((c) => c.dataset.need), hidden: document.querySelector('#inbox-view').hidden, head: document.querySelector('#inbox-view .counts')?.textContent ?? document.querySelector('#inbox-view').textContent.slice(0, 200), open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id) })`);
+  const nowSrc = `document.querySelector('.inbox-step span') ? document.querySelector('.inbox-step span').textContent + ' ' + ${seen}[0].dataset.need
+    : 'no steps: ' + JSON.stringify({ at: location.href, cards: [...${cards}].map((c) => c.dataset.need), hidden: document.querySelector('#inbox-view').hidden, head: document.querySelector('#inbox-view .counts')?.textContent ?? document.querySelector('#inbox-view').textContent.slice(0, 200), open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id) })`;
+  const now = () => js(nowSrc);
   const first = await now();
   assert.match(first, new RegExp(`^1 of ${total} `));
   await js(`document.querySelector('[data-inbox-step="1"]').click()`);
@@ -1765,10 +1769,12 @@ test('Inbox, one at a time: a single card with the next after it, stepped throug
   };
   const box = await js(`(() => { const r = document.querySelector('#inbox-view').getBoundingClientRect(); return { left: Math.round(r.left + 30), right: Math.round(r.right - 30) }; })()`);
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  // The card drawn a moment after the swipe on a loaded runner: waited for, not read at once.
+  const nowIs = (want, what) => until(`(${nowSrc}) === ${JSON.stringify(want)}`, what, 5000, nowSrc);
   await swipe(box.left, box.right);
-  assert.equal(await now(), first, 'swiped back');
+  await nowIs(first, 'swiped back');
   await swipe(box.right, box.left);
-  assert.equal(await now(), second, 'swiped on');
+  await nowIs(second, 'swiped on');
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });
   // Reloaded, it is still one at a time, and the last card steps round to the first.
   assert.equal(await js(`localStorage.getItem('agentmgr.inboxOne')`), '1');
@@ -1870,8 +1876,9 @@ test('Preview, the mic and ready worktrees: one press opens what an agent runs; 
     await until(`document.querySelector('#detail-body textarea.notes')`, "the agent's notes");
     // A page without the window's focus gets no focus events; a person's tap gives it the focus.
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await js(`document.querySelector('#detail-body textarea.notes').focus()`);
-    await until(`!document.querySelector('.dictate-mic').hidden`, 'the mic by the notes', 10_000, `JSON.stringify({ active: document.activeElement?.tagName + '.' + document.activeElement?.className, style: document.querySelector('.dictate-mic').style.cssText, focus: document.hasFocus() })`);
+    // The terminal, still connecting, can take the focus back: put it on the notes until it stays.
+    const notesBox = `document.querySelector('#detail-body textarea.notes')`;
+    await until(`(document.activeElement === ${notesBox} || (${notesBox}.focus(), false)) && !document.querySelector('.dictate-mic').hidden`, 'the mic by the notes', 10_000, `JSON.stringify({ active: document.activeElement?.tagName + '.' + document.activeElement?.className, style: document.querySelector('.dictate-mic').style.cssText, focus: document.hasFocus() })`);
     assert.ok(await js(`(() => { const m = document.querySelector('.dictate-mic').getBoundingClientRect(), b = document.querySelector('#detail-body textarea.notes').getBoundingClientRect(); return m.right <= b.right + 1 && m.bottom <= b.bottom + 1 && m.left >= b.left - 1; })()`), await js(`JSON.stringify([document.querySelector('.dictate-mic').getBoundingClientRect(), document.querySelector('#detail-body textarea.notes').getBoundingClientRect()])`));
     // Left for the terminal's own box: no mic there.
     await js(`document.querySelector('.term-tab[data-kind="claude"]').click()`);
@@ -2017,7 +2024,8 @@ test('Quality: the share of merged pull requests that held up, why each did not,
   await js(`document.querySelector('#quality-body [data-quality-period="week"]').click()`);
   await until(`document.querySelector('#quality-body [data-quality-period="week"].active')`, 'back to weeks');
   await js(`document.querySelector('#quality-dialog').close()`);
-  // The shortcut opens it too.
+  // The shortcut opens it too (from the page, not a terminal left with the keyboard).
+  await js(`document.activeElement?.blur()`);
   await key('KeyQ', 'Q', 81, 8);
   await until(`document.querySelector('#quality-dialog').open`, 'opened with Q');
   await js(`document.querySelector('#quality-dialog').close()`);

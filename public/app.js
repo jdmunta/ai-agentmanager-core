@@ -3444,8 +3444,11 @@ const term = {
         this.xterm.reset();
         this.replaying = true;
         this.xterm.write(msg.backlog, () => (this.replaying = false));
-        // Not while you work in a split-screen group: it would take the keyboard from there.
-        if (!matchMedia('(pointer: coarse)').matches && !groupsUi?.activeSplit()) this.xterm.focus();
+        // Not while you work in a split-screen group, or in another text box or a window over the
+        // page (a reconnect would take the keyboard from there).
+        const at = document.activeElement;
+        const elsewhere = at && !$('#terminal').contains(at) && (at.matches('input, textarea, select, [contenteditable]') || at.closest('dialog[open]'));
+        if (!matchMedia('(pointer: coarse)').matches && !groupsUi?.activeSplit() && !elsewhere) this.xterm.focus();
       } else if (msg.t === 'size') {
         return followSize(this, msg.cols, msg.rows, $('#terminal'));
       } else if (msg.t === 'error') {

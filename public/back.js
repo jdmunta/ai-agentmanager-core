@@ -4,7 +4,9 @@
 // last opened (otherwise that entry stays, and a later Back passes over it).
 
 const open = []; // [{ id, close }], oldest first
-let next = 1;
+// Ids go on rising across reloads: an entry left by the page before (a dialog open when it was
+// reloaded) has a lower one, so Back to it still closes what this page opened.
+let next = Date.now() * 1000;
 // The last one opened just closed itself: its entry goes, unless something opens at once (one
 // dialog opening another as it closes) and takes the entry over.
 let going = null;
