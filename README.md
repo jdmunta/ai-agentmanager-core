@@ -1059,6 +1059,23 @@ What you approved is what merges:
 
 From a terminal: `agentmgr land` lists them, `agentmgr land update|fix|merge <agent>` (`--auto` for auto-merge). With `agentmgr changes`, `comment`, `commit` and `pr` you can review and open the pull request too. Plugins can refuse a merge (`agent.merge`).
 
+### Stacks: a big change as small pull requests
+
+A big change waits long for review, and a pull request opened by an agent waits longest. **Split into a stack…** in Review changes (or `agentmgr stack <agent> --plan`) opens it as a few small pull requests instead, each on top of the one before, so each is read on its own:
+
+1. **Planned by a model, checked by the app.** The model reads the committed change and proposes 2 to 5 parts: what others build on first (types, schema, helpers), then what uses them, tests with the code they test. It may say the change doesn't split well. The app checks the plan against the files changed: each file in exactly one part; one the model left out goes to the last part, and is named.
+2. **Yours to change.** Move a file to another part (or a new one) and rename parts, in the screen or with `--move <file>=<n>`.
+3. **Check each part** (`--check "npm test"`): your test command runs on each part with only the parts below it, in a checkout of its own (with the agent's `node_modules` and the like linked in). A part that fails holds the stack back: **Plan again, with what failed** tells the model which parts failed and why, or **Open anyway**.
+4. **Open** (`--open`): each part is a commit built with git's plumbing on a scratch index, so the agent's folder and branch are never touched; the top part must have exactly the tree of the agent's branch, or nothing is pushed. Each goes to a branch of its own (`<branch>-1`, `-2`, …) and its pull request targets the part below (the first, the branch the work came from). Each description lists the whole stack with its links. If review rounds already opened one pull request of the whole change, tick **Replace** (`--replace`): it is closed with a comment linking to the parts.
+
+**After it is open:**
+
+- **Merged bottom first.** No part merges before the one below it, whether you press Merge, the landing train, autopilot or Merge on the Eval. **Land in order** (`--land`) puts every part on the train, which takes each when the one below has merged.
+- **Moved onto the base.** Once a part merges, the next one is moved onto the branch the work came from (GitHub does this too when it deletes the merged branch), and **Update** brings it up to date on GitHub (its update-branch call: a merge, never a force-push), not in the agent's folder.
+- **Fixes from review.** Comments on a part's pull request go to the agent as on any other. What it commits afterwards is pushed to the part each file belongs to, as a new commit on that part's branch, when the agent is idle with nothing uncommitted (or **Update now**, `--update`). Parts own different files, so no part is rebuilt, the parts above keep their commits and approvals, and nothing is force-pushed. A file new to the change goes to the top part; one of a part already merged, to the lowest part still open.
+
+Planning, checking, opening and landing a stack are yours: an agent's own calls are refused. Splitting is by whole files: a file changed for two reasons goes in one part.
+
 ## Results
 
 The **Results** card is the first thing in the Brief panel, and `agentmgr show` lists it too. It shows:

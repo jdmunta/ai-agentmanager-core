@@ -3883,6 +3883,8 @@ test('standards: lessons, high-risk paths and the bar of a repository, told to i
   assert.equal((await call('PUT', `/standards/lessons/${small.id}`, { key, state: 'retired' })).body.state, 'retired');
   assert.deepEqual((await call('GET', '/standards')).body.repos.find((r) => r.key === key).retired.map((l) => l.id), [small.id]);
   assert.equal((await call('PUT', `/standards/lessons/${small.id}`, { key, state: 'accepted' })).body.state, 'accepted');
+  // A stack is planned, checked, opened and landed by you, not by an agent.
+  for (const [m, u] of [['POST', 'plan'], ['POST', 'check'], ['POST', 'open'], ['POST', 'update'], ['POST', 'land'], ['PUT', ''], ['DELETE', '']]) assert.equal((await call(m, `/agents/${a.id}/stack${u ? `/${u}` : ''}`, {}, asAgent)).status, 403, `${m} ${u}`);
   // Notes from a shared page are sent or dismissed by you, not by an agent.
   for (const act of ['send', 'dismiss']) assert.equal((await call('POST', `/agents/${a.id}/page-notes/${act}`, {}, asAgent)).status, 403);
   assert.match((await call('POST', `/agents/${a.id}/page-notes/send`, {})).body.error, /No notes waiting/);

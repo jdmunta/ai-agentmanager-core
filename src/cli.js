@@ -2408,6 +2408,59 @@ export async function main(argv) {
     });
 
   program
+    .command('stack <agent>')
+    .description("Open an agent's big change as a stack of small pull requests, each on the one below: plan, move files, check, open, land")
+    .option('--plan', 'have a model propose the parts (again, with the failures of the last check)')
+    .option('--move <file=n>', 'move a file to part n (repeatable)', collect, [])
+    .option('--check <command>', 'run your test command on each part with only the parts below it')
+    .option('--open', 'push the parts and open their pull requests')
+    .option('--replace', 'with --open: close the pull request of the whole change, with links to the stack')
+    .option('--anyway', 'with --open: open although a part failed the check')
+    .option('--update', "push what the agent committed since to the parts (done by itself when it is idle)")
+    .option('--land', 'put every open part on the landing train, merged bottom first')
+    .option('--discard', 'drop a plan not opened')
+    .option('--json', 'print JSON')
+    .action(async (ref, o) => {
+      await daemon();
+      const at = `/agents/${encodeURIComponent(ref)}`;
+      let a;
+      if (o.discard) return (await api('DELETE', `${at}/stack`), console.log(`${green('✓')} plan dropped`));
+      if (o.land) return (await api('POST', `${at}/stack/land`, {}), console.log(`${green('✓')} on the landing train, bottom first`));
+      if (o.plan) a = await api('POST', `${at}/stack/plan`, {});
+      if (o.move.length) {
+        const cur = (a ?? (await api('GET', at))).stack;
+        if (!cur?.parts) throw new Error('Plan the stack first: --plan');
+        const parts = cur.parts.map((p) => ({ ...p, files: [...p.files] }));
+        for (const m of o.move) {
+          const [file, n] = [m.slice(0, m.lastIndexOf('=')), Number(m.slice(m.lastIndexOf('=') + 1))];
+          if (!(n >= 1 && n <= parts.length + 1)) throw new Error(`No part ${n}: there are ${parts.length} (or ${parts.length + 1} for a new one)`);
+          for (const p of parts) p.files = p.files.filter((f) => f !== file);
+          if (n > parts.length) parts.push({ title: `Part ${n}`, why: '', files: [] });
+          parts[n - 1].files.push(file);
+        }
+        a = await api('PUT', `${at}/stack`, { parts });
+      }
+      if (o.check) a = await api('POST', `${at}/stack/check`, { command: o.check });
+      if (o.open) a = await api('POST', `${at}/stack/open`, { replace: Boolean(o.replace), anyway: Boolean(o.anyway) });
+      if (o.update) a = (await api('POST', `${at}/stack/update`, {})).agent;
+      a ??= await api('GET', at);
+      const st = a.stack;
+      if (o.json) return console.log(JSON.stringify(st, null, 2));
+      if (!st) return console.log(dim(`No stack. agentmgr stack ${ref} --plan`));
+      if (st.state === 'whole') console.log(yellow(`It doesn't split well: ${st.note || 'one part'}`));
+      console.log(`${bold(st.state === 'opened' ? 'Open as a stack' : 'Planned stack')} ${dim(`on ${st.baseRef ?? 'its base'}${st.by ? ` · by ${st.by}` : ''}`)}`);
+      if (st.note && st.state !== 'whole') console.log(dim(st.note));
+      for (const [i, p] of st.parts.entries()) {
+        const r = st.checks?.results?.find((x) => x.part === i + 1);
+        console.log(`  ${i + 1}. ${p.title}${r ? (r.ok ? green(' ✓ tests') : red(' ✗ tests')) : ''}${p.url ? `  ${p.url}` : ''}`);
+        if (p.why) console.log(dim(`     ${p.why}`));
+        for (const f of p.files) console.log(dim(`     ${f}`));
+      }
+      if (st.unplaced?.length) console.log(yellow(`  Not placed by the model, put in the last part: ${st.unplaced.join(', ')}`));
+      if (st.state === 'planned') console.log(dim(`\n  --move <file=n>, --check "npm test", then --open${Object.values(a.prs ?? {}).some((p) => p.state === 'OPEN') ? ' --replace' : ''}`));
+    });
+
+  program
     .command('share')
     .description("A public link to one of an agent's pages (Tailscale Funnel, else a Cloudflare quick tunnel), for a set time; list or stop links")
     .argument('[agent]', 'the agent (omit to list the links)')

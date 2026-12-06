@@ -2220,6 +2220,24 @@ table.value-items tr.value-edit td { background: var(--panel-2); }
 .std-line { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .std-line input[type="text"] { flex: 1 1 220px; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0; }
 .std-line input.std-short { flex: 0 1 140px; }
+.rv-stack { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+.rv-stack h4 { margin: 0 0 4px; font-size: 13px; }
+.stk-list, .stk-parts { margin: 6px 0; padding-left: 0; list-style: none; }
+.stk-parts { padding-left: 20px; list-style: decimal; }
+.stk-part { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+.stk-part input[type=text] { flex: 1 1 200px; min-width: 0; }
+.stk-files { list-style: none; margin: 4px 0 0; padding: 0; }
+.stk-files li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 2px 0; overflow-wrap: anywhere; }
+.stk-files select { width: auto; flex: none; }
+.stk-ok { color: var(--ok, #3fb950); font-size: 12px; white-space: nowrap; }
+.stk-bad { color: var(--danger, #f85149); font-size: 12px; white-space: nowrap; }
+.stk-tail { max-height: 200px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+.rv-stack [data-stk-cmd] { flex: 1 1 200px; min-width: 0; width: auto; }
+.rv-stack .rv-row { flex-wrap: wrap; gap: 6px 8px; max-width: 100%; }
+.rv-stack .check { display: inline-flex; gap: 6px; align-items: center; }
+.rv-stack .check input[type=checkbox] { width: auto; margin: 0; }
+.stk-part input[type=text] { width: auto; }
+.stk-files code { min-width: 0; overflow-wrap: anywhere; }
 .pn-list { list-style: none; margin: 6px 0; padding: 0; }
 .pn-list li { padding: 4px 0; border-bottom: 1px dashed var(--border); overflow-wrap: anywhere; }
 .pn-list .check { display: flex; gap: 8px; align-items: flex-start; }

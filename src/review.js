@@ -241,6 +241,7 @@ export class Review {
   async pr(ref, { title = '', body = '', draft = false } = {}) {
     const agent = this.agentWithRepo(ref);
     const dir = agent.workdir;
+    if (agent.stack?.state === 'opened') throw err(409, 'Its change is open as a stack of pull requests: push to those, not one of the whole');
     this.manager.plugins.check('agent.pr', { agent: this.manager.auditView(agent), title: String(title), draft: Boolean(draft) });
     const opts = { cwd: dir, timeout: 120_000 };
     if (!(await git.hasRemote(dir))) throw err(409, 'The repository has no "origin" remote to push to');
