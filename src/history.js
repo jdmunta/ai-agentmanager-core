@@ -62,18 +62,24 @@ const AFTER = {
   crash: 'started after it stopped unexpectedly (a crash, a forced quit, or the computer losing power)',
   'restart:app': 'restarted from the app',
   'restart:update': 'restarted by an update',
+  'restart:auto': 'restarted by itself onto an update, once no agent was working',
   'restart:terminal': 'restarted with agentmgr restart',
   shutdown: 'started after agentmgr shutdown',
   service: 'started by the login service (installed or set up again)',
   signal: 'started after the system stopped it (logout, restart or the login service)',
   api: 'started after it was stopped',
 };
+// Who started an update: by itself (config "updates": { "auto": true }) or by you. Older entries say neither.
+const BY = { auto: 'by itself', app: 'from the app', terminal: 'with agentmgr update' };
 const secs = (ms) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 
 /** One line for an event, for About and the CLI; null for the ones not shown (stops). */
 export function describe(e) {
   if (e.kind === 'start') return `${e.version}: ${AFTER[e.after] ?? 'started'}${e.downMs != null && e.after?.startsWith('restart') ? ` (back in ${secs(e.downMs)})` : ''}`;
-  if (e.kind === 'update') return e.ok ? `Updated ${e.from} → ${e.to}${e.ms ? ` (installed in ${secs(e.ms)})` : ''}` : `Update ${e.from} → ${e.to} failed: ${e.error}`;
+  if (e.kind === 'update') {
+    const by = BY[e.by] ? ` ${BY[e.by]}` : '';
+    return e.ok ? `Updated ${e.from} → ${e.to}${by}${e.ms ? ` (installed in ${secs(e.ms)})` : ''}` : `Update ${e.from} → ${e.to}${by} failed: ${e.error}`;
+  }
   if (e.kind === 'engine') return e.ok ? (e.to && e.to !== e.from ? `${e.label} updated ${e.from ?? '?'} → ${e.to}` : `${e.label}: no newer version`) : `${e.label} update failed: ${e.error}`;
   return null;
 }

@@ -4739,7 +4739,7 @@ export async function main(argv) {
       if (opts.check) return console.log(`${yellow(info.latest)} is available (you have ${info.current}); install it: agentmgr update`);
       // Install only, with the daemon running: the daemon installs it, so the app knows a restart is waiting.
       if (opts.restart === false && (await health())?.pid) {
-        const r = await api('POST', '/update', { restart: false });
+        const r = await api('POST', '/update', { restart: false, by: 'terminal' });
         if (r.upToDate) return console.log(`${green('✓')} ${r.current} is the newest release`);
         console.log(dim(`Installing ${r.to}; agents keep running on ${r.from}`));
         for (;;) {
@@ -4753,7 +4753,17 @@ export async function main(argv) {
       // A line per package npm fetches, as a count that moves while a long install runs.
       let fetched = 0;
       const onLine = (line) => /^npm http /.test(line) && process.stdout.isTTY && process.stdout.write(`\r${dim(`  ${++fetched} packages fetched`)}`);
-      const r = await up.installUpdate({ info, log: (m) => console.log(dim(m)), onLine }).finally(() => fetched && process.stdout.write('\n'));
+      // Recorded in the history (About, agentmgr about) as an update started with agentmgr update.
+      const { record } = await import('./history.js');
+      const startedAt = Date.now();
+      const r = await up
+        .installUpdate({ info, log: (m) => console.log(dim(m)), onLine })
+        .catch((e) => {
+          record({ kind: 'update', ok: false, by: 'terminal', from: info.current, to: info.latest, error: e.message.slice(0, 300) });
+          throw e;
+        })
+        .finally(() => fetched && process.stdout.write('\n'));
+      record({ kind: 'update', ok: true, by: 'terminal', from: r.from, to: r.to, ms: Date.now() - startedAt, restart: opts.restart === false ? 'later' : 'now' });
       console.log(`${green('✓')} installed ${r.to} (was ${r.from})`);
       if (!(await health())) return console.log(dim('The daemon is not running; it starts on the new version next time'));
       if (opts.restart === false) return console.log(dim(`Agents keep running on ${r.from}. When they are at a good point: agentmgr restart`));

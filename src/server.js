@@ -1588,7 +1588,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Updating runs npm or git here and restarts the daemon, so only from this computer.
   api.get('/update', wrap(() => ({ ...updates.status(), working: working() })));
   api.post('/update/check', wrap(async () => (await updates.refresh(), updates.status())));
-  api.post('/update', wrap((req) => (req.body?.restart !== false && unlessWorking(req), updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage }))));
+  api.post('/update', wrap((req) => (req.body?.restart !== false && unlessWorking(req), updates.apply({ restartAfter: req.body?.restart !== false, beforeInstall: keepPage, by: req.body?.by === 'terminal' ? 'terminal' : 'app' }))));
   // Updating by itself (update.js): the restart waits until no agent is working.
   updates.startAuto({
     beforeInstall: keepPage,
@@ -2548,7 +2548,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     wrap((req) => {
       // Why, for the history: "restart" (with who asked), "shutdown" or "service" from the CLI.
       const why = ['restart', 'shutdown', 'service'].includes(req.body?.why) ? req.body.why : 'api';
-      const by = ['app', 'update', 'terminal'].includes(req.body?.by) ? req.body.by : null;
+      const by = ['app', 'update', 'auto', 'terminal'].includes(req.body?.by) ? req.body.by : null;
       setTimeout(() => shutdown(why, by), 50);
       return { ok: true };
     }),

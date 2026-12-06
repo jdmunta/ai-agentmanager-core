@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.115.0 (2026-12-06)
+
+- **Who started each update.** The history in About (and `agentmgr about`) now says how each Agent Manager update began: `Updated 1.114.0 → 1.115.0 by itself` (updating by itself), `from the app`, or `with agentmgr update`, failures too. A restart that updating by itself makes onto the release it installed reads "restarted by itself onto an update, once no agent was working"; About's Restart onto one installed earlier still reads "restarted by an update". An `agentmgr update` that installs in the terminal is now recorded at all. Entries from before say neither.
+- **Fixes found by the full CI run:** Plan's Trend tab could break when an answer from another tab arrived after switching to it; Map and Architecture could be taken back to where they were by a refresh that answered late; the browser's Back could close nothing after a reload; and the terminal took the keyboard whenever it connected or reconnected, even from a text box or an open window. It now leaves it there.
+
 ## 1.114.0 (2026-12-06)
 
 - **Stacks: a big change as small pull requests.** **Split into a stack…** in Review changes (`agentmgr stack <agent> --plan`): a model proposes 2 to 5 parts from the committed change (what others build on first, tests with their code), checked by the app so each changed file is in exactly one part. Move files and rename parts (`--move <file>=<n>`). **Check each part** (`--check "npm test"`) runs your command on each part with only the parts below it, in a checkout of its own; a failing part holds the stack back, and **Plan again** tells the model what failed (or **Open anyway**). **Open** builds each part as a commit with git's plumbing (the agent's folder untouched; the top must have exactly the tree of its branch), pushes them atomically to `<branch>-1`, `-2`, … and opens each pull request on the part below, every description listing the stack; **Replace** closes a pull request of the whole change with links to the parts.

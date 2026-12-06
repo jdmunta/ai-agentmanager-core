@@ -196,7 +196,7 @@ export class Updates {
    * says so, or why not), seen twice a minute apart so the gap between two turns isn't taken for
    * it. A failed install is not tried again for that release. Checked every minute.
    */
-  startAuto({ quiet, beforeInstall = () => {}, every = AUTO_EVERY_MS, apply = (o) => this.apply(o), restart = () => this.restartNow() } = {}) {
+  startAuto({ quiet, beforeInstall = () => {}, every = AUTO_EVERY_MS, apply = (o) => this.apply(o), restart = () => this.restartNow({ by: 'auto' }) } = {}) {
     clearInterval(this.autoTimer);
     this.autoState = { quietSince: null, why: null, failed: null };
     const tick = async () => {
@@ -215,7 +215,7 @@ export class Updates {
       const last = this.last;
       if (!last?.newer || last.blocker || !last.latest || st.failed === last.latest) return;
       this.log(`update: ${last.latest} is out; installing it by itself, agents keep running`);
-      await apply({ restartAfter: false, beforeInstall }).catch((e) => {
+      await apply({ restartAfter: false, beforeInstall, by: 'auto' }).catch((e) => {
         st.failed = last.latest;
         this.log(`update: by itself: ${e.message}`);
       });
@@ -244,14 +244,17 @@ export class Updates {
     return { check: this.enabled, auto: this.auto, waitingFor: this.auto && this.pending ? (this.autoState?.why ?? null) : null, updating: Boolean(this.busy), progress: this.progress, pending: this.pending ?? null, ...(this.last ?? {}) };
   }
 
-  /** Restart without updating (About's Restart): the same restart an update ends with. */
-  restartNow({ restart = restartDetached } = {}) {
+  /**
+   * Restart without updating (About's Restart): the same restart an update ends with. `by: 'auto'`:
+   * updating by itself moving onto the release it installed, recorded as such in the history.
+   */
+  restartNow({ restart = restartDetached, by = null } = {}) {
     if (this.busy) throw err(409, 'An update is running; it restarts by itself when installed');
     if (this.restarting) return { restarting: true };
     this.restarting = true;
     setTimeout(() => (this.restarting = false), 120_000).unref?.(); // the restart didn't happen: let it be asked again
-    this.log(this.pending ? `restart: asked from the app, onto ${this.pending.to} (installed earlier)` : 'restart: asked from the app');
-    setTimeout(() => restart(this.pending ? 'update' : 'app'), 200);
+    if (by !== 'auto') this.log(this.pending ? `restart: asked from the app, onto ${this.pending.to} (installed earlier)` : 'restart: asked from the app');
+    setTimeout(() => restart(by === 'auto' ? 'auto' : this.pending ? 'update' : 'app'), 200);
     return { restarting: true };
   }
 
@@ -262,8 +265,9 @@ export class Updates {
    * fetched), "restart", or "failed" with the error. `restartAfter: false` installs only: the
    * step ends "installed", agents keep running on this version, and status().pending names the one
    * a restart (restartNow) moves onto. `beforeInstall` runs first (the server keeps the page it serves).
+   * `by`: who started it, for the history: "auto" (updating by itself), "app" or "terminal".
    */
-  async apply({ restart = restartDetached, install = installUpdate, check = checkUpdate, restartAfter = true, beforeInstall = () => {} } = {}) {
+  async apply({ restart = restartDetached, install = installUpdate, check = checkUpdate, restartAfter = true, beforeInstall = () => {}, by = 'app' } = {}) {
     if (this.busy) throw err(409, 'An update is already running');
     this.busy = true; // held through the check, so a second click can't start another
     let info;
@@ -279,7 +283,7 @@ export class Updates {
       if (info.blocker) throw err(409, info.blocker);
       return { upToDate: true, current: info.current };
     }
-    const p = { step: 'install', from: info.current, to: info.latest, kind: info.kind, restartAfter, startedAt: new Date().toISOString(), detail: '', fetched: 0, error: null };
+    const p = { step: 'install', from: info.current, to: info.latest, kind: info.kind, by, restartAfter, startedAt: new Date().toISOString(), detail: '', fetched: 0, error: null };
     this.progress = p;
     try {
       beforeInstall();
@@ -300,10 +304,10 @@ export class Updates {
       .then((r) => {
         this.last = { ...(this.last ?? {}), current: r.to, newer: false };
         Object.assign(p, { step: restartAfter ? 'restart' : 'installed', detail: '', installedAt: new Date().toISOString() });
-        this.history({ kind: 'update', ok: true, from: r.from, to: r.to, ms: Date.parse(p.installedAt) - Date.parse(p.startedAt), restart: restartAfter ? 'now' : 'later' });
+        this.history({ kind: 'update', ok: true, by, from: r.from, to: r.to, ms: Date.parse(p.installedAt) - Date.parse(p.startedAt), restart: restartAfter ? 'now' : 'later' });
         if (!restartAfter) {
           // The files on disk are the new version; this daemon, and its agents, go on as they are.
-          this.pending = { from: r.from, to: r.to, installedAt: p.installedAt };
+          this.pending = { from: r.from, to: r.to, by, installedAt: p.installedAt };
           this.log(`update: ${r.from} → ${r.to} installed; it is used from the next restart`);
           return;
         }
@@ -311,7 +315,7 @@ export class Updates {
         setTimeout(() => restart('update'), 200);
       })
       .catch((e) => {
-        this.history({ kind: 'update', ok: false, from: info.current, to: info.latest, error: e.message.slice(0, 300) });
+        this.history({ kind: 'update', ok: false, by, from: info.current, to: info.latest, error: e.message.slice(0, 300) });
         this.log(`update: failed: ${e.message}`);
         Object.assign(p, { step: 'failed', error: e.message, manual: info.kind === 'npm' ? `npm install -g ${pkg().name}@${info.latest} --prefer-online && agentmgr restart` : null });
       })

@@ -9668,6 +9668,11 @@ test('history: why it started (restart from the app, a terminal, an update, a cr
   assert.equal(describe({ kind: 'start', version: '2.0.0', after: 'restart:app', downMs: 3200 }), '2.0.0: restarted from the app (back in 3 s)');
   assert.equal(describe({ kind: 'update', ok: true, from: '1.0.0', to: '1.1.0', ms: 42_000 }), 'Updated 1.0.0 → 1.1.0 (installed in 42 s)');
   assert.equal(describe({ kind: 'update', ok: false, from: '1.0.0', to: '1.1.0', error: 'ETARGET' }), 'Update 1.0.0 → 1.1.0 failed: ETARGET');
+  // Who started it: by itself, or you from the app or the terminal.
+  assert.equal(describe({ kind: 'update', ok: true, by: 'auto', from: '1.0.0', to: '1.1.0', ms: 42_000 }), 'Updated 1.0.0 → 1.1.0 by itself (installed in 42 s)');
+  assert.equal(describe({ kind: 'update', ok: true, by: 'app', from: '1.0.0', to: '1.1.0' }), 'Updated 1.0.0 → 1.1.0 from the app');
+  assert.equal(describe({ kind: 'update', ok: false, by: 'terminal', from: '1.0.0', to: '1.1.0', error: 'EACCES' }), 'Update 1.0.0 → 1.1.0 with agentmgr update failed: EACCES');
+  assert.equal(describe({ kind: 'start', version: '1.1.0', after: 'restart:auto', downMs: 4000 }), '1.1.0: restarted by itself onto an update, once no agent was working (back in 4 s)');
   assert.equal(describe({ kind: 'engine', ok: true, label: 'Codex', from: '0.163.0', to: '0.172.0' }), 'Codex updated 0.163.0 → 0.172.0');
   assert.equal(describe({ kind: 'stop', why: 'api' }), null, 'stops are not shown on their own');
   const view = historyView(readHistory(at));
@@ -9687,10 +9692,10 @@ test('history: updates and engine updates are recorded, with how long the instal
   let by = null;
   await up.apply({ check: async () => info, install: async () => ({ from: '1.0.0', to: '1.2.0' }), restart: (b) => (by = b) });
   await new Promise((done) => setTimeout(done, 300));
-  assert.deepEqual([events[0].kind, events[0].ok, events[0].to, typeof events[0].ms, by], ['update', true, '1.2.0', 'number', 'update']);
-  await up.apply({ check: async () => info, install: async () => { throw new Error('ETARGET'); }, restart: () => {} });
+  assert.deepEqual([events[0].kind, events[0].ok, events[0].to, typeof events[0].ms, by, events[0].by], ['update', true, '1.2.0', 'number', 'update', 'app']);
+  await up.apply({ check: async () => info, install: async () => { throw new Error('ETARGET'); }, restart: () => {}, by: 'terminal' });
   await new Promise((done) => setTimeout(done, 100));
-  assert.deepEqual([events[1].ok, events[1].error], [false, 'ETARGET']);
+  assert.deepEqual([events[1].ok, events[1].error, events[1].by], [false, 'ETARGET', 'terminal']);
   const up2 = new Updates({ config: { updates: { check: false } }, log: () => {} });
   up2.restartNow({ restart: (b) => (by = b) });
   await new Promise((done) => setTimeout(done, 300));
@@ -11434,7 +11439,17 @@ test('update by itself: installs at once, restarts only after every agent has be
   assert.equal(restarts, 0, 'busy again starts the wait over');
   await tick();
   assert.equal(restarts, 1, 'quiet twice in a row: restarted');
-  assert.deepEqual(events.map((e) => [e.kind, e.to, e.restart]), [['update', '1.1.0', 'later']], 'the install recorded once');
+  assert.deepEqual(events.map((e) => [e.kind, e.to, e.restart, e.by]), [['update', '1.1.0', 'later', 'auto']], 'the install recorded once, as by itself');
+  // Its own restart onto the release says so too; About's Restart onto one installed earlier stays "update".
+  const said = [];
+  const r1 = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  r1.pending = { from: '1.0.0', to: '1.1.0' };
+  r1.restartNow({ restart: (b) => said.push(b), by: 'auto' });
+  const r2 = new Updates({ config: { updates: { check: false } }, log: () => {} });
+  r2.pending = { from: '1.0.0', to: '1.1.0' };
+  r2.restartNow({ restart: (b) => said.push(b) });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(said, ['auto', 'update']);
 
   // Off: nothing happens.
   const off = new Updates({ config: { updates: { check: false } }, log: () => {} });
