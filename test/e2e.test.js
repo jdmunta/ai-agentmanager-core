@@ -3875,6 +3875,17 @@ test('standards: lessons, high-risk paths and the bar of a repository, told to i
   assert.deepEqual(sc.lessons.map((l) => [l.id, l.status]), [[small.id, 'followed'], [broken.id, 'broken']]);
   assert.deepEqual(sc.facts.risk, ['src/auth/token.js']);
   assert.equal((await agentNow(a.id)).standards.bar.ok, false, 'kept on the agent');
+  // Each lesson's verdict is kept on it, for when one has had its day.
+  const counted = (await call('GET', '/standards')).body.repos.find((r) => r.key === key).lessons;
+  assert.deepEqual(counted.map((l) => [l.usage.checked, l.usage.followed, l.usage.broken, l.stale]), [[1, 1, 0, null], [1, 0, 1, null]]);
+  assert.equal(counted[0].uses, undefined);
+  assert.equal((await call('PUT', `/standards/lessons/${small.id}`, { key, state: 'retired' }, asAgent)).status, 403);
+  assert.equal((await call('PUT', `/standards/lessons/${small.id}`, { key, state: 'retired' })).body.state, 'retired');
+  assert.deepEqual((await call('GET', '/standards')).body.repos.find((r) => r.key === key).retired.map((l) => l.id), [small.id]);
+  assert.equal((await call('PUT', `/standards/lessons/${small.id}`, { key, state: 'accepted' })).body.state, 'accepted');
+  // Notes from a shared page are sent or dismissed by you, not by an agent.
+  for (const act of ['send', 'dismiss']) assert.equal((await call('POST', `/agents/${a.id}/page-notes/${act}`, {}, asAgent)).status, 403);
+  assert.match((await call('POST', `/agents/${a.id}/page-notes/send`, {})).body.error, /No notes waiting/);
 
   // The bar met and the lesson gone: still not "ready", since a high-risk path is touched.
   fs.writeFileSync(path.join(ready.workdir, 'ok.txt'), 'ok\n');

@@ -7,6 +7,8 @@
 // page, and anyone without the key gets nothing, even knowing the address. Only the person makes
 // one, for a set time (30 minutes to a day); it stops when that time is up, when they stop it, or
 // when Agent Manager stops (the tunnel is a process of ours, so nothing is left behind).
+// A page's link carries a 💬 Note button (pagenotes.js): people it is shared with point at a part
+// and write what should change; the notes wait in your inbox until you send them to the agent.
 // A live link can be posted on the agent's pull request (the person's click, never by itself), so
 // reviewers try the change instead of only reading it; when the link ends, the comment is edited
 // to say so.
@@ -16,6 +18,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { MAX_PER_LINK, NOTE_HEADER, NOTES_JS, NOTES_POST, WIDGET_JS, cleanNote, relayPage } from './pagenotes.js';
 
 export const DURATIONS = [30, 120, 480, 1440]; // minutes
 export const FUNNEL_PORT = 10000; // one of the ports Funnel allows (443, 8443, 10000); the other two are often taken
@@ -73,7 +76,8 @@ const withoutKey = (cookie) => String(cookie ?? '').split(/;\s*/).filter((c) => 
  * The gate in front of the page: `?k=<key>` once (then a cookie), passed through to localhost:<port>
  * with the page's own Host; anything else is refused. WebSockets too (a dev server's live reload).
  */
-export function openGate({ port, key, minutes }) {
+export function openGate({ port, key, minutes, onNote = null }) {
+  let notes = 0;
   const allowed = (req) => same(cookieOf(req)[COOKIE], key);
   const headersFor = (req) => {
     const h = { ...req.headers, host: `localhost:${port}` };
@@ -91,13 +95,42 @@ export function openGate({ port, key, minutes }) {
       return res.end();
     }
     if (!allowed(req)) return res.writeHead(404, { 'content-type': 'text/plain' }).end('This link has ended or is not complete.\n');
-    const up = http.request({ host: 'localhost', port, method: req.method, path: req.url, headers: headersFor(req) }, (r) => {
+    if (onNote && u.pathname === NOTES_JS) return res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(WIDGET_JS);
+    if (onNote && u.pathname === NOTES_POST) return takeNote(req, res);
+    // A page gets the 💬 Note button: asked for unencoded, so it can be added to the HTML.
+    const page = Boolean(onNote) && req.method === 'GET' && /text\/html/.test(String(req.headers.accept ?? ''));
+    const headers = headersFor(req);
+    if (page) headers['accept-encoding'] = 'identity';
+    const up = http.request({ host: 'localhost', port, method: req.method, path: req.url, headers }, (r) => {
+      if (page) return relayPage(r, res);
       res.writeHead(r.statusCode, r.rawHeaders);
       r.pipe(res);
     });
     up.on('error', (e) => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain' }).end(`The page is not answering (${e.code ?? e.message}): is its server still running?\n`)));
     req.pipe(up);
   });
+  const json = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+  function takeNote(req, res) {
+    // Only the button's own request: a page elsewhere can't send this header without asking first.
+    if (req.method !== 'POST' || req.headers[NOTE_HEADER] !== '1' || !/application\/json/.test(String(req.headers['content-type'] ?? ''))) return json(res, 400, { error: 'Not a note' });
+    if (notes >= MAX_PER_LINK) return json(res, 429, { error: `This link takes at most ${MAX_PER_LINK} notes` });
+    let body = '';
+    let big = false;
+    req.on('data', (c) => {
+      body += c;
+      if (body.length > 16_384) big = true;
+    });
+    req.on('end', () => {
+      if (big) return json(res, 413, { error: 'That note is too long' });
+      try {
+        onNote(cleanNote(JSON.parse(body)));
+        notes++;
+        json(res, 201, { ok: true, left: MAX_PER_LINK - notes });
+      } catch (e) {
+        json(res, e.status ?? 400, { error: e.status ? e.message : 'Not a note' });
+      }
+    });
+  }
   server.on('upgrade', (req, sock, head) => {
     if (!allowed(req)) return sock.end('HTTP/1.1 404 Not Found\r\n\r\n');
     const up = net.connect(port, 'localhost', () => {
@@ -160,8 +193,9 @@ export class Shares {
    * `spawnTunnel(args, via)`: start the tunnel process (tests); `tailscaleState()`: { status, serve },
    * the JSON of `tailscale status` and `tailscale serve status` (tests).
    */
-  constructor({ config = {}, log = () => {}, spawnTunnel = null, tailscaleState = null, pidFile = null, gh = ghRun } = {}) {
+  constructor({ config = {}, log = () => {}, spawnTunnel = null, tailscaleState = null, pidFile = null, gh = ghRun, onNote = null } = {}) {
     this.config = config;
+    this.onNote = onNote; // (share, note): a note from a page link's 💬 Note button (pagenotes.js)
     this.gh = gh; // `gh` with these arguments: its output (tests)
     this.edits = new Set(); // comments being edited to say a link ended
     this.log = log;
@@ -254,7 +288,10 @@ export class Shares {
     if (!this.spawnTunnel && !bin) throw err(501, `Sharing needs Tailscale with Funnel, or cloudflared (brew install cloudflared)${fun.why ? `. Tailscale: ${fun.why}` : ''}`);
 
     const key = crypto.randomBytes(18).toString('base64url');
-    const gate = await openGate({ port: p, key, minutes: mins });
+    // A page of the agent's gets the 💬 Note button, unless turned off ("share": { "notes": false }).
+    const notes = !page && agentId && this.onNote && this.config.share?.notes !== false;
+    const ref = {};
+    const gate = await openGate({ port: p, key, minutes: mins, onNote: notes ? (note) => this.onNote(ref.s, note) : null });
     const local = `http://127.0.0.1:${gate.address().port}`;
     const args = via === 'tailscale' ? ['funnel', `--https=${this.funnelPort}`, local] : ['tunnel', '--no-autoupdate', '--url', local];
     const proc = this.spawnTunnel ? this.spawnTunnel(args, via) : spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -284,7 +321,8 @@ export class Shares {
     }
     const id = crypto.randomBytes(4).toString('hex');
     const at = Date.now();
-    const s = { id, agentId, agentName, port: p, url: `${base}/?k=${key}`, via, at: new Date(at).toISOString(), until: new Date(at + mins * 60_000).toISOString(), proc, gate, key, page, kind: page ? 'work' : 'page' };
+    const s = { id, agentId, agentName, port: p, url: `${base}/?k=${key}`, via, at: new Date(at).toISOString(), until: new Date(at + mins * 60_000).toISOString(), proc, gate, key, page, kind: page ? 'work' : 'page', notes: Boolean(notes) };
+    ref.s = s;
     s.timer = setTimeout(() => this.stop(id, 'its time was up'), mins * 60_000);
     s.timer.unref?.();
     proc.once('exit', () => {

@@ -85,6 +85,7 @@ import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
 import { Vault } from './vault.js';
 import { Shares } from './share.js';
+import { PageNotes } from './pagenotes.js';
 import { servePage, workSnapshot } from './workshare.js';
 import { Slackbot } from './slackbot.js';
 import { Cloud } from './cloud.js';
@@ -310,7 +311,15 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   manager.proof = new Proof({ manager, store, run: runCheck, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.vault = new Vault({ log: (m) => console.log(`[agentmgr] ${m}`) });
-  const shares = new Shares({ config, log: (m) => console.log(`[agentmgr] ${m}`), pidFile: path.join(paths.home, 'share-tunnels.json') });
+  // Notes left on an agent's shared page (pagenotes.js): they wait in the inbox until you send or dismiss them.
+  const pageNotes = new PageNotes({ manager, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.inboxSources.push(() =>
+    store.list().flatMap((a) => {
+      const w = pageNotes.waiting(a);
+      return w.length ? [{ kind: 'pagenote', key: `pagenote:${a.id}:${w.at(-1).id}`, agentId: a.id, agentName: a.name, priority: a.priority ?? 2, title: `${w.length} note${w.length === 1 ? '' : 's'} on its shared page`, notes: w, at: w.at(-1).at }] : [];
+    }),
+  );
+  const shares = new Shares({ config, log: (m) => console.log(`[agentmgr] ${m}`), pidFile: path.join(paths.home, 'share-tunnels.json'), onNote: (s, note) => pageNotes.add(s.agentId, note, { link: s.id }) });
   const slackbot = new Slackbot({ manager, log: (m) => console.log(`[agentmgr] ${m}`) });
   // Cloud runs (cloud.js): gh with what it needs on stdin (the token), never on a command line.
   const runIn = (cmd, args, { cwd, input, timeout = 120_000 } = {}) =>
@@ -1365,6 +1374,18 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     if (!pr) throw fail(409, `${a.name} has no open pull request to post it on`);
     return shares.post(s.id, pr.url);
   }));
+  // Notes from a shared page: sent to the agent or dismissed, by the person only.
+  const notesFor = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `Notes from a shared page are ${what} by the person, not by an agent`);
+    return Array.isArray(req.body?.ids) ? req.body.ids.map(String) : null;
+  };
+  api.post('/agents/:id/page-notes/send', wrap((req) => {
+    const ids = notesFor(req, 'sent');
+    const a = manager.mustGet(req.params.id);
+    const live = shares.list(a.id).find((x) => x.kind === 'page');
+    return pageNotes.send(a.id, ids, { url: live ? `http://localhost:${live.port}` : null });
+  }));
+  api.post('/agents/:id/page-notes/dismiss', wrap((req) => pageNotes.dismiss(req.params.id, notesFor(req, 'dismissed'))));
   api.delete('/shares/:id', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'A public link is stopped by the person, not by an agent');
     return shares.stop(req.params.id);
@@ -2041,8 +2062,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.put('/standards/lessons/:id', wrap((req) => {
     const key = standards.find(String(yours(req).key ?? ''));
     const was = standards.lesson(key, req.params.id).state;
-    const l = standards.setLesson(key, req.params.id, { state: req.body.state, text: req.body.text });
-    return was === 'accepted' && req.body.text === undefined ? l : echoLesson(key, l);
+    const l = standards.setLesson(key, req.params.id, { state: req.body.state, text: req.body.text, keep: req.body.keep === true });
+    return (was === 'accepted' && req.body.text === undefined) || l.state !== 'accepted' ? l : echoLesson(key, l);
   }));
   // Check the agents at work against an accepted lesson again (bug echo), or act on one flagged.
   api.post('/standards/lessons/:id/echo', wrap(async (req) => {

@@ -27,6 +27,7 @@ export function initShare({ api, esc, toast }) {
         <label>For <select name="minutes">${mins.map(([m, t]) => `<option value="${m}"${m === 120 ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
         <button type="button" class="small primary" data-share-make>Make a link</button>
       </div>
+      <p class="hint">The page carries a <b>💬 Note</b> button: whoever opens it can point at a part and write what should change. Notes wait in your inbox; the agent gets them only when you send them.</p>
       ${ports.length ? '' : '<p class="hint">Nothing of this agent listens on a port yet: start its dev server, or type a port.</p>'}
     </form>`;
     const f = dialog.querySelector('form');
