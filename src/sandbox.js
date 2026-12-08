@@ -138,6 +138,34 @@ function outsideLinks(cwd) {
   return out;
 }
 
+/**
+ * The folder's git history, for a check that asks git about it: only its objects are mounted
+ * (read-only) and the copy gets a repository of its own that reads them (git's alternates), with the
+ * folder's branch, refs and staged changes (its index, copied). Only when the folder is a
+ * repository's top; never its config (remotes and their tokens stay here). Null when it isn't one
+ * or git can't say.
+ */
+export function gitFor(cwd) {
+  const git = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const quiet = (...a) => {
+    try {
+      return git(...a);
+    } catch {
+      return '';
+    }
+  };
+  try {
+    if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== fs.realpathSync(cwd)) return null;
+    const dir = fs.realpathSync(git('rev-parse', '--absolute-git-dir'));
+    const common = fs.realpathSync(path.resolve(cwd, git('rev-parse', '--git-common-dir')));
+    const refs = quiet('for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/tags', 'refs/remotes').split('\n').filter(Boolean).slice(0, 5000);
+    const file = (f) => (fs.existsSync(f) ? f : null);
+    return { objects: path.join(common, 'objects'), index: file(path.join(dir, 'index')), shallow: file(path.join(common, 'shallow')), head: quiet('rev-parse', '--verify', '-q', 'HEAD') || null, branch: quiet('symbolic-ref', '-q', 'HEAD') || null, refs };
+  } catch {
+    return null;
+  }
+}
+
 // One machine at a time: each takes about a gigabyte while it runs.
 let queue = Promise.resolve();
 
@@ -170,12 +198,30 @@ export function runSandboxed(command, { cwd, timeoutMs = 600_000, config = {}, d
     net: s.net,
     memoryMiB: s.memoryMiB,
     links: folder ? outsideLinks(folder) : [],
+    git: folder ? gitFor(folder) : null,
     snaps: path.join(dir, 'snaps'),
     cache: path.join(dir, 'cache'),
     timeoutMs,
   };
   const go = () =>
     new Promise((resolve) => {
+      // The index and shallow list, copied to a folder of their own: the rest of .git isn't mounted.
+      let meta = null;
+      if (job.git) {
+        try {
+          meta = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-sandbox-git-'));
+          if (job.git.index) fs.copyFileSync(job.git.index, path.join(meta, 'index'));
+          if (job.git.shallow) fs.copyFileSync(job.git.shallow, path.join(meta, 'shallow'));
+          job.git.meta = meta;
+        } catch {
+          job.git = null;
+        }
+      }
+      const resolveDone = resolve;
+      resolve = (r) => {
+        if (meta) fs.rmSync(meta, { recursive: true, force: true });
+        resolveDone(r);
+      };
       let out = '';
       let err = '';
       let timedOut = false;

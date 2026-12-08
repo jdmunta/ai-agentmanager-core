@@ -11988,13 +11988,13 @@ test('sandbox for checks: settings checked, packages from the project, routed by
   fs.writeFileSync(runner, `let s='';for await (const d of process.stdin) s+=d; const j=JSON.parse(s);
     if (j.command === 'boom') { console.log(JSON.stringify({ sandbox: 1, error: 'setting up the machine failed: no mirror' })); process.exit(0); }
     if (j.command === 'hang') await new Promise(() => {});
-    console.log('kernel noise'); console.log(JSON.stringify({ sandbox: 1, code: j.command === 'fail' ? 2 : 0, tail: JSON.stringify({ packages: j.packages, net: j.net, links: j.links.map((l) => l.name), cwd: j.cwd }), ms: 5, setupMs: 7 }));`);
+    console.log('kernel noise'); console.log(JSON.stringify({ sandbox: 1, code: j.command === 'fail' ? 2 : 0, tail: JSON.stringify({ packages: j.packages, net: j.net, links: j.links.map((l) => l.name), cwd: j.cwd, git: j.git }), ms: 5, setupMs: 7 }));`);
   fs.mkdirSync(path.join(tmp, 'deps'));
   fs.symlinkSync(path.join(tmp, 'deps'), path.join(proj, 'node_modules'));
   const on = { sandbox: { on: true, net: ['registry.npmjs.org'] } };
   const r1 = await runSandboxed('npm test', { cwd: proj, config: on, dir, runner, node: process.execPath });
   assert.deepEqual([r1.ok, r1.code, r1.sandbox, r1.setupMs], [true, 0, 'unkernel', 7]);
-  assert.deepEqual(JSON.parse(r1.tail), { packages: ['git', 'nodejs', 'npm', 'py3-pip', 'py3-pytest', 'python3'], net: ['registry.npmjs.org'], links: ['node_modules'], cwd: proj });
+  assert.deepEqual(JSON.parse(r1.tail), { packages: ['git', 'nodejs', 'npm', 'py3-pip', 'py3-pytest', 'python3'], net: ['registry.npmjs.org'], links: ['node_modules'], cwd: proj, git: null });
   // Your home folder is never mounted: the check starts in an empty folder.
   const rh = await runSandboxed('ls', { cwd: os.homedir(), config: on, dir, runner, node: process.execPath });
   assert.deepEqual([JSON.parse(rh.tail).cwd, JSON.parse(rh.tail).links], [null, []]);
@@ -12003,6 +12003,34 @@ test('sandbox for checks: settings checked, packages from the project, routed by
   const r3 = await runSandboxed('boom', { cwd: proj, config: on, dir, runner, node: process.execPath });
   assert.deepEqual([r3.ok, r3.code, r3.tail], [false, null, 'The sandbox could not run it: setting up the machine failed: no mirror']);
   assert.equal(sandboxStatus(on, dir).unkernel, UNKERNEL_VERSION);
+
+  // Git history: the objects, refs, branch and head of a repository's top (a worktree's too); no config.
+  const { gitFor } = await import('../src/sandbox.js');
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
+  const repo = path.join(tmp, 'repo');
+  fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  g(repo, 'add', '.');
+  g(repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one');
+  g(repo, 'tag', 'v1');
+  const head = g(repo, 'rev-parse', 'HEAD');
+  const gr = gitFor(repo);
+  const dotgit = fs.realpathSync(path.join(repo, '.git'));
+  assert.deepEqual([gr.objects, gr.index, gr.shallow, gr.head, gr.branch], [path.join(dotgit, 'objects'), path.join(dotgit, 'index'), null, head, 'refs/heads/main']);
+  assert.deepEqual(gr.refs, [`${head} refs/heads/main`, `${head} refs/tags/v1`]);
+  const wt = path.join(tmp, 'wt');
+  g(repo, 'worktree', 'add', '-q', '-b', 'feature', wt);
+  const gw = gitFor(wt);
+  assert.deepEqual([gw.objects, gw.index, gw.branch], [gr.objects, path.join(dotgit, 'worktrees', 'wt', 'index'), 'refs/heads/feature']);
+  fs.mkdirSync(path.join(repo, 'sub'));
+  assert.equal(gitFor(path.join(repo, 'sub')), null);
+  assert.equal(gitFor(path.join(tmp, 'deps')), null);
+  const rg = await runSandboxed('npm test', { cwd: repo, config: on, dir, runner, node: process.execPath });
+  // The index goes in a folder of its own (the rest of .git, its config too, stays here), removed after.
+  const jg = JSON.parse(rg.tail).git;
+  assert.deepEqual([jg.head, jg.objects, fs.existsSync(jg.meta)], [head, gr.objects, false]);
+  assert.match(jg.meta, /agentmgr-sandbox-git-/);
 
   // Setup: unkernel's tried build (and Node 24 when this one is older), into its own folder.
   const calls = [];
