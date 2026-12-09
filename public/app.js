@@ -28,6 +28,8 @@ import { planStepsHtml } from '/plansteps.js';
 import { initTriggers } from '/triggers.js';
 import { initSpend } from '/spend.js';
 import { initGoals } from '/goals.js';
+import { initBigTasks } from '/bigtasks.js';
+import { initExtras } from '/extras.js';
 import { initWorklog } from '/worklog.js';
 import { initPlaybooks } from '/playbooks.js';
 import { initSetup } from '/setup.js';
@@ -264,6 +266,7 @@ $('#new-autonomy-auto')?.addEventListener('click', () => {
 const triggersUi = initTriggers({ api, esc, toast, $ });
 initSpend({ api, esc, toast, $ });
 const goalsUi = initGoals({ api, esc, toast, $, ago: (t) => ago(t), getProjects: () => projectsState, rerender: () => renderBacklog() });
+const bigUi = initBigTasks({ api, esc, toast, $, getProjects: () => projectsState, rerender: () => renderBacklog() });
 initWorklog({ api, esc, toast, $ });
 initWeekly({ api, esc, toast, $, md: (t) => md(t) });
 initSelfReview({ api, esc, toast, $, md: (t) => md(t) });
@@ -473,6 +476,7 @@ const skillsUi = initSkills({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms)
 $('#skills-btn').onclick = () => skillsUi.open();
 // MCP: the MCP servers and tools Claude Code has in a folder, and running one.
 const mcpUi = initMcp({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), agents: () => [...agents.values()] });
+const attachUi = initExtras({ api, esc, toast: (m, ms) => toast(m, ms), $, getAgent: (id) => agents.get(id), upsert: (a) => upsert(a) });
 $('#mcp-btn').onclick = () => mcpUi.open(selectedId && agents.get(selectedId)?.workdir ? selectedId : null);
 // Keyboard shortcuts (keys.js): the same actions as the buttons.
 const keysUi = initKeys({ $, esc, run: (act) => shortcut(act) });
@@ -1588,6 +1592,7 @@ function renderBacklog() {
     </div>
     ${!backlogState.autoRun ? '<p class="hint bl-paused">Paused: queued items wait until you resume.</p>' : ''}
     ${goalsUi.html()}
+    ${bigUi.html()}
     ${items.length
       ? `<ul class="agent-list">${[...groups.values()]
           .map((g) => {
@@ -1675,6 +1680,7 @@ $('#backlog-view').addEventListener('change', (e) => {
 });
 $('#backlog-view').addEventListener('click', async (e) => {
   if (e.target.closest('[data-goal-act]')) return goalsUi.onClick(e);
+  if (e.target.closest('[data-big-act]')) return bigUi.onClick(e);
   const el = e.target.closest('[data-bl]');
   if (!el) return;
   const what = el.dataset.bl;
@@ -3032,6 +3038,7 @@ function renderDetail() {
             <button data-act="security" class="desk-only" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Security audit with this agent: it maps where untrusted input comes in, follows it through the code, checks each finding a second time, and writes a report beside its session: the attack surface, findings by severity with evidence and fixes, and what was not covered. It changes no code until you ask for fixes">Security audit${a.specDocs?.security ? ' <span class="count">report</span>' : ''}</button>
             <button data-act="reverse" class="desk-only" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Reverse engineer with this agent and REA's tools: name a target (an app's folder, a binary, a website) and what you want to understand. It investigates in its session and writes a report beside it: how it works with animated diagrams, the evidence, what could not be determined, and a plan to build your own version">Reverse engineer${a.specDocs?.reverse ? ' <span class="count">report</span>' : ''}</button>
             <button data-act="mcp" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="The MCP servers and tools Claude Code has in this agent's folder; run one in its session or once in the workspace">MCP tools</button>
+            ${a.isolation === 'container' ? '' : `<button data-act="attach" title="Skills and MCP servers of its own, on top of what Claude Code has here: add them while it works">Skills and MCP servers…${a.attached?.skills?.length || a.attached?.servers?.length ? ` <span class="count">${(a.attached.skills?.length ?? 0) + (a.attached.servers?.length ?? 0)}</span>` : ''}</button>`}
             ${noRepo(a) ? '' : '<button data-act="trace" title="Its work as one chain: the request, what done means point by point with the code, tests and checks behind each, the pull request, and the outcome after it shipped">Traceability</button>'}
             ${noRepo(a) ? '' : `<button data-act="outcome-open" title="The one number this work is for, read before it merges and again days after">${a.outcome ? 'Outcome' : 'Measure the outcome…'}</button>`}
             ${noRepo(a) || a.cloud || !a.worktree ? '' : `<button data-act="cloud-move" ${a.workdir && a.git?.branch && a.status !== 'preparing' ? '' : 'disabled'} title="Before this computer goes off: its changes are committed and pushed to its branch, its session here closes, and an agent on GitHub Actions carries on from there. Continue here brings the work back">Move to cloud…</button>`}
@@ -4876,6 +4883,8 @@ $('#detail-body').addEventListener('click', async (e) => {
       return sidePane.open('security');
     case 'mcp':
       return mcpUi.open(a.id);
+    case 'attach':
+      return attachUi.open(a.id);
     case 'memory':
       return openMemory(a);
     case 'fork':
@@ -5218,6 +5227,8 @@ $('#new-form').addEventListener('submit', async (e) => {
       benchmarks: Boolean(f.get('benchmarks')),
         demoPage: Boolean(f.get('demoPage')),
         benchmarks: Boolean(f.get('benchmarks')),
+        skills: f.get('skills') || undefined,
+        mcp: f.get('mcp') || undefined,
         priority: Number(f.get('priority')),
       });
       dialog.close();
@@ -5251,6 +5262,8 @@ $('#new-form').addEventListener('submit', async (e) => {
       autonomy: f.get('autonomy') || undefined,
       designDoc: Boolean(f.get('designDoc')),
       start: Boolean(f.get('start')),
+      skills: f.get('skills') || undefined,
+      mcp: f.get('mcp') || undefined,
       guess: f.get('guessFinish') || f.get('guessHours') || f.get('guessReview') ? { finish: f.get('guessFinish') || undefined, hours: f.get('guessHours') || undefined, review: f.get('guessReview') || undefined } : undefined,
       ...containerChoice(e.target),
     });
@@ -5416,6 +5429,7 @@ function handleEvent(msg) {
     msg.agents.forEach((a) => agents.set(a.id, a));
     if (msg.backlog) backlogState = msg.backlog;
     if (msg.goals) goalsUi.set(msg.goals);
+    if (msg.big) bigUi.set(msg.big);
     if (msg.projects) projectsState = msg.projects;
     if ('background' in msg) backgroundUi.set(msg.background);
     holdUi.set(msg.hold);
@@ -5564,6 +5578,8 @@ function handleEvent(msg) {
     backlogState = msg.backlog;
   } else if (msg.t === 'goals') {
     goalsUi.set(msg.goals);
+  } else if (msg.t === 'big') {
+    bigUi.set(msg.big);
   } else if (msg.t === 'projects') {
     projectsState = msg.projects;
     renderProjectOptions();

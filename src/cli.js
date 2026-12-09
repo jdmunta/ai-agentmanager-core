@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Command, Option } from 'commander';
 import WebSocket from 'ws';
-import { HOST, PORT } from './config.js';
+import { HOST, PORT, expandHome } from './config.js';
 import { api, BASE, closingNote, ensureDaemon, health, isRunning, waitOrEnd } from './client.js';
 import { about, latestRelease } from './about.js';
 import { issuesMarkdown } from './issues.js';
@@ -209,6 +209,11 @@ async function uploadFiles(files = []) {
   return out.length ? out : undefined;
 }
 const collect = (v, list = []) => [...list, v];
+// Skills and MCP servers for an agent (attach.js): paths made absolute here, since the daemon runs elsewhere.
+const extrasOf = (opts) => ({
+  skills: opts.skill?.length ? opts.skill.map((p) => path.resolve(expandHome(p))) : undefined,
+  mcp: opts.mcp?.length ? opts.mcp.map((m) => (m.trim().startsWith('{') ? m : path.resolve(expandHome(m)))) : undefined,
+});
 
 function readIntentsFile(file) {
   const text = file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8');
@@ -361,6 +366,8 @@ export async function main(argv) {
     .option('--autonomy <level>', 'how far it goes without you: ask (the default), run (you agree on what done means, then routine questions are answered and nudges sent for you), pr (and its pull request is opened), merge (and merged when everything says ready)')
     .option('--demo-page', 'make a sample demo page of the change, published as an Artifact')
     .option('--benchmarks', 'micro benchmarks of the changed code, before and after')
+    .option('--skill <path>', "a skill for it only: a SKILL.md, a skill's folder or a folder of skills someone shared; repeat for more", collect)
+    .option('--mcp <config>', 'MCP servers for it only: a JSON file like .mcp.json, or its JSON (Claude Code); repeat for more', collect)
     .option('--no-start', 'create without launching')
     .option('-a, --attach', 'attach to the agent after launch (single intent only)')
     .action(async (intents, opts, cmd) => {
@@ -393,6 +400,7 @@ export async function main(argv) {
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
         benchmarks: opts.benchmarks || undefined,
+        ...extrasOf(opts),
       });
       for (const a of created) console.log(`${green('+')} ${bold(a.name)} ${dim(a.id)}  session ${cyan(a.sessionId)}`);
       console.log(dim(`Workspace setup and launch continue in the background. "agentmgr ls" shows status.`));
@@ -1144,6 +1152,7 @@ export async function main(argv) {
     .option('--values <file>', 'your company values, one a line ("Name: what it means"), from a file')
     .option('--scale <levels>', 'your rating scale, best first, comma separated ("Exceeds,Meets,Below")')
     .option('--areas <file>', 'what else your review weighs beyond the code, one a line ("Name: what it covers"), from a file; an empty file for none, "default" for the default ones')
+    .option('--skills <paths>', 'skills shared for writing reviews to follow: SKILL.md files or folders, comma separated; "none" to stop')
     .option('--emails <list>', 'the emails you commit with, comma separated (default: git user.email)')
     .option('--github-users <list>', 'your GitHub logins, comma separated (default: the one gh is signed in as)')
     .option('--folders <list>', 'more folders to look in for repositories, comma separated')
@@ -1159,6 +1168,7 @@ export async function main(argv) {
       if (o.values) change.values = fs.readFileSync(o.values, 'utf8');
       if (o.scale) change.scale = o.scale.split(',').map((x) => x.trim()).join('\n');
       if (o.areas) change.areas = o.areas === 'default' ? null : fs.readFileSync(o.areas, 'utf8');
+      if (o.skills) change.skills = o.skills === 'none' ? 'none' : o.skills.split(',').map((x) => x.trim()).join('\n');
       if (o.emails) change.emails = o.emails;
       if (o.githubUsers) change.githubUsers = o.githubUsers;
       if (o.folders) change.folders = o.folders;
@@ -3775,6 +3785,133 @@ export async function main(argv) {
       });
   }
 
+  program
+    .command('extras')
+    .description("An agent's own skills and MCP servers: list them, add more while it works, or take one off")
+    .argument('<agent>')
+    .option('--skill <path>', "add a skill: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
+    .option('--mcp <config>', 'add MCP servers: a JSON file like .mcp.json, or its JSON; repeat for more', collect)
+    .option('--restart', 'restart its session now so new MCP servers load (resumed: nothing is lost)')
+    .option('--rm <kind:name>', 'take one off: skill:<name> or mcp:<name>')
+    .action(async (ref, opts) => {
+      await daemon();
+      const id = (await resolveAgent(ref)).id;
+      let attached;
+      if (opts.rm) {
+        const [kind, ...name] = opts.rm.split(':');
+        ({ attached } = await api('DELETE', `/agents/${id}/extras/${encodeURIComponent(kind)}/${encodeURIComponent(name.join(':'))}`));
+      } else if (opts.skill?.length || opts.mcp?.length) {
+        const r = await api('POST', `/agents/${id}/extras`, { ...extrasOf(opts), restart: Boolean(opts.restart) });
+        attached = r.attached;
+        if (r.told) console.log(dim('Told the agent where its new skills are.'));
+        if (r.restarted) console.log(dim('Its session restarted with the new MCP servers.'));
+        if (r.restartNeeded) console.log(dim('The new MCP servers load when its session next starts (or now with --restart).'));
+      } else attached = (await api('GET', `/agents/${id}`)).attached;
+      const has = attached ?? { skills: [], servers: [] };
+      if (!has.skills?.length && !has.servers?.length) return console.log(dim('None of its own: it has what Claude Code has in its folder (agentmgr mcp <agent>).'));
+      for (const sk of has.skills ?? []) console.log(`skill  ${bold(sk.name)}  ${dim(`${sk.description ?? ''} · ${sk.source ?? ''}`)}`);
+      for (const sv of has.servers ?? []) console.log(`mcp    ${bold(sv.name)}  ${dim(sv.target ?? '')}`);
+    });
+
+  const big = program.command('big').description('Big tasks: one large piece of work in a project, planned into a graph of tasks that many agents do at once on one shared branch');
+  const BIG_ST = { waiting: dim('waiting'), running: green('running'), merged: green('merged'), failed: red('failed'), split: dim('split'), cancelled: dim('cancelled') };
+  const printBig = (b, { tasks = false } = {}) => {
+    console.log(`${bold(b.id)}  ${b.title}  ${dim(`[${b.status}]`)}`);
+    console.log(dim(`    ${b.project}  ${b.branch}  ${b.progress.merged}/${b.progress.total} merged  up to ${b.parallel} at once${b.check ? `  check: ${b.check}` : ''}${b.pr?.url ? `  ${b.pr.url}` : ''}${b.error ? `  ${b.error}` : ''}`));
+    if (!tasks) return;
+    for (const t of b.tasks) {
+      if (t.status === 'split') continue;
+      console.log(`    ${(BIG_ST[t.status] ?? t.status).padEnd(18)} ${bold(t.id)} ${t.title.split('\n')[0].slice(0, 90)}${t.dependsOn.length ? dim(`  after ${t.dependsOn.join(', ')}`) : ''}${t.agentName ? dim(`  ${t.agentName}`) : ''}${t.note ? dim(`  ${t.note}`) : ''}`);
+    }
+  };
+  big
+    .command('add')
+    .description('Plan a big task into a graph of tasks and start agents on them')
+    .argument('<request>', 'what to build or change')
+    .requiredOption('-p, --project <shortcut>', 'the project (agentmgr project ls)')
+    .option('--parallel <n>', 'agents at once (1-12)', '4')
+    .option('--check <command>', 'run in each task\'s worktree before it lands on the shared branch (e.g. "npm test")')
+    .option('--review', 'show the plan first; start it with: agentmgr big approve <id>')
+    .option('--priority <p>', '0-3 (P0 highest)', '2')
+    .option('--skill <path>', "a skill every task's agent gets: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
+    .option('--mcp <config>', "MCP servers every task's agent gets: a JSON file like .mcp.json, or its JSON; repeat for more", collect)
+    .action(async (text, opts) => {
+      await daemon();
+      printBig(await api('POST', '/big', { text, project: opts.project, parallel: Number(opts.parallel), check: opts.check ?? '', review: Boolean(opts.review), priority: Number(opts.priority), ...extrasOf(opts) }));
+      console.log(dim('    planning; see it with: agentmgr big show <id>'));
+    });
+  big
+    .command('ls')
+    .description('Big tasks and how far each is')
+    .action(async () => {
+      await daemon();
+      const list = await api('GET', '/big');
+      if (!list.length) return console.log(dim('No big tasks yet. Add one: agentmgr big add "request" -p <project>'));
+      list.forEach((b) => printBig(b));
+    });
+  big
+    .command('show')
+    .description("A big task's graph: each task, what it waits for, and where it stands")
+    .argument('<id>')
+    .option('--markdown', 'as Markdown')
+    .action(async (id, opts) => {
+      await daemon();
+      if (opts.markdown) return console.log((await api('GET', `/big/${id}/summary`)).markdown);
+      const b = (await api('GET', '/big')).find((x) => x.id === id);
+      if (!b) throw new Error(`No big task "${id}"`);
+      printBig(b, { tasks: true });
+      if (b.status === 'review') console.log(dim(`\n    Start it with: agentmgr big approve ${id} [--skip <task,task>]`));
+    });
+  big
+    .command('approve')
+    .description('Start a big task whose plan you reviewed')
+    .argument('<id>')
+    .option('--skip <tasks>', 'comma-separated task ids to leave out')
+    .action(async (id, opts) => {
+      await daemon();
+      printBig(await api('POST', `/big/${id}/approve`, { skip: opts.skip ? opts.skip.split(',') : [] }), { tasks: true });
+    });
+  for (const [name, desc] of [
+    ['split', 'Split one task into smaller ones (its agent stops)'],
+    ['retry', 'Try a failed task again'],
+  ]) {
+    big
+      .command(name)
+      .description(desc)
+      .argument('<id>')
+      .argument('<task>')
+      .action(async (id, task) => {
+        await daemon();
+        printBig(await api('POST', `/big/${id}/tasks/${encodeURIComponent(task)}/${name}`), { tasks: true });
+      });
+  }
+  big
+    .command('pr')
+    .description("Push the shared branch and open its pull request")
+    .argument('<id>')
+    .option('--draft', 'as a draft')
+    .action(async (id, opts) => {
+      await daemon();
+      const r = await api('POST', `/big/${id}/pr`, { draft: Boolean(opts.draft) });
+      console.log(`${green('✓')} ${r.url ?? 'opened'}`);
+    });
+  for (const [name, desc, method, route] of [
+    ['replan', 'Plan a big task again', 'POST', 'replan'],
+    ['stop', 'Stop a big task: no new agents (those working go on)', 'POST', 'stop'],
+    ['rm', 'Remove a stopped or finished big task (its branch is kept)', 'DELETE', ''],
+  ]) {
+    big
+      .command(name)
+      .description(desc)
+      .argument('<id>')
+      .action(async (id) => {
+        await daemon();
+        const r = await api(method, `/big/${id}${route ? `/${route}` : ''}`);
+        if (r.progress) printBig(r);
+        else console.log(`${green('✓')} removed`);
+      });
+  }
+
   const bl = program.command('backlog').description('Work orders that agents pick up one by one, per project, until done');
   const ST = { queued: dim('queued'), active: green('active'), review: yellow('review'), blocked: red('blocked'), done: dim('done'), cancelled: dim('cancelled') };
   const printBacklog = (v, { all = false } = {}) => {
@@ -3817,11 +3954,14 @@ export async function main(argv) {
     .option('-p, --priority <P0-P3>', 'P0 urgent, P1 high, P2 normal, P3 low', '2')
     .option('--plan', 'plan with Claude while the repo clones')
     .option('-m, --model <model>', 'claude model')
+    .option('--skill <path>', "a skill for its agent: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
+    .option('--mcp <config>', 'MCP servers for its agent: a JSON file like .mcp.json, or its JSON; repeat for more', collect)
     .action(async (items, opts) => {
       if (opts.file) items = [...items, ...readIntentsFile(opts.file)];
       if (!items.length) throw new Error('Give at least one item, or --file');
       await daemon();
-      const added = await api('POST', '/backlog', { items, ...opts, priority: opts.priority });
+      const { skill, mcp, ...rest } = opts;
+      const added = await api('POST', '/backlog', { items, ...rest, ...extrasOf(opts), priority: opts.priority });
       for (const it of added) console.log(`${green('+')} ${it.id}  P${it.priority}  ${it.title}`);
       printBacklog(await api('GET', '/backlog'));
     });

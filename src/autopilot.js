@@ -56,7 +56,7 @@ export class Autopilot {
   async tick() {
     if (held()) return;
     for (const it of this.backlog.items()) {
-      if (it.status !== 'review' || this.working.has(it.id)) continue;
+      if (it.status !== 'review' || it.owner || this.working.has(it.id)) continue;
       this.working.add(it.id);
       try {
         await this.step(it);

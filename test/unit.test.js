@@ -12267,3 +12267,143 @@ test('sandbox for checks: settings checked, packages from the project, routed by
   assert.equal(calls[0][2], path.join(tmp, 'setup'));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test('big tasks: the graph (owned files, waits, cycles, splits) and landing on the shared branch (conflicts and checks go back to the agent)', async () => {
+  const { BigTasks, overlaps, findCycle, tasksFrom, serialize, replaceTask, readyTasks, planPrompt, taskPrompt } = await import('../src/bigtasks.js');
+  assert.ok(overlaps(['src/api/'], ['src/api/routes.js']));
+  assert.ok(overlaps(['src/api/**'], ['src/api']));
+  assert.ok(!overlaps(['src/api/'], ['src/apix/']));
+  assert.ok(!overlaps([], ['src/']), 'owning nothing named overlaps nothing');
+
+  // From a reply: unknown dependencies dropped, absolute and parent paths refused, a circle refused.
+  const t = tasksFrom({ tasks: [{ id: 'A', title: 'Contract', owns: ['api/', '/etc/x', '../up'], provides: 'GET /items' }, { id: 'B', title: 'Web', owns: ['web/'], dependsOn: ['A', 'zz'] }, { id: 'C', title: 'Styles', owns: ['web/a.css'] }, { id: 'D', title: '' }] });
+  assert.deepEqual(t.map((x) => [x.id, x.owns, x.dependsOn]), [['a', ['api/'], []], ['b', ['web/'], ['a']], ['c', ['web/a.css'], []]]);
+  assert.throws(() => tasksFrom({ tasks: [{ id: 'x', title: 'X', dependsOn: ['y'] }, { id: 'y', title: 'Y', dependsOn: ['x'] }] }), /circle \(x → y → x\)|circle \(y → x → y\)/);
+  assert.deepEqual(findCycle([{ id: 'a', dependsOn: [] }]), null);
+  // The same files: the later one waits; not when one already waits for the other.
+  assert.deepEqual(serialize(t), [['c', 'b']]);
+  assert.deepEqual(serialize(t), []);
+  // A split: the parts take its dependencies, and what needed it needs them all.
+  const all = t.map((x) => ({ ...x, status: 'waiting' }));
+  replaceTask(all, 'b', [{ id: 'b.1', dependsOn: [], status: 'waiting' }, { id: 'b.2', dependsOn: ['b.1'], status: 'waiting' }]);
+  assert.deepEqual([all.find((x) => x.id === 'b').status, all.find((x) => x.id === 'b.1').dependsOn, all.find((x) => x.id === 'b.2').dependsOn, all.find((x) => x.id === 'c').dependsOn], ['split', ['a'], ['b.1'], ['b.1', 'b.2']]);
+  assert.deepEqual(readyTasks(all).map((x) => x.id), ['a']);
+  all[0].status = 'merged';
+  assert.deepEqual(readyTasks(all).map((x) => x.id), ['b.1']);
+  assert.match(planPrompt({ text: 'Ship it', project: 'shop', files: ['src/a.js'] }), /First the contracts[\s\S]*<request project="shop">\nShip it\n<\/request>\n<files>\nsrc\/a\.js/);
+  const tp = taskPrompt({ title: 'Ship it', text: 'Ship it', branch: 'big/x' }, { title: 'Web', owns: ['web/'], provides: '' }, [{ title: 'Contract', provides: 'GET /items', delivered: ['the route'] }]);
+  assert.match(tp, /^\[Big task: Ship it\] Web\n[\s\S]*You own: web\/\.[\s\S]*- Contract\n  provides: GET \/items\n  delivered: the route[\s\S]*Do not push/);
+
+  // Landing, in a real repository: two agents changed the same line.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'big-'));
+  const g = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' }).trim();
+  const repo = path.join(tmp, 'repo');
+  fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'f.txt'), 'base\n');
+  g(repo, 'add', '-A');
+  g(repo, 'commit', '-qm', 'base');
+  g(repo, 'branch', 'big/x');
+  const agents = {};
+  const tree = (name, file, text, commit = true) => {
+    const wd = path.join(tmp, name);
+    g(repo, 'worktree', 'add', '-q', '-b', `agent/${name}`, wd, 'big/x');
+    g(wd, 'config', 'user.email', 't@t');
+    g(wd, 'config', 'user.name', 't');
+    fs.writeFileSync(path.join(wd, file), text);
+    if (commit) g(wd, 'add', '-A'), g(wd, 'commit', '-qm', name);
+    agents[name] = { id: name, workdir: wd, branch: `agent/${name}` };
+  };
+  tree('a', 'f.txt', 'A\n');
+  tree('b', 'f.txt', 'B\n');
+  tree('c', 'c.txt', 'C\n', false);
+  const reopened = [];
+  const items = Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { id: n, status: 'review', agentId: n }]));
+  const { EventEmitter } = await import('node:events');
+  const backlog = Object.assign(new EventEmitter(), { data: { items }, reopen: (id, { note }) => reopened.push([id, note]), accept: (id) => (items[id].status = 'done') });
+  const review = { commit: async (id, { message }) => (g(agents[id].workdir, 'add', '-A'), g(agents[id].workdir, 'commit', '-qm', message)) };
+  const bigs = new BigTasks({ manager: {}, store: { data: {}, save() {}, get: (id) => agents[id] }, backlog, review, config: { bigTasks: { autoSplit: false } }, log: () => {} });
+  try {
+    const bt = { id: 'x', title: 'Ship', text: 'Ship', source: repo, branch: 'big/x', check: null, tasks: [] };
+    const task = (id) => ({ id, title: `Task ${id}`, kind: 'task', status: 'running', itemId: id, attempts: 0, depth: 2 });
+    const [ta, tb, tc] = ['a', 'b', 'c'].map(task);
+    bt.tasks.push(ta, tb, tc);
+    await bigs.land(bt, ta, items.a);
+    assert.equal(ta.status, 'merged');
+    assert.equal(g(repo, 'rev-parse', 'big/x'), g(agents.a.workdir, 'rev-parse', 'HEAD'));
+    assert.equal(items.a.status, 'done');
+    // b conflicts with what a landed: back to its agent, the merge undone in its worktree; the shared branch stays.
+    await bigs.land(bt, tb, items.b);
+    assert.equal(tb.status, 'running');
+    assert.match(reopened[0][1], /conflicts with the shared branch big\/x.*\(f\.txt\)\. Merge it into yours \(git merge big\/x\)/);
+    assert.equal(g(agents.b.workdir, 'status', '--porcelain'), '');
+    assert.equal(g(repo, 'rev-parse', 'big/x'), g(agents.a.workdir, 'rev-parse', 'HEAD'));
+    // Twice more, and it can't be split again (two levels down): it fails and waits for you.
+    await bigs.land(bt, tb, items.b);
+    await bigs.land(bt, tb, items.b);
+    assert.deepEqual([tb.status, reopened.length], ['failed', 2]);
+    assert.match(tb.note, /conflicts with the shared branch: f\.txt \(3 times\)/);
+    // c left its work uncommitted and its check fails: committed, then back to it with the output.
+    bt.check = 'test -f ok.txt || { echo "ok.txt is missing"; exit 1; }';
+    await bigs.land(bt, tc, items.c);
+    assert.equal(g(agents.c.workdir, 'log', '-1', '--format=%s'), 'Merge big/x into agent/c');
+    assert.match(reopened.at(-1)[1], /the check `test -f ok\.txt[^`]*` fails:\n\nok\.txt is missing/);
+    fs.writeFileSync(path.join(agents.c.workdir, 'ok.txt'), 'ok\n');
+    await bigs.land(bt, tc, items.c);
+    assert.equal(tc.status, 'merged');
+    assert.deepEqual(g(repo, 'ls-tree', '-r', '--name-only', 'big/x').split('\n').sort(), ['c.txt', 'f.txt', 'ok.txt']);
+    assert.equal(g(repo, 'rev-list', '--count', 'main'), '1', 'main is untouched');
+  } finally {
+    bigs.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('skills shared by others: a SKILL.md, a skill folder or a folder of them; MCP configs checked; a review follows them', async () => {
+  const { skillsAt, serversFrom, readAttach, skillText, frontMatter } = await import('../src/attach.js');
+  const sr = await import('../src/selfreview.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-'));
+  try {
+    const mk = (rel, text) => (fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true }), fs.writeFileSync(path.join(tmp, rel), text));
+    mk('team/perf-review/SKILL.md', '---\nname: perf-review\ndescription: "How we write reviews"\n---\nLead with impact.\n');
+    mk('team/perf-review/example.md', 'An example review.\n');
+    mk('team/perf-review/run.sh', 'echo hi\n');
+    mk('team/nested/deeper/okr/SKILL.md', '---\nname: okr\ndescription: OKR wording\n---\nUse OKRs.\n');
+    mk('team/node_modules/x/SKILL.md', '---\nname: hidden\n---\n');
+    mk('loose/Tone Guide.md', '# Tone\n\nShort sentences.\n');
+    assert.deepEqual(frontMatter('---\nname: a\ndescription: b\n---\nx'), { name: 'a', description: 'b' });
+    assert.deepEqual(skillsAt(path.join(tmp, 'team')).map((s) => s.name).sort(), ['okr', 'perf-review'], 'a folder of skills, not inside node_modules');
+    assert.deepEqual(skillsAt(path.join(tmp, 'team/perf-review/SKILL.md')).map((s) => [s.name, s.description, Boolean(s.dir)]), [['perf-review', 'How we write reviews', true]]);
+    assert.deepEqual(skillsAt(path.join(tmp, 'loose/Tone Guide.md')).map((s) => [s.name, s.description, Boolean(s.file)]), [['tone-guide', 'Tone', true]]);
+    assert.throws(() => skillsAt(path.join(tmp, 'loose')), /No SKILL\.md in/);
+    assert.throws(() => skillsAt('https://github.com/acme/skills'), /on this computer/);
+    assert.throws(() => skillsAt(path.join(tmp, 'team/perf-review/run.sh')), /a skill is a SKILL\.md/);
+    // MCP: a file or the JSON itself; a bare map of servers too; each needs a command or a url.
+    mk('mcp.json', JSON.stringify({ mcpServers: { jira: { type: 'http', url: 'https://mcp.example.com' } } }));
+    assert.deepEqual(Object.keys(serversFrom(path.join(tmp, 'mcp.json'))), ['jira']);
+    assert.deepEqual(Object.keys(serversFrom('{"wiki": {"command": "wiki-mcp"}}')), ['wiki']);
+    assert.throws(() => serversFrom('{"mcpServers": {"x y": {"command": "a"}}}'), /letters, digits/);
+    assert.throws(() => serversFrom('{nope'), /isn't JSON/);
+    assert.throws(() => readAttach({ mcp: '{"w": {"command": "w"}}' }, 'codex'), /Claude Code agents only/);
+    assert.equal(readAttach({ skills: `${path.join(tmp, 'team/perf-review')}\n${path.join(tmp, 'loose/Tone Guide.md')}` }, 'codex').skills.length, 2, 'skills work for any engine');
+    // As text for a report: SKILL.md first, then its other text files; scripts left out; capped.
+    const text = skillText([path.join(tmp, 'team/perf-review')]);
+    assert.match(text, /^<skill name="perf-review" file="SKILL\.md">\n---[\s\S]*Lead with impact\.[\s\S]*<skill name="perf-review" file="example\.md">\nAn example review\./);
+    assert.ok(!text.includes('echo hi'));
+    assert.ok(skillText([path.join(tmp, 'team')], 50).length < 200);
+
+    // The performance review: skills in its settings, checked when saved, followed by the draft.
+    assert.throws(() => sr.cleanSettings({ skills: path.join(tmp, 'missing') }), /No skill at/);
+    const s = sr.settingsOf({ selfReview: sr.cleanSettings({ skills: path.join(tmp, 'team/perf-review') }) });
+    assert.deepEqual(s.skills, [path.join(tmp, 'team/perf-review')]);
+    assert.deepEqual(sr.cleanSettings({ skills: 'none' }, s).skills, []);
+    const p = sr.periodOf('2026-Q4');
+    const j = sr.joinFacts([{ machine: 'm', repos: [], prs: [], app: {} }], p);
+    const prompt = sr.draftPrompt(j, s);
+    assert.match(prompt, /- Follow the skills under <shared_skills>/);
+    assert.match(prompt, /<shared_skills>\n<skill name="perf-review" file="SKILL\.md">[\s\S]*Lead with impact\.[\s\S]*<\/shared_skills>/);
+    assert.ok(!sr.draftPrompt(j, sr.settingsOf({})).includes('<shared_skills>'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

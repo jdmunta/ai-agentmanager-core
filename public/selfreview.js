@@ -17,6 +17,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     form.values.value = s.values;
     form.scale.value = s.scale;
     form.areas.value = s.areas ?? view.defaultAreas;
+    form.skills.value = (s.skills ?? []).join('\n');
     form.emails.value = s.emails.join(', ');
     form.githubUsers.value = s.githubUsers.join(', ');
     form.folders.value = s.folders.join('\n');
@@ -112,7 +113,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     e.preventDefault();
     $('#sr-form-error').hidden = true;
     try {
-      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, areas: form.areas.value, emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
+      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, areas: form.areas.value, skills: form.skills.value || 'none', emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
       showInputs();
       $('#sr-inputs').open = false;
       toast('Saved your inputs');
