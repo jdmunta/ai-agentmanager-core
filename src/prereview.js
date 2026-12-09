@@ -13,6 +13,11 @@
 //
 // A finding blocks when it is a blocker or major; minor ones and nits are passed on but don't
 // hold the pull request. Config: "preReview": { "enabled", "rounds", "critics", "models", "openPr" }.
+//
+// The critics also say what the change does, use case by use case. When most of them find more
+// than one that could be reviewed, shipped and reverted on its own, it is a warning, not a finding:
+// the agent isn't asked to change anything, but the person is shown the use cases and how to split
+// them (Split into a stack, or a pull request each), and the pull request's description says so.
 
 import { parseDiff } from '../public/review.js';
 import { parseJsonReply, readSpecDoc, walkthroughHunks } from './brief.js';
@@ -21,6 +26,7 @@ import { DEFAULT_ENGINE, ENGINES, installed } from './engines/index.js';
 export const PREREVIEW_DEFAULTS = { enabled: true, rounds: 4, critics: 2, openPr: true };
 export const MAX_ROUNDS = 5;
 export const MAX_CRITICS = 3;
+export const MAX_USECASES = 6;
 export const SEVERITIES = ['blocker', 'major', 'minor', 'nit'];
 const BLOCKING = new Set(['blocker', 'major']);
 /**
@@ -69,7 +75,8 @@ export function criticPrompt({ intent, briefMarkdown, specDoc, hunks, cut, round
     '{"verdict": "approve|changes", "summary": "<one or two sentences>",',
     ' "findings": [{"severity": "blocker|major|minor|nit", "hunk": "H3", "line": "<the changed line it is on, copied, or empty>", "title": "<the defect in a few words>", "why": "<the input or sequence that goes wrong, and what happens then>", "fix": "<what to change>"}],',
     ' "missing": ["<something the task or spec asks for that the change does not do>"],',
-    ' "earlier": [{"id": "R1-2", "status": "resolved|open", "note": "<if open: what is still wrong>"}]}',
+    ' "earlier": [{"id": "R1-2", "status": "resolved|open", "note": "<if open: what is still wrong>"}],',
+    ' "usecases": [{"title": "<one use case or scenario the change delivers, in a few words>", "files": ["<path>"]}]}',
     '',
     'What to look for, in the changed lines and what they affect:',
     '- wrong results: logic errors, off-by-one, wrong operator or condition, wrong variable, a case the code forgets (empty, null, zero, negative, very large, duplicate, unicode, concurrent)',
@@ -84,6 +91,7 @@ export function criticPrompt({ intent, briefMarkdown, specDoc, hunks, cut, round
     '- Every finding needs evidence from the diff: name the input or sequence in "why". If it depends on code you cannot see, say so and rate it minor at most.',
     '- One finding per defect; at most 12, the most serious first. No general advice.',
     '- "earlier": one entry for every finding in EARLIER FINDINGS. "resolved" when the diff now fixes it, or the agent\'s reply in the brief shows it was not a defect; else "open". Do not list an earlier finding again under "findings".',
+    '- "usecases": the separate use cases, scenarios or features this change delivers, each with the files that are for it. A use case\'s tests, docs and the groundwork only it needs belong to it. List more than one only when each could be reviewed, shipped and reverted on its own (a fix and an unrelated feature, two features, a refactor nothing here needs); steps of one feature are one use case. Most changes are one.',
     '- verdict "approve" only when you have no blocker or major finding, nothing missing, and no earlier blocker or major finding still open.',
     cut ? '- The diff was too long to send whole: review what is here, and say in "summary" that you saw part of it.' : null,
     '',
@@ -137,8 +145,40 @@ export function normalizeCritique(reply, hunks = []) {
     const id = clip(e?.id, 20);
     if (id) earlier[id] = { status: e.status === 'open' ? 'open' : 'resolved', note: clip(e.note, 400) };
   }
+  const files = new Set(hunks.map((h) => h.file));
+  const usecases = (Array.isArray(reply.usecases) ? reply.usecases : [])
+    .map((u) => ({ title: clip(u?.title, 120), files: [...new Set((Array.isArray(u?.files) ? u.files : []).map((f) => clip(f, 300)).filter((f) => files.has(f)))].slice(0, 30) }))
+    .filter((u) => u.title)
+    .slice(0, MAX_USECASES);
   const verdict = reply.verdict === 'approve' && !findings.some((f) => BLOCKING.has(f.severity)) ? 'approve' : 'changes';
-  return { verdict, summary: clip(reply.summary, 400), findings, earlier };
+  return { verdict, summary: clip(reply.summary, 400), findings, earlier, usecases };
+}
+
+/**
+ * More than one use case in one change, from a round's replies: when at least half the critics
+ * that answered list two or more, the fullest of their lists, with who found them. Else null.
+ */
+export function scopeOf(replies = [], round = 1) {
+  const ok = replies.filter((r) => !r.error);
+  const many = ok.filter((r) => (r.usecases ?? []).length > 1);
+  if (!many.length || many.length * 2 < ok.length) return null;
+  const best = many.reduce((a, b) => (b.usecases.length > a.usecases.length ? b : a));
+  return { usecases: best.usecases, by: many.map((r) => r.by), round };
+}
+
+/** The warning and what to do about it, for the pull request's description. */
+export function scopeNote(scope) {
+  if (!(scope?.usecases?.length > 1)) return '';
+  const n = scope.usecases.length;
+  return [
+    `### ⚠ ${n} use cases in one pull request`,
+    '',
+    `The review found ${n} changes here that could each be reviewed, shipped and reverted on their own:`,
+    '',
+    ...scope.usecases.map((u) => `- ${u.title}${u.files.length ? ` (${u.files.slice(0, 4).map((f) => `\`${f}\``).join(', ')}${u.files.length > 4 ? `, ${u.files.length - 4} more` : ''})` : ''}`),
+    '',
+    'Suggestion: split it, one pull request per use case, so each is read on its own and one can wait or be reverted without the others.',
+  ].join('\n');
 }
 
 const words = (s) => new Set(String(s).toLowerCase().match(/[a-z0-9_]{3,}/g) ?? []);
@@ -387,7 +427,7 @@ export class PreReview {
     const findings = mergeRound(replies, prev.findings ?? [], n);
     const hold = blocking(findings);
     const rounds = [...(prev.rounds ?? []), { n, at: now(), cut, critics: replies.map((r) => ({ by: r.by, verdict: r.verdict ?? null, summary: r.summary ?? '', error: r.error ?? null })), raised: findings.filter((f) => f.round === n).length, open: hold.length }];
-    const state = { ...cur.preReview, round: n, max, findings, rounds, error: null };
+    const state = { ...cur.preReview, round: n, max, findings, rounds, scope: scopeOf(replies, n), error: null };
     if (!hold.length) return this.end(id, { ...state, status: 'approved', endedAt: now() });
     if (n >= max) return this.end(id, { ...state, status: 'stalled', endedAt: now() });
     this.send(id, state);
@@ -424,7 +464,7 @@ export class PreReview {
     const st = agent.preReview;
     if (!st || ACTIVE.has(st.status)) throw err(409, 'The review is still under way');
     try {
-      const r = await this.ship(agent.id, { body: prNote(st) });
+      const r = await this.ship(agent.id, { body: [scopeNote(st.scope), prNote(st)].filter(Boolean).join('\n\n') });
       const cur = m.store.get(agent.id);
       if (cur?.preReview) m.patch(agent.id, { preReview: { ...cur.preReview, pr: r.url ?? null, prError: null, status: cur.preReview.status === 'stalled' ? 'opened' : cur.preReview.status } });
       return m.view(m.store.get(agent.id));

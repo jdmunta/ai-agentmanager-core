@@ -7136,6 +7136,69 @@ test('review rounds: settings, a critic\'s reply made safe, findings merged acro
   assert.deepEqual(pre.change({ enabled: 'on', rounds: 5, critics: 1, openPr: false }), { enabled: true, rounds: 5, critics: 1, openPr: false });
 });
 
+test('review rounds: more than one use case in one change is a warning, with how to split it', async () => {
+  const { normalizeCritique, scopeOf, scopeNote, criticPrompt, prNote, PreReview } = await import('../src/prereview.js');
+  const { stackPrompt } = await import('../src/stack.js');
+  const { ENGINES } = await import('../src/engines/index.js');
+  const hunks = [{ id: 'H1', file: 'src/login.js', head: '@@', text: '+a' }, { id: 'H2', file: 'src/export.js', head: '@@', text: '+b' }];
+  // The critic is asked for the use cases, and only to list more than one when each stands on its own.
+  assert.match(criticPrompt({ hunks, round: 1, max: 4 }), /"usecases": \[\{"title"[\s\S]*reviewed, shipped and reverted on its own[\s\S]*Most changes are one\./);
+  // A reply's use cases: titles cut, files only those changed, empty ones dropped, 6 at most.
+  const n = normalizeCritique({ verdict: 'approve', findings: [], usecases: [{ title: ' Fix the login timeout ', files: ['src/login.js', 'src/elsewhere.js', 'src/login.js'] }, { title: '' }, null, ...Array.from({ length: 8 }, (_, i) => ({ title: `u${i}`, files: 'src/export.js' }))] }, hunks);
+  assert.deepEqual(n.usecases[0], { title: 'Fix the login timeout', files: ['src/login.js'] });
+  assert.deepEqual([n.usecases.length, n.usecases[1]], [6, { title: 'u0', files: [] }]);
+  assert.deepEqual(normalizeCritique({ verdict: 'approve' }, hunks).usecases, []);
+  assert.equal(n.verdict, 'approve', 'several use cases do not hold the pull request');
+  // Warned when at least half the critics that answered find more than one; the fullest list is kept.
+  const two = { by: 'A', usecases: [{ title: 'Fix the login timeout', files: ['src/login.js'] }, { title: 'Export to CSV', files: ['src/export.js'] }] };
+  const three = { by: 'B', usecases: [...two.usecases, { title: 'Rename config keys', files: [] }] };
+  const one = { by: 'C', usecases: [{ title: 'Login', files: [] }] };
+  assert.equal(scopeOf([one, { ...one, by: 'D' }]), null);
+  assert.equal(scopeOf([two, one, { ...one, by: 'D' }]), null, 'one critic of three is not enough');
+  assert.deepEqual(scopeOf([two, three, one], 2), { usecases: three.usecases, by: ['A', 'B'], round: 2 });
+  assert.deepEqual(scopeOf([two, { by: 'E', error: 'x' }]).by, ['A'], 'a critic that failed does not count');
+  assert.equal(scopeOf([]), null);
+  // The pull request's description: the warning, the use cases with their files, the suggestion.
+  assert.equal(scopeNote(null), '');
+  assert.equal(scopeNote({ usecases: [one.usecases[0]] }), '');
+  const note = scopeNote({ usecases: [{ title: 'Fix the login timeout', files: ['a', 'b', 'c', 'd', 'e', 'f'] }, { title: 'Export to CSV', files: [] }] });
+  assert.equal(note, '### ⚠ 2 use cases in one pull request\n\nThe review found 2 changes here that could each be reviewed, shipped and reverted on their own:\n\n- Fix the login timeout (`a`, `b`, `c`, `d`, 2 more)\n- Export to CSV\n\nSuggestion: split it, one pull request per use case, so each is read on its own and one can wait or be reverted without the others.');
+  // Splitting into a stack follows them.
+  const sp = stackPrompt({ intent: 'x', files: [], diff: 'd', usecases: two.usecases });
+  assert.match(sp, /found these separate use cases[\s\S]*<usecases>\n1\. Fix the login timeout: src\/login\.js\n2\. Export to CSV: src\/export\.js\n<\/usecases>/);
+  assert.doesNotMatch(stackPrompt({ intent: 'x', files: [], diff: 'd', usecases: [one.usecases[0]] }), /<usecases>/);
+
+  // A round: both critics approve and find two use cases. Nothing is sent to the agent; the pull request opens with the warning first.
+  const agent = { id: 'u1', kind: 'task', workdir: '/w', intent: 'Fix the login timeout', brief: { status: 'done', updatedAt: 't1' }, preReview: { status: 'reviewing', round: 0, max: 4, findings: [], rounds: [] } };
+  const told = [];
+  const bodies = [];
+  const live = {
+    store: { list: () => [], get: () => agent },
+    mustGet: () => agent,
+    patch: (id, p) => Object.assign(agent, p),
+    view: (x) => x,
+    writerFor: () => ({ engine: ENGINES.claude, model: undefined }),
+    changesSource: async () => ({ diff: 'diff --git a/src/login.js b/src/login.js\n--- a/src/login.js\n+++ b/src/login.js\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/src/export.js b/src/export.js\n--- a/src/export.js\n+++ b/src/export.js\n@@ -1 +1 @@\n-c\n+d\n' }),
+    explainContext: async () => ({ briefMarkdown: 'Status: done' }),
+    oneShot: async () => JSON.stringify({ verdict: 'approve', findings: [], usecases: two.usecases }),
+    tell: (...a) => told.push(a),
+    judge: { enabled: false },
+    summarize: async () => {},
+  };
+  const config = { claudeBin: process.execPath, scorecard: { auto: false }, engines: Object.fromEntries(Object.keys(ENGINES).filter((id) => id !== 'claude').map((id) => [id, { bin: '/nope/engine' }])) };
+  const pre = new PreReview({ manager: live, config, ship: async (_id, { body }) => (bodies.push(body), { url: 'https://example.com/pull/7' }) });
+  await pre.round(agent.id);
+  assert.deepEqual([agent.preReview.status, agent.preReview.pr, told.length], ['approved', 'https://example.com/pull/7', 0]);
+  assert.deepEqual([agent.preReview.scope.usecases.map((u) => u.title), agent.preReview.scope.by.length, agent.preReview.scope.round], [['Fix the login timeout', 'Export to CSV'], 2, 1]);
+  assert.ok(bodies[0].startsWith('### ⚠ 2 use cases in one pull request\n'));
+  assert.ok(bodies[0].endsWith(prNote(agent.preReview)), 'then how the review went');
+  // One use case: no warning, and the description is as before.
+  live.oneShot = async () => JSON.stringify({ verdict: 'approve', findings: [], usecases: one.usecases });
+  agent.preReview = { status: 'reviewing', round: 0, max: 4, findings: [], rounds: [] };
+  await pre.round(agent.id);
+  assert.deepEqual([agent.preReview.scope, bodies[1]], [null, prNote(agent.preReview)]);
+});
+
 test('quality: what followed a merged pull request, its verdict, and the totals by period', async () => {
   const { followUps, commitChecks, verdictOf, totals, aggregate, qualityMarkdown, qualitySettings, looksLikeFix } = await import('../src/quality.js');
   const s = qualitySettings({});

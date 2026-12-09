@@ -713,9 +713,20 @@ function roundsBox(a) {
     ['reviewing', 'fixing'].includes(r.status) ? '<button class="small ghost" data-act="rounds-stop" title="No more rounds for this work">Stop</button>' : '<button class="small ghost" data-act="rounds-start" title="Review the changes again, from round one">Review again</button>',
   ].join('');
   return `<div class="explain rounds"><p>${state}</p>
+    ${scopeWarning(r.scope)}
     ${r.findings?.length ? `<ul class="checks">${r.findings.map(finding).join('')}</ul>` : ''}
     ${rounds ? `<p class="hint">Reviewed before a pull request. ${rounds}.</p>` : '<p class="hint">Reviewed before a pull request, by other models.</p>'}
     <div class="need-actions">${actions}</div></div>`;
+}
+
+/** More than one use case in one change (prereview.js scopeOf): a warning, with how to split it. */
+function scopeWarning(scope) {
+  const u = scope?.usecases ?? [];
+  if (u.length < 2) return '';
+  return `<div class="scope-warn" role="note"><p><b>⚠ ${u.length} use cases in one change.</b> Each could be reviewed, shipped and reverted on its own:</p>
+    <ul>${u.map((x) => `<li>${esc(x.title)}${x.files.length ? ` <span class="hint">${x.files.slice(0, 3).map((f) => `<code>${esc(f)}</code>`).join(' ')}${x.files.length > 3 ? ` +${x.files.length - 3}` : ''}</span>` : ''}</li>`).join('')}</ul>
+    <p class="hint">Suggestion: a pull request per use case. <b>Split into a stack…</b> in Review changes splits it by these.${scope.by?.length ? ` Found by ${esc(scope.by.join(', '))}.` : ''}</p>
+    <div class="need-actions"><button class="small" data-act="changes" title="Review changes, where Split into a stack… splits it by these use cases">Split it…</button></div></div>`;
 }
 
 const REVIEW_VERDICT = { complete: '✓ Complete', partial: '≈ Partly done', not_done: '✗ Not done' };

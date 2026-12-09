@@ -11,7 +11,9 @@ export function stackHtml(a, { esc, openPr = null, files = 0, hasRemote = true, 
   if (!s) {
     if (files < 2) return '';
     const why = !hasRemote ? 'No origin remote' : uncommitted ? 'Commit first' : '';
-    return `<section class="rv-stack"><div class="rv-row"><span class="hint"><b>Stack:</b> a big change reads sooner as a few small pull requests, each on the one below.</span><span class="spacer"></span>
+    const u = a.preReview?.scope?.usecases ?? [];
+    const many = u.length > 1 ? `<p class="scope-warn">⚠ <b>${plural(u.length, 'use case')} in one change:</b> ${u.map((x) => esc(x.title)).join('; ')}. Split it so each is reviewed and can be reverted on its own: the plan follows these.</p>` : '';
+    return `<section class="rv-stack">${many}<div class="rv-row"><span class="hint"><b>Stack:</b> a big change reads sooner as a few small pull requests, each on the one below.</span><span class="spacer"></span>
       <button type="button" class="small" data-stk="plan" ${why || busy ? 'disabled' : ''} title="${esc(why || 'A model proposes the parts; you can move files, check each part, then open them')}">${ui.busy === 'plan' ? 'Planning…' : 'Split into a stack…'}</button></div></section>`;
   }
   const state = (url) => Object.values(a.prs ?? {}).find((p) => p.url === url)?.state ?? null;

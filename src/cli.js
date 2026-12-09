@@ -3212,6 +3212,12 @@ export async function main(argv) {
       console.log(`${bold(a.name)}  ${state[r.status] ?? r.status}${r.pr ? `  ${r.pr}` : ''}${r.prError ? `  ${red(`the pull request was not opened: ${r.prError}`)}` : ''}`);
       for (const rd of r.rounds ?? []) console.log(dim(`  round ${rd.n}: ${rd.critics.map((c) => `${c.by} ${c.error ? `failed (${c.error})` : c.verdict === 'approve' ? 'approves' : 'asks for changes'}`).join(' · ')} · ${rd.raised} new, ${rd.open} open`));
       for (const f of r.findings ?? []) console.log(`  ${f.status === 'open' ? (['blocker', 'major'].includes(f.severity) ? red('open') : yellow('open')) : green('done')}  ${f.id.padEnd(6)} ${f.severity.padEnd(7)} ${f.file ? `${f.file}: ` : ''}${f.title}`);
+      const u = r.scope?.usecases ?? [];
+      if (u.length > 1) {
+        console.log(yellow(`  ⚠ ${u.length} use cases in one change: each could be reviewed, shipped and reverted on its own`));
+        for (const x of u) console.log(`    - ${x.title}${x.files.length ? dim(`  ${x.files.slice(0, 3).join(', ')}${x.files.length > 3 ? ` +${x.files.length - 3}` : ''}`) : ''}`);
+        console.log(dim(`    split it, a pull request per use case: agentmgr stack ${a.id} --plan (it follows these)`));
+      }
     });
 
   program
