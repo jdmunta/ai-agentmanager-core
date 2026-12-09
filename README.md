@@ -840,7 +840,7 @@ A break the tests fail on is **Caught**. A break they still pass on is **Not not
 | Check | What it looks at | How often |
 |---|---|---|
 | App health | Each URL you give a project (its deployed app, a health endpoint): the status it should answer (200 unless you say) and in under 3 seconds. Down twice in a row is an incident; it is resolved when it answers again. | 5 minutes |
-| CI on the default branch | Each GitHub Actions workflow's latest completed run on the default branch. A cancelled run doesn't count. | 10 minutes |
+| CI on the default branch | Each GitHub Actions workflow's latest completed run on the default branch. A cancelled run doesn't count, and a run that failed only because GitHub never started some of its jobs (no runner took them) is "didn't finish", not failing. | 10 minutes |
 | Security alerts | Open Dependabot alerts: critical and high one by one, the rest together. A repository without them says so. | 6 hours |
 | Dependencies | `npm outdated`, in a project folder with `node_modules`. | Daily |
 | Stale pull requests | Open pull requests with no activity for 14 days, drafts left out. | Daily |
