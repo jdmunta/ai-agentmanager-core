@@ -269,7 +269,7 @@ const goalsUi = initGoals({ api, esc, toast, $, ago: (t) => ago(t), getProjects:
 const bigUi = initBigTasks({ api, esc, toast, $, getProjects: () => projectsState, rerender: () => renderBacklog() });
 initWorklog({ api, esc, toast, $ });
 initWeekly({ api, esc, toast, $, md: (t) => md(t) });
-initSelfReview({ api, esc, toast, $, md: (t) => md(t) });
+const selfReviewUi = initSelfReview({ api, esc, toast, $, md: (t) => md(t) });
 const understandUi = initUnderstand({ $, esc, api, toast: (m, ms) => toast(m, ms), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), agentOf: (id) => agents.get(id) });
 const readFirstUi = initReadFirst({ $, esc, md: (t) => md(t), ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)), projectOf: (a) => a.projectInfo?.name ?? null, api, toast: (m, ms) => toast(m, ms), understand: (id) => understandUi.open(id) });
 const glanceUi = initGlance({ $, esc, ago: (t) => ago(t), agents, openAgent: (id) => (showTab('agents'), select(id)), readFirst: () => readFirstUi.open(), api });
@@ -399,6 +399,7 @@ const todayUi = initToday({
   openChanges: (id) => (showTab('agents'), select(id), reviewUi.open(id)),
   openEval: (id) => (showTab('agents'), select(id), openDoc(id, 'eval')),
   openPlan: (tab) => planUi.open(tab),
+  openGrowth: () => selfReviewUi.openGaps(),
 });
 $('#today-btn').onclick = () => todayUi.open();
 // Designs: every agent's design doc, the ones waiting for your review first.

@@ -7513,6 +7513,23 @@ test('performance review: your inputs, your commits in a folder you add, a first
   assert.equal(fs.readFileSync(saved.file, 'utf8'), saved.markdown);
   assert.equal((await call('DELETE', `/self-review/draft?period=${year}`)).body.drafted, null);
   assert.deepEqual((await call('DELETE', '/self-review/others/office-laptop')).body.others, []);
+
+  // The next level: what the record can't see, as gaps; a reminder on one, in Today from three days before.
+  await call('PUT', '/self-review/settings', { nextLevel: 'Staff engineer', beyond: `blog: Queues, ${year}-03` });
+  const aimed = (await call('GET', `/self-review/report?period=${year}`)).body;
+  assert.equal(aimed.target, '"Staff engineer"');
+  assert.deepEqual(aimed.gaps.filter((g) => g.kind).map((g) => g.kind), ['initiative', 'talk', 'mentoring']);
+  const soon = new Date(Date.now() + 86_400_000).toLocaleDateString('en-CA');
+  const talk = aimed.gaps.find((g) => g.kind === 'talk');
+  const set = (await call('POST', '/self-review/reminders', { gap: talk.gap, action: talk.action, steps: talk.steps, due: soon })).body.reminders;
+  assert.equal(set.length, 1);
+  assert.equal((await call('POST', '/self-review/reminders', { action: 'x', due: 'later' })).status, 400);
+  const today = (await call('GET', '/today')).body;
+  assert.deepEqual(today.items.filter((i) => i.kind === 'growth').map((i) => [i.title, i.reminderId, i.steps]), [[talk.action, set[0].id, talk.steps]]);
+  assert.match(talk.steps[0], /^Offer a 15-minute demo of acme\/review-shop/, 'from your record: your main product');
+  assert.match((await call('GET', `/self-review/report?period=${year}`)).body.markdown, new RegExp(`### Reminders\\n\\n- ${soon}: Present your main work`));
+  assert.deepEqual((await call('DELETE', `/self-review/reminders/${set[0].id}`)).body.reminders, []);
+  assert.equal((await call('DELETE', `/self-review/reminders/${set[0].id}`)).status, 404);
   fs.rmSync(repo, { recursive: true, force: true });
 });
 

@@ -14,12 +14,15 @@ export function initSelfReview({ api, esc, toast, $, md }) {
   let report = null;
   let period = null;
   let poll = null;
+  let gapsOpen = false;
 
   const loadedOnce = () => Boolean(view);
   function showInputs() {
     const s = view.settings;
     form.values.value = s.values || EXAMPLE_VALUES;
     form.scale.value = s.scale || EXAMPLE_SCALE;
+    form.nextLevel.value = s.nextLevel ?? '';
+    form.beyond.value = s.beyond ?? '';
     form.areas.value = s.areas ?? view.defaultAreas;
     form.skills.value = (s.skills ?? []).join('\n');
     form.emails.value = s.emails.join(', ');
@@ -40,11 +43,13 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     const sel = $('#sr-period');
     sel.innerHTML = view.periods.map((p) => `<option value="${esc(p.key)}" ${p.key === period ? 'selected' : ''}>${esc(p.label)}${p.current ? ' (so far)' : ''}</option>`).join('');
     if (!report) {
+      $('#sr-gaps').hidden = true;
       $('#sr-body').innerHTML = '<p class="hint">Reading your commits, pull requests and the record, on this computer and on GitHub. The first time can take a minute or two; then it is kept for five minutes.</p>';
       $('#sr-note').textContent = '';
       return;
     }
     $('#sr-body').innerHTML = `<div class="md weekly-md">${md(report.markdown)}</div>`;
+    renderGaps();
     const t = report.totals;
     const gh = report.github.find((g) => g.error)?.error;
     const as = report.github.flatMap((g) => Object.entries(g.users ?? {}).filter(([, u]) => u.length).map(([host, u]) => `${u.join(', ')}${host === 'github.com' ? '' : ` on ${host}`}`));
@@ -63,6 +68,54 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     draft.disabled = report.writing;
     draft.textContent = report.writing ? 'Writing…' : report.drafted ? 'Write it again' : 'Write a first draft';
     dlg.querySelector('[data-sr="forget"]').hidden = !report.drafted || report.writing;
+  }
+
+  // A month from today, as the date box wants it.
+  const inAMonth = () => {
+    const d = new Date(Date.now() + 30 * 86_400_000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const today = () => new Date().toLocaleDateString('en-CA');
+
+  /** What stands between the record and the next level, each with Remind me; then the reminders you set. */
+  function renderGaps() {
+    const box = $('#sr-gaps');
+    const gaps = report.gaps ?? [];
+    const open = (report.reminders ?? []).filter((r) => !r.done);
+    const done = (report.reminders ?? []).filter((r) => r.done);
+    const reminded = new Set(open.map((r) => r.action));
+    const steps = (list) => (list?.length ? `<ol class="sr-steps">${list.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : '');
+    const row = (g, i) => `<li><b>${esc(g.gap)}.</b> ${esc(g.action)}.${steps(g.steps)}${
+      reminded.has(g.action)
+        ? ' <span class="hint">reminder set</span>'
+        : ` <span class="sr-remind"><input type="date" data-sr-due="${i}" value="${inAMonth()}" min="${today()}" aria-label="Remind me on" /><button type="button" class="small" data-sr-remind="${i}">Remind me</button></span>`
+    }</li>`;
+    const mine = gaps.map((g, i) => [g, i]).filter(([g]) => !g.kind);
+    const beyond = gaps.map((g, i) => [g, i]).filter(([g]) => g.kind);
+    box.hidden = false;
+    box.innerHTML = `<details ${gapsOpen ? 'open' : ''}><summary><b>To reach ${esc(report.target)}</b> <span class="hint">${gaps.length} gap${gaps.length === 1 ? '' : 's'}${open.length ? ` · ${open.length} reminder${open.length === 1 ? '' : 's'}` : ''}</span></summary>
+      ${gaps.length ? '' : '<p class="hint">Nothing in the record falls short of it.</p>'}
+      ${mine.length ? `<p class="goal-h">From the record</p><ul>${mine.map(([g, i]) => row(g, i)).join('')}</ul>` : ''}
+      ${beyond.length ? `<p class="goal-h">Beyond your own work</p><p class="hint">The app can't see these: add what you did under Beyond the record in Your inputs.</p><ul>${beyond.map(([g, i]) => row(g, i)).join('')}</ul>` : ''}
+      <p class="goal-h">Reminders</p>
+      ${open.length ? `<ul>${open.map((r) => `<li><b>${esc(r.due)}</b> ${esc(r.action)}${r.gap ? ` <span class="hint">(${esc(r.gap)})</span>` : ''} <button type="button" class="link" data-sr-done="${esc(r.id)}">Done</button> <button type="button" class="link" data-sr-unremind="${esc(r.id)}">Remove</button>${steps(r.steps)}</li>`).join('')}</ul>` : '<p class="hint">None yet. Today shows each one from three days before its date.</p>'}
+      ${done.length ? `<p class="hint">Done: ${done.map((r) => esc(r.action)).join('; ')}</p>` : ''}
+      <form class="sr-remind sr-own" data-sr-own><input name="text" placeholder="Something else toward the next level" autocomplete="off" /><input type="date" name="due" value="${inAMonth()}" min="${today()}" aria-label="On" /><button class="small">Remind me</button></form>
+    </details>`;
+    box.querySelector('details').ontoggle = (e) => (gapsOpen = e.target.open);
+  }
+
+  async function reminders(method, url, body, msg) {
+    try {
+      const r = await api(method, url, body);
+      report = { ...report, reminders: r.reminders };
+      // The review's own Reminders section changes too.
+      report = await api('GET', `/self-review/report?period=${encodeURIComponent(period)}`).catch(() => report);
+      render();
+      if (msg) toast(msg);
+    } catch (err) {
+      toast(`Error: ${err.message}`, 6000);
+    }
   }
 
   async function load() {
@@ -117,7 +170,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     e.preventDefault();
     $('#sr-form-error').hidden = true;
     try {
-      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, areas: form.areas.value, skills: form.skills.value || 'none', emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
+      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, nextLevel: form.nextLevel.value, beyond: form.beyond.value, areas: form.areas.value, skills: form.skills.value || 'none', emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
       showInputs();
       $('#sr-inputs').open = false;
       toast('Saved your inputs');
@@ -126,6 +179,13 @@ export function initSelfReview({ api, esc, toast, $, md }) {
       $('#sr-form-error').textContent = err.message;
       $('#sr-form-error').hidden = false;
     }
+  });
+
+  dlg.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-sr-own]');
+    if (!f) return;
+    e.preventDefault();
+    if (f.elements.text.value.trim()) reminders('POST', '/self-review/reminders', { action: f.elements.text.value, due: f.elements.due.value }, `Reminder set for ${f.due.value}`);
   });
 
   $('#sr-add').onchange = async (e) => {
@@ -163,6 +223,17 @@ export function initSelfReview({ api, esc, toast, $, md }) {
       }
       return;
     }
+    const remind = e.target.closest('[data-sr-remind]');
+    if (remind) {
+      const g = report?.gaps?.[Number(remind.dataset.srRemind)];
+      const due = dlg.querySelector(`[data-sr-due="${remind.dataset.srRemind}"]`)?.value;
+      if (g) reminders('POST', '/self-review/reminders', { gap: g.gap, action: g.action, steps: g.steps, due }, `Reminder set for ${due}: Today shows it from three days before`);
+      return;
+    }
+    const done = e.target.closest('[data-sr-done]');
+    if (done) return reminders('POST', `/self-review/reminders/${done.dataset.srDone}`, { done: true }, 'Done');
+    const unremind = e.target.closest('[data-sr-unremind]');
+    if (unremind) return reminders('DELETE', `/self-review/reminders/${unremind.dataset.srUnremind}`, undefined, 'Reminder removed');
     const act = e.target.closest('[data-sr]')?.dataset.sr;
     if (!act) return;
     if (act === 'close') return dlg.close();
@@ -204,5 +275,12 @@ export function initSelfReview({ api, esc, toast, $, md }) {
       toast(`Error: ${err.message}`, 6000);
     }
   });
-  return { isOpen: () => dlg.open };
+  return {
+    isOpen: () => dlg.open,
+    /** Open it on the gaps and reminders (from Today). */
+    openGaps() {
+      gapsOpen = true;
+      $('#selfreview-open').click();
+    },
+  };
 }

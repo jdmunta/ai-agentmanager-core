@@ -11575,6 +11575,78 @@ test('performance review beyond the code: design, communication, collaboration a
   assert.deepEqual([g.merged[0].words, g.merged[0].sections, g.issues.map((x) => x.url), g.discussed.map((x) => x.url)], [3, 1, ['i5'], ['i2']]);
 });
 
+test('performance review: the next level, what the record can\'t see (initiatives, writing, talks, mentoring) as gaps, and reminders', async () => {
+  const sr = await import('../src/selfreview.js');
+  const { todayItems } = await import('../src/today.js');
+  // Beyond the record: one a line, the kind first; a date and a link picked out; anything else is "other".
+  assert.deepEqual(sr.beyondOf('- blog: Why we moved to queues, 2026-03, https://x.dev/q\nWhite paper: Cost of retries\ntalk: CI at scale - 2025-11\nAward: best team\nmentoring: two new hires'), [
+    { kind: 'writing', title: 'Why we moved to queues', date: '2026-03', link: 'https://x.dev/q' },
+    { kind: 'writing', title: 'Cost of retries', date: null, link: null },
+    { kind: 'talk', title: 'CI at scale', date: '2025-11', link: null },
+    { kind: 'other', title: 'Award: best team', date: null, link: null },
+    { kind: 'mentoring', title: 'two new hires', date: null, link: null },
+  ]);
+  const s = sr.cleanSettings({ scale: 'Outstanding\nStrong', nextLevel: '  Staff   engineer ', beyond: 'blog: Queues, 2026-03, https://x.dev/q\ntalk: CI at scale, 2025-11' });
+  assert.equal(s.nextLevel, 'Staff engineer');
+  assert.throws(() => sr.cleanSettings({ nextLevel: 'x'.repeat(121) }), /at most 120/);
+  // In 2026 the talk (2025) doesn't count: initiatives, talks and mentoring are gaps; writing isn't.
+  const p = sr.periodOf('2026');
+  assert.deepEqual(sr.beyondGaps(s, p).map((g) => g.kind), ['initiative', 'talk', 'mentoring']);
+  assert.deepEqual(sr.beyondGaps(s, sr.periodOf('2025')).map((g) => g.kind), ['initiative', 'writing', 'mentoring']);
+  const j = sr.joinFacts([{ machine: 'mac', repos: [], github: null, app: null }], p);
+  const gaps = sr.gapsOf(j, sr.totalsOf(j), s);
+  assert.ok(gaps.findIndex((g) => g.kind) > gaps.findIndex((g) => !g.kind), "the record's gaps first, then those beyond it");
+  const reminders = [{ id: 'r1', gap: 'No presentations or talks are recorded', action: 'Give a tech talk', due: '2027-01-15', done: null }, { id: 'r2', action: 'Old', due: '2026-01-01', done: '2026-01-02' }];
+  const md = sr.plainMarkdown(j, s, { reminders });
+  assert.match(md, /## To reach "Staff engineer"\n\nWhat stands between this record and "Staff engineer"/, 'measured against the level you aim for');
+  assert.match(md, /### Beyond your own work\n\n[^\n]*Beyond the record[^\n]*\n\n- \*\*No initiative you led beyond your own work is recorded\.\*\* Lead one initiative/);
+  assert.match(md, /### Reminders\n\n- 2027-01-15: Give a tech talk \(No presentations or talks are recorded\)\n/);
+  assert.ok(!md.includes('Old'), 'done ones are not listed');
+  assert.match(md, /### Beyond the record\n\nFrom Your inputs:\n\n- Blogs, articles and white papers: \[Queues\]\(https:\/\/x\.dev\/q\) \(2026-03\)/);
+  assert.ok(!/CI at scale/.test(md.split('### Beyond the record')[1]), "last year's talk is not in this year's record");
+  // The draft: aimed at the next level, told what the record can't show, and the model's gaps keep to the record.
+  const prompt = sr.draftPrompt(j, s);
+  assert.match(prompt, /what stands between this record and "Staff engineer", the level the person aims for next/);
+  assert.match(prompt, /<beyond_the_record>\n- writing: Queues \(2026-03\) https:\/\/x\.dev\/q\n<\/beyond_the_record>/);
+  const d = sr.parseDraft(JSON.stringify({ accomplishments: 'x', gaps: [{ gap: 'No outcome measured', action: 'Measure it' }], references: [{ n: 1, cites: ['https://x.dev/q'] }] }), s, j);
+  assert.deepEqual(d.references, [{ n: 1, cites: ['https://x.dev/q'] }], 'a link from Beyond the record is a reference the record has');
+  assert.deepEqual(sr.draftGaps(j, s, d).map((g) => g.kind ?? g.gap), ['No outcome measured', 'initiative', 'talk', 'mentoring']);
+
+  // Each gap comes with steps to close it, from your own record where it has something to start from.
+  assert.ok(gaps.every((g) => g.steps.length >= 2), 'every gap has steps');
+  assert.match(sr.draftGaps(j, s, d)[0].steps[0], /one first step you can do this week/, "a model's gap the app has no steps for gets the usual ones");
+  const rich = { ...j, app: { ...j.app, roadblocks: [{ title: 'Flaky checkout tests', blockers: ['timeouts'], solved: true }], decisions: [{ kind: 'design', title: 'One gateway for payments' }] } };
+  const named = Object.fromEntries(sr.withSteps(sr.beyondGaps(sr.cleanSettings({}), p), rich).map((g) => [g.kind, g.steps]));
+  assert.match(named.writing[0], /^Outline a post on how you solved "Flaky checkout tests"/);
+  assert.match(named.initiative[0], /like the one you solved in "Flaky checkout tests"/);
+  assert.match(sr.withSteps([{ key: 'design', gap: 'g', action: 'a' }], rich)[0].steps[0], /like the one for "One gateway for payments"/);
+  assert.match(md, /- \*\*No presentations or talks are recorded\.\*\* [^\n]*\n  - Offer a 15-minute demo of your main work/, 'the steps under each gap');
+
+  // Reminders: on a date; Today shows them from three days before, late ones first; done ones not.
+  const store = { data: {}, save() {} };
+  const review = new sr.SelfReview({ manager: {}, store, worklog: null, config: {}, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'sr-')) });
+  const day = (n) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA');
+  assert.throws(() => review.remind({ action: 'x', due: '2020-01-01' }), /today or later/);
+  assert.throws(() => review.remind({ action: 'x', due: 'soon' }), /a date like/);
+  assert.throws(() => review.remind({ due: day(1) }), /Say what/);
+  review.remind({ gap: 'No talks', action: 'Give a tech talk', due: day(2), steps: ['Offer a demo', '', 'Give the talk'] });
+  review.remind({ action: 'Write the queues post', due: day(20) });
+  assert.equal(review.remind({ action: 'Give a tech talk', due: day(1) }).length, 2, 'the same one again moves its date');
+  const items = review.todayItems();
+  assert.deepEqual(items.map((i) => [i.kind, i.title, i.label]), [['growth', 'Give a tech talk', 'Next level']]);
+  assert.match(items[0].why, /^due \d{4}-\d{2}-\d{2} · No talks$/);
+  assert.deepEqual(items[0].steps, ['Offer a demo', 'Give the talk'], 'the steps go with the reminder to Today');
+  assert.equal(todayItems({ growth: items })[0].reminderId, items[0].reminderId, "in Today's list");
+  const id = items[0].reminderId;
+  review.setReminder(id, { done: true });
+  assert.deepEqual(review.todayItems(), []);
+  assert.equal(review.reminders().at(-1).id, id, 'done ones last');
+  review.setReminder(id, { done: false, due: day(10) });
+  assert.deepEqual(review.todayItems(), []);
+  assert.equal(review.removeReminder(id).length, 1);
+  assert.throws(() => review.setReminder(id, { done: true }), /No such reminder/);
+});
+
 test('search: words in every agent\'s conversations and record, read once and then only what was added', async () => {
   const { Search, termsOf, snippetOf, recordEntries, conversationEntries } = await import('../src/search.js');
   const { marked } = await import('../public/search.js');
