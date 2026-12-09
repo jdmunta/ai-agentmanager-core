@@ -565,8 +565,11 @@ export class Releases {
     const dir = this.repoDir(p);
     const pr = JSON.parse(await this.gh(dir, 'pr', 'view', rel.pr.url, '--json', 'state,mergeCommit'));
     if (pr.state !== 'MERGED') {
-      await this.gh(dir, 'pr', 'merge', rel.pr.url, `--${rel.approved?.mergeMethod ?? 'merge'}`, '--delete-branch');
+      // Not gh's --delete-branch: it deletes the local branch too, and with it the worktree it is
+      // checked out in, which publishing still needs. The branch on GitHub is deleted below.
+      await this.gh(dir, 'pr', 'merge', rel.pr.url, `--${rel.approved?.mergeMethod ?? 'merge'}`);
       Object.assign(pr, JSON.parse(await this.gh(dir, 'pr', 'view', rel.pr.url, '--json', 'state,mergeCommit')));
+      await this.git(dir, 'push', 'origin', '--delete', `release-${rel.version}`).catch((e) => this.log(`release ${rel.version}: deleting its branch: ${e.message}`));
     }
     if (pr.state !== 'MERGED' || !pr.mergeCommit?.oid) throw new Error('GitHub has not merged it');
     Object.assign(rel, { mergedAt: new Date(this.now()).toISOString(), mergeCommit: pr.mergeCommit.oid, state: 'tagging' });
@@ -603,8 +606,17 @@ export class Releases {
       this.note(rel, 'Nothing to publish (no publish command)');
       return this.finish(p, rel);
     }
-    const wt = rel.worktree;
-    if (!wt || !fs.existsSync(wt)) throw new Error('The release worktree is gone: cancel and plan it again');
+    // At the tag, in the release worktree (made again if it went missing).
+    let wt = rel.worktree;
+    if (!wt || !fs.existsSync(wt)) {
+      wt = this.workdir(p, rel);
+      const dir = this.repoDir(p);
+      await this.git(dir, 'worktree', 'prune');
+      fs.rmSync(wt, { recursive: true, force: true });
+      await this.git(dir, 'fetch', 'origin', '--tags');
+      await this.git(dir, 'worktree', 'add', '--force', '--detach', wt, rel.tag);
+      rel.worktree = wt;
+    }
     await this.git(wt, 'checkout', '--detach', rel.tag);
     try {
       const out = await this.exec('/bin/sh', ['-c', cmd], { cwd: wt, timeout: 15 * 60_000 });

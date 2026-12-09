@@ -7364,6 +7364,9 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
       g(dir, 'push', '-q', 'origin', 'main');
       gh.merged = g(dir, 'rev-parse', 'HEAD');
       gh.pr.state = 'MERGED';
+      // As gh 2.103 does with a branch checked out in a worktree: the worktree goes too.
+      const wt = store.data.releases.shop.worktree;
+      if (wt) g(dir, 'worktree', 'remove', '--force', wt);
       return '';
     }
     if (a === 'run' && b === 'rerun') return '';
@@ -7450,8 +7453,10 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     assert.equal(g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'rev-parse', 'v1.1.0'), gh.merged, 'the tag is on the merge commit');
     assert.equal(r.releaseUrl, 'https://github.com/o/shop/releases/tag/v1.1.0');
     assert.deepEqual(calls.find((c) => c[0] === 'sh'), ['sh', '-c', 'npm publish']);
+    assert.equal(g(path.join(tmp, 'releases', 'shop-1.1.0'), 'rev-parse', 'HEAD'), gh.merged, 'published from the tag, in a worktree made again');
     assert.ok(calls.findIndex((c) => c[2] === 'merge') < calls.findIndex((c) => c[0] === 'sh'), 'published after the merge');
-    assert.deepEqual(calls.find((c) => c[2] === 'merge').slice(3), ['https://github.com/o/shop/pull/4', '--merge', '--delete-branch']);
+    assert.deepEqual(calls.find((c) => c[2] === 'merge').slice(3), ['https://github.com/o/shop/pull/4', '--merge'], "not gh's --delete-branch, which takes the worktree with it");
+    assert.equal(g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'branch', '--list', 'release-1.1.0'), '', 'the branch is deleted on the remote');
     // npm waits for your second factor: it says so in Today, then it is the latest.
     t += 5 * 60_000;
     await rel.advance('shop');
