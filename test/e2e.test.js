@@ -3234,6 +3234,15 @@ test('bughunt: a hunt runs a read-only agent, its checked findings are listed, a
     assert.equal(r.status, 403, route);
     assert.match(r.body.error, /asked by the person, not by an agent/);
   }
+  // Keeping flaky test issues writes to GitHub by itself: turned on by you, never by an agent.
+  for (const [method, route] of [['POST', '/hunts/flaky/track'], ['POST', '/hunts']]) {
+    const r = await call(method, route, { project: 'hunted', mode: 'flaky', track: true }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' });
+    assert.deepEqual([r.status, r.body.error], [403, 'Keeping issues on GitHub is set by the person, not by an agent'], route);
+  }
+  // A project without a GitHub repository: kept off, nothing written; the hunt made without a run.
+  const tr = await call('POST', '/hunts/flaky/track', { project: 'hunted' });
+  assert.deepEqual([tr.status, tr.body.hunt.track, tr.body.hunt.mode, tr.body.hunt.runs.length, tr.body.done], [200, false, 'flaky', 0, []]);
+  assert.equal((await call('DELETE', `/hunts/${tr.body.hunt.id}`)).status, 200);
   // A PRD review costs money too: started by you; an agent may read the list.
   const prdAsAgent = await call('POST', '/prd-reviews', { project: 'hunted', prd: '- It must work' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' });
   assert.deepEqual([prdAsAgent.status, prdAsAgent.body.error], [403, "Starting a PRD review at a cost is the person's to do, not an agent's"]);

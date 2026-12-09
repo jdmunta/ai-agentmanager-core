@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.117.0 (2026-12-08)
+
+- **Flaky test issues.** A Flaky tests hunt can now keep a GitHub issue for each test CI shows flaky, by itself and without starting an agent (tick **Keep a GitHub issue for each test CI shows flaky**, or `agentmgr flaky-tests <project> --track`). A test whose first attempt failed in a GitHub Actions run that passed on a retry gets an issue, "Flaky test: <name>" labelled `flaky`, with the runs it failed in; each new failure is added to it and a closed one is reopened. It is closed once the test has been quiet for 14 days (`--quiet-days`, 1 to 90) over at least 10 runs of its workflow, since days alone say nothing when CI didn't run. An issue you close or reopen yourself is kept as you left it, one with the same title is reused rather than filed twice, and failures from before a quiet spell are recorded, not filed. Looked at hourly; off unless you turn it on, which an agent can't, and nothing is done while on hold. `--issues` lists them. A read-only run on this repository's real CI found 6 retried runs in 100 and 3 tests it would file.
+
 ## 1.116.1 (2026-12-08)
 
 - **Sandbox for checks: git history.** A check in the sandbox now has the folder's git history: the copy is a repository of its own that reads the folder's git objects, mounted read-only, with its branch, tags and staged changes, so a proof command using `git log` or `git diff` works there (an agent's worktree and a shallow clone too). Only the objects are mounted; the rest of `.git`, its config with remotes and their tokens too, stays on this computer, and a commit made inside changes nothing here. An index the sandbox's git can't read (a split one) is made again from the head. About 0.15 seconds more per check.
