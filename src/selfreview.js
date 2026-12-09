@@ -32,6 +32,7 @@ import { ghBin } from './tracker.js';
 import { TEST_FILE } from './traceability.js';
 import { areaOf } from './weekly.js';
 import { STAGES } from './milestones.js';
+import { skillText, skillsAt } from './attach.js';
 
 const DAY = 86_400_000;
 const PRIVATE = '(kept private)';
@@ -99,13 +100,13 @@ export const DEFAULT_AREAS = [
   "Collaboration and mentoring: reviews of others' work, discussions on their issues and pull requests, unblocking others",
   'Goals and impact: the goals and dates committed to and how they went, outcomes measured after shipping',
 ].join('\n');
-export const SETTINGS_DEFAULTS = { values: '', scale: '', areas: null, emails: [], githubUsers: [], folders: [], github: true };
+export const SETTINGS_DEFAULTS = { values: '', scale: '', areas: null, skills: [], emails: [], githubUsers: [], folders: [], github: true };
 
 /** Your inputs from config.json, tidied. */
 export function settingsOf(config = {}) {
   const s = { ...SETTINGS_DEFAULTS, ...config.selfReview };
   const list = (v) => (Array.isArray(v) ? v : lines(v)).map((x) => String(x).trim()).filter(Boolean);
-  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), areas: s.areas == null ? null : String(s.areas), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
+  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), areas: s.areas == null ? null : String(s.areas), skills: list(s.skills), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
 }
 
 /** What was sent, checked: { values, scale, emails, folders, github }. Throws with a status. */
@@ -116,6 +117,8 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   if ('scale' in input) out.scale = String(input.scale ?? '').trim();
   // The default areas as sent back stay the default (null), so a better default reaches you later; empty is none.
   if ('areas' in input) out.areas = input.areas == null || String(input.areas).trim() === DEFAULT_AREAS ? null : String(input.areas).trim();
+  // Skills someone shared for writing reviews: a SKILL.md, a skill's folder or a folder of them (attach.js).
+  if ('skills' in input) out.skills = [...new Set(String(input.skills ?? '').trim() === 'none' ? [] : (Array.isArray(input.skills) ? input.skills : String(input.skills ?? '').split('\n')).map((x) => String(x).trim()).filter(Boolean))];
   if ('emails' in input) out.emails = [...new Set(list(input.emails).map((e) => e.toLowerCase()))];
   if ('githubUsers' in input) out.githubUsers = [...new Set(list(input.githubUsers).map((u) => u.replace(/^@/, '')))];
   if ('folders' in input) out.folders = [...new Set(list(input.folders))];
@@ -123,6 +126,8 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   if (out.values.length > 6000) throw err(400, 'Company values: at most 6000 characters');
   if (out.scale.length > 2000) throw err(400, 'Rating scale: at most 2000 characters');
   if ((out.areas ?? '').length > 3000) throw err(400, 'Areas: at most 3000 characters');
+  if ((out.skills ?? []).length > 10) throw err(400, 'At most 10 skills');
+  for (const p of 'skills' in input ? out.skills : []) skillsAt(p); // there, and a skill: else a 400 that says why
   if (out.emails.length > 20) throw err(400, 'At most 20 commit emails');
   if (out.emails.some((e) => e.length > 200 || /\s/.test(e))) throw err(400, 'A commit email has no spaces');
   if (out.githubUsers.length > 10) throw err(400, 'At most 10 GitHub users');
@@ -889,6 +894,7 @@ export function draftPrompt(j, s, { who = '' } = {}) {
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
   const areas = areasOf(s);
+  const guide = s.skills?.length ? skillText(s.skills) : '';
   return [
     `Write a first draft of a self review for ${who || 'the person'}, for ${j.period.label}, in the first person ("I"), from the facts below only.`,
     'Rules:',
@@ -905,9 +911,11 @@ export function draftPrompt(j, s, { who = '' } = {}) {
     '- Strengths and development areas cover the areas beyond the code too. Development areas are honest and constructive, from gaps the facts show (for example large changes with no design record, short pull request descriptions, few reviews of others, work concentrated in one area); each with a concrete next step.',
     values.length ? '- For each company value, give one to three examples from the facts that show it; if the facts show none, say so plainly instead of stretching.' : '- No company values were given: leave "values" empty.',
     scale.length ? `- Suggest one rating from this scale, exactly as written: ${scale.map((x) => `"${x}"`).join(', ')}, with the reasons from the facts. If the facts are too thin to judge, say so in "why" and pick the level they support.` : '- No rating scale was given: leave "rating" null.',
+    guide ? '- Follow the skills under <shared_skills>, shared for writing this kind of review: their structure, emphasis, wording and examples, wherever they do not conflict with the rules above on facts and references. The answer stays the JSON below; put what a skill asks for in the section it belongs to.' : '',
     'Answer with JSON only:',
     '{"accomplishments": "<Markdown: a ### heading per product or business theme, bullets on what it does for its users and the business, with [n] markers>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it, with [n]>", "areas": [{"area": "<name as given>", "text": "<Markdown bullets with [n]>"}], "values": [{"value": "<name as given>", "examples": "<Markdown with [n]>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "gaps": [{"gap": "<what the record lacks for the top level>", "action": "<what would close it>"}], "references": [{"n": 1, "cites": ["<a pull request URL, a short commit id, a release tag, or a number from the facts with what it counts>"]}], "rating": {"level": "<from the scale>", "why": "<Markdown>"}}  (rating: null when no scale was given)',
     areas.length ? `<review_areas>\n${areas.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</review_areas>` : '',
+    guide ? `<shared_skills>\n${guide}\n</shared_skills>` : '',
     values.length ? `<company_values>\n${values.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</company_values>` : '',
     `<facts>\n${JSON.stringify(factsForModel(j))}\n</facts>`,
   ]

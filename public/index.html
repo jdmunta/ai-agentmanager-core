@@ -410,6 +410,13 @@
           </label>
         </div>
         <details class="guess-row">
+          <summary>Skills and MCP servers <span class="hint">(for this agent only, on top of what Claude Code has here)</span></summary>
+          <label>Skills <span class="hint">a SKILL.md, a skill's folder or a folder of skills someone shared, one a line</span>
+            <textarea name="skills" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Shared/team-skills/release-notes"></textarea></label>
+          <label>MCP servers <span class="hint">a JSON file like .mcp.json, or its JSON; Claude Code agents</span>
+            <textarea name="mcp" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Shared/mcp/jira.json"></textarea></label>
+        </details>
+        <details class="guess-row">
           <summary>Your guess <span class="hint">(private: set against what happens, in Your calibration)</span></summary>
           <div class="row">
             <label class="check">Finishes?
@@ -986,6 +993,49 @@
       </form>
     </dialog>
 
+    <dialog id="attach-dialog">
+      <form id="attach-form" class="alerts-body">
+        <h2 id="attach-title">Skills and MCP servers</h2>
+        <p class="hint">This agent's own, on top of what Claude Code has in its folder. A skill is copied for it and the agent is told at once; an MCP server loads when its session starts again.</p>
+        <ul id="attach-list" class="goal-list"></ul>
+        <label>Add skills <span class="hint">a SKILL.md, a skill's folder or a folder of skills someone shared, one a line</span>
+          <textarea name="skills" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Shared/team-skills/release-notes"></textarea></label>
+        <label>Add MCP servers <span class="hint">a JSON file like .mcp.json, or its JSON</span>
+          <textarea name="mcp" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
+        <label class="check" id="attach-restart-row"><input type="checkbox" name="restart"> Restart its session now to load MCP servers (resumed: nothing is lost, its current step is interrupted)</label>
+        <p id="attach-error" class="error" hidden></p>
+        <div class="dialog-actions"><span class="spacer"></span><button type="button" id="attach-cancel" class="ghost">Close</button><button class="primary">Attach</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="big-dialog">
+      <form id="big-form" class="alerts-body">
+        <h2>New big task</h2>
+        <p class="hint">One large piece of work in a project. It's planned into a graph of tasks: contracts first, then the parts that build on them, many agents at once. Each finished part is merged into one shared branch; then an integrator agent checks the whole. Nothing is pushed until you open its pull request.</p>
+        <label>The request
+          <textarea name="text" rows="6" required placeholder="Add multi-currency support: prices stored with a currency, conversion rates refreshed daily, the API and checkout page showing the shopper's currency. With tests."></textarea>
+        </label>
+        <div class="row">
+          <label>Project <select name="project" required></select></label>
+          <label>Agents at once <input name="parallel" type="number" min="1" max="12" value="4"></label>
+          <label>Priority <select name="priority"><option value="0">P0</option><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select></label>
+        </div>
+        <label>Check before each part lands <span class="hint">(optional, run in the part's worktree)</span>
+          <input name="check" placeholder="npm test">
+        </label>
+        <details class="guess-row">
+          <summary>Skills and MCP servers <span class="hint">(every task's agent gets them)</span></summary>
+          <label>Skills <span class="hint">a SKILL.md, a skill's folder or a folder of skills, one a line</span>
+            <textarea name="skills" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
+          <label>MCP servers <span class="hint">a JSON file like .mcp.json, or its JSON</span>
+            <textarea name="mcp" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
+        </details>
+        <label class="check"><input type="checkbox" name="review" checked> Show me the graph before agents start</label>
+        <p id="big-error" class="error" hidden></p>
+        <div class="dialog-actions"><span class="spacer"></span><button type="button" id="big-cancel" class="ghost">Cancel</button><button class="primary">Plan it</button></div>
+      </form>
+    </dialog>
+
     <dialog id="weekly-dialog" class="update-dialog weekly-dialog" aria-label="Weekly summary">
 
       <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
@@ -1008,6 +1058,8 @@
             <textarea name="scale" rows="4" placeholder="Exceeds expectations&#10;Meets expectations&#10;Partially meets expectations&#10;Does not meet expectations"></textarea></label>
           <label>Beyond the code <span class="hint">what else your review weighs, a section each, one a line; what it covers after a colon</span>
             <textarea name="areas" rows="4"></textarea></label>
+          <label>Skills to follow <span class="hint">shared for writing reviews: a SKILL.md, a skill's folder or a folder of skills, one a line; the draft follows them</span>
+            <textarea name="skills" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Shared/review-skills/perf-review/SKILL.md"></textarea></label>
           <label>The emails you commit with <span class="hint">comma separated</span>
             <input name="emails" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
           <label>Your GitHub users <span class="hint">comma separated; empty: the one gh is signed in as</span>

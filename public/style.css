@@ -1528,6 +1528,18 @@ body.remote .settings-links .local-only { display: none; }
 .goal-projects { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 8px; }
 .goal-proj { display: inline-flex; align-items: center; gap: 4px; font-weight: normal; }
 .goal-proj input { width: auto; margin: 0; }
+.big-waves { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.big-wave { flex: 0 0 220px; min-width: 0; }
+.big-wave ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.big-task { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 4px; padding: 4px 6px; font-size: 12px; overflow-wrap: anywhere; }
+.big-task.running { border-left-color: var(--blue, #0969da); }
+.big-task.merged { border-left-color: var(--green, #2da44e); }
+.big-task.failed { border-left-color: var(--red); }
+.big-task.cancelled { opacity: 0.6; }
+.big-task.integrate { border-style: dashed; }
+.big-task label { display: inline; font-weight: normal; }
+.big-task input[type="checkbox"] { width: auto; margin: 0; }
+@media (max-width: 600px) { .big-waves { flex-direction: column; overflow-x: visible; } .big-wave { flex: none; } }
 
 /* ---------- Watch: agents' sessions side by side */
 body.watching .layout { display: none; }

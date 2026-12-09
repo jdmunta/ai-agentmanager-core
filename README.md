@@ -24,6 +24,8 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Projects.** The sidebar is a tree, project → agents, so you see how many projects are in flight and how many parallel sessions each has.
 - **Project shortcuts.** Each project gets a short name, such as `cc` for cloud-console. Use it instead of the repo URL: `agentmgr add @cc "…"`, `agentmgr ls cc`, `@cc` in the UI filter.
 - **Backlog.** Queue asks as work orders. Agents pick them up one by one, up to N in parallel per project, until each is done. You accept or reopen each one.
+- **Skills and MCP servers for one agent.** Give an agent skills someone shared (a SKILL.md, a skill's folder or a folder of them) and MCP servers (a JSON config) when it starts, or while it works.
+- **Big tasks.** One large piece of work, planned into a graph of tasks with what each owns and provides, done by many agents at once, contracts first. Each part lands on one shared branch after its check, conflicts go back to the agent that made them, stuck parts are split, and an integrator checks the whole against the request.
 - **Updates for the people who asked.** When an agent finishes or opens a pull request, a short Slack message, a short email and the details they point to are written for you to read, change and send.
 - **Alerts, in Slack and on the phone.** A Slack message, a notification on the phone, or both, when an agent needs input, finishes a backlog item, or fails.
 - **Priority.** Mark agents P0–P3. P0 and P1 are highlighted, and lists sort by priority.
@@ -1222,6 +1224,49 @@ Each goal's card shows how far it got and keeps three lists current:
 
 **Copy summary** (`agentmgr goal show <id>`) gives the same as Markdown for a stand-up or status update. A goal past its due date shows as overdue, with **Carry over to tomorrow / next week**. **Stop** cancels its queued tasks; agents already working go on as ordinary backlog items. `agentmgr goal ls | approve | replan | extend | stop | rm`.
 
+### Big tasks
+
+A goal spreads independent tasks across projects. A big task is one large piece of work in one project, done by many agents at once and brought together on one shared branch. *"Add multi-currency support: prices stored with a currency, rates refreshed daily, the API and checkout showing the shopper's currency."* Use **+ Big task** in the Backlog tab, or `agentmgr big add "…" -p shop --parallel 6 --check "npm test"`.
+
+1. **Planned as a graph.** A model reads the request and the repository's files, then breaks the work into tasks (up to 16). For each task the plan says:
+   - the files and folders it **owns**;
+   - the interface it **provides** to the others (names, signatures, routes, formats);
+   - the tasks it **depends on**.
+
+   Contracts come first, small, so the rest can start early. A task marked large is planned again into smaller ones, one level down. The graph is checked before anything starts:
+   - Dependencies in a circle are refused.
+   - Two tasks that own the same files never run at once: the later one waits.
+
+   With **Show me the graph before agents start** (`--review`, on by default in the app) you see it in waves: what starts at once, then what follows. Untick what you don't want, then **Start**.
+2. **Many agents at once.** A shared branch, `big/<name>-<id>`, is made from the project's base. Every task whose dependencies are merged gets its own agent, up to the big task's limit (1 to 12; 4 by default). The backlog's per-project limits don't apply to these. Each agent's branch starts from the shared branch, so the contracts it builds on are already there. Its request includes:
+   - the whole request;
+   - the files it owns (other agents own the rest);
+   - what the tasks it builds on provide and delivered.
+
+   Agents commit on their own branch and push nothing.
+3. **Landed one at a time.** When a task's agent finishes:
+   1. Its work is committed.
+   2. The shared branch is merged into its branch, in its own worktree.
+   3. The check, if you gave one, runs there.
+   4. Only then does the shared branch move to it, and only if nothing else landed meanwhile; otherwise it merges again.
+
+   When something goes wrong:
+   - A conflict goes back to the same agent with the files to resolve, and a failed check goes back with the end of its output.
+   - After 3 such rounds, or if its agent fails, the task is split into smaller tasks in the same graph, up to two levels. Past that, it waits for you (**Try again** or **Split**).
+
+   The project's autopilot leaves these items alone: the big task merges them. Once a task is merged, its agent's session closes so it doesn't hold a slot. Its worktree and branch stay (`"bigTasks": { "closeLanded": false }` keeps them open).
+4. **Integrated and checked.** When every task is in, an integrator agent works on the whole:
+   - runs the full build and tests;
+   - fixes where the parts don't fit;
+   - checks the result against the request, item by item;
+   - lists anything too big for it.
+
+   Its work lands the same way. Then a model compares the request with what was delivered and adds tasks for what is missing, for up to 2 more rounds. Then the big task is done.
+
+The shared branch stays on this computer. **Open pull request** (`agentmgr big pr <id>`) pushes it and opens one pull request for the whole, with the request and the task list in its description. Only you can do that, not an agent.
+
+The card shows the graph in waves, with each task's status, what it waits for, what it owns, its agent, minutes and cost. **Split** plans a task again as smaller ones; its agent's item is cancelled. **Copy summary** (`agentmgr big show <id> --markdown`) gives the request and the tasks as Markdown. **Stop** starts no new agents; those working go on as ordinary backlog items. `agentmgr big ls | show | approve [--skip a,b] | split | retry | replan | pr | stop | rm`. In config.json, `"bigTasks": { "autoSplit": false }` makes a task that keeps failing wait for you instead of being split.
+
 ## Playbooks
 
 Saved requests you run again: **Backlog → Playbooks**, **Save as playbook…** in New agents, or `agentmgr playbook`. A playbook is a request, the projects to run it in (one agent each), and optionally a model, permission mode, priority and schedule:
@@ -1950,6 +1995,7 @@ It is put together from what is already recorded, with no model call: the [work 
 - **Company values:** one a line, with what it means after a colon if you like.
 - **Rating scale:** one level a line, best first ("Exceeds expectations", or "5 - Outstanding").
 - **Beyond the code:** what else your review weighs, a section each, one a line with what it covers after a colon ("Technical leadership: design and direction across teams"). The four above until you change them; empty for none. Each is matched to the record by its name (design, communication, collaboration, goals and the like), and the draft writes all of them (`--areas <file>`).
+- **Skills to follow:** skills someone shared for writing reviews (your manager's guide, a team's template): a `SKILL.md`, a skill's folder, or a folder of skills, one a line. They can live in a shared drive or a checkout of their repository. Each is checked when you save. The draft reads each skill's `SKILL.md` and its other text files (templates, examples; scripts are left out, 40,000 characters in all) and follows their structure, emphasis and wording, as long as that doesn't conflict with its rules on facts and references. It still answers in the form's sections (`--skills <paths>`, `--skills none` to stop).
 - **The emails you commit with:** git's `user.email` to start with; add the others you have used.
 - **Your GitHub users:** the login `gh` is signed in as to start with; add others, such as a work account.
 - **More folders to look in:** a repository, or a folder of them such as `~/projects`. The agents' folders and the app's repo copies are always looked in.
@@ -2239,6 +2285,19 @@ Usage comes from the session transcripts and is refreshed every few seconds whil
   - **Safety:** the relay serves only signed-in devices. It never relays to AI Agent Manager's own ports on any of the machine's addresses, and it removes AI Agent Manager's sign-in cookie before forwarding. Sites other than localhost must present a valid certificate. The relays close when remote access is turned off.
   - If a tab stays blank on a device, open it once with **↗** and accept the certificate there.
 - **Ask Agent** (or `agentmgr ask`, with `--engine` for another engine) creates a `general` agent. All general sessions share `~/.agentmanager/general`, so Claude's folder-trust prompt only appears the first time.
+
+## Skills and MCP servers for one agent
+
+Every agent has the skills and MCP servers Claude Code has in its folder: yours, the project's, plugins' and claude.ai connectors (see [MCP servers and tools](#mcp-servers-and-tools) and **Skills…**). You can also give one agent more, for its task only, without installing anything for everyone.
+
+- **When it starts.** **Skills and MCP servers** in New agent (or `"skills"` and `"mcp"` in `POST /agents` and `POST /backlog`, and in a big task for every one of its agents):
+  - **Skills:** a `SKILL.md`, a skill's folder, or a folder of skills someone shared, one a line. A Markdown file without front matter works too, named after the file. Each skill is copied for the agent with its other files, so it works from the version it was given. Claude Code loads them as a plugin of the agent's own (`--plugin-dir`). Every engine is also told where they are and to read each before the work it is for.
+  - **MCP servers:** a JSON file like `.mcp.json`, or that JSON itself. Each server needs a `command` or a `url`. Claude Code gets them with `--mcp-config`, on top of its own. The config is kept with the agent, readable only by you. Claude Code agents only.
+- **While it works.** **Skills and MCP servers…** under the agent's **More** lists what it was given. There you can add more or **Remove** one.
+  - An added skill is copied, and the agent is told at once where to read it.
+  - An added MCP server loads when its session next starts. With **Restart its session now**, the session is closed and resumed with it, so nothing said is lost, but its current step is interrupted.
+  - A removed one is gone from its next start.
+- **Only you.** An agent can't give itself or another agent skills or MCP servers (403). Not yet for agents in a container.
 
 ## MCP servers and tools
 

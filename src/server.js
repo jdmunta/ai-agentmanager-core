@@ -27,6 +27,7 @@ import { Announcer } from './announce.js';
 import { Autonomy, LEVELS as AUTONOMY_LEVELS, parseLevel } from './autonomy.js';
 import { Autopilot } from './autopilot.js';
 import { Goals, goalMarkdown } from './goals.js';
+import { BigTasks, bigMarkdown } from './bigtasks.js';
 import { Budgets } from './budgets.js';
 import { stats } from './stats.js';
 import { Playbooks } from './playbooks.js';
@@ -399,8 +400,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const yourLevel = (req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'How far an agent goes without the person is set by the person, not by an agent');
   };
+  // What an agent is given beyond what Claude Code has here (attach.js) is the person's to give.
+  const yourAttach = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Skills and MCP servers are attached by the person, not by an agent');
+  };
   // Daily or weekly goals across projects, planned into backlog tasks and seen through (goals.js).
   const goals = new Goals({ manager, store, backlog, config });
+  // One large piece of work, a graph of tasks run by many agents at once on one shared branch (bigtasks.js).
+  const bigTasks = new BigTasks({ manager, store, backlog, review, config });
   // What agents got done, appended to a CSV for reviews (worklog.js).
   const me = identity().then((i) => i.display, () => '');
   const worklog = new WorkLog({ manager, store, config, who: me });
@@ -921,6 +928,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       const { intents, intent, startedBy, ...opts } = req.body ?? {};
       if (opts.kind === 'assistant') throw fail(400, 'Start the assistant with POST /assistant/start');
       if (opts.autonomy) yourLevel(req);
+      if (opts.skills || opts.mcp) yourAttach(req);
       const list = (Array.isArray(intents) ? intents : [intent]).map((i) => String(i ?? '').trim()).filter(Boolean);
       // Agents the assistant's own session starts: its limits apply, and they are marked as its.
       const extra = assistant.admit(req.headers['x-agentmgr-agent'], list, opts);
@@ -1481,6 +1489,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   );
   api.post('/agents/:id/start', wrap((req) => manager.start(req.params.id, req.body ?? {})));
   api.post('/agents/:id/stop', wrap((req) => manager.stop(req.params.id)));
+  api.post('/agents/:id/extras', wrap((req) => (yourAttach(req), manager.addExtras(req.params.id, req.body ?? {}))));
+  api.delete('/agents/:id/extras/:kind/:name', wrap((req) => (yourAttach(req), manager.removeExtra(req.params.id, req.params.kind, req.params.name))));
   api.post('/agents/close-all', wrap((req) => manager.closeAll({ working: Boolean(req.body?.working) })));
   api.post('/agents/:id/reminder', wrap((req) => manager.remind(req.params.id, req.body?.action)));
   api.post('/agents/:id/desktop', wrap((req) => manager.openInDesktop(req.params.id)));
@@ -1576,6 +1586,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     '/backlog',
     wrap((req) => {
       const { items, item, ...opts } = req.body ?? {};
+      if (opts.skills || opts.mcp) yourAttach(req);
       if (opts.autonomy) {
         yourLevel(req);
         opts.autonomy = parseLevel(opts.autonomy);
@@ -2595,6 +2606,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/goals/:id/stop', wrap((req) => goals.stop(req.params.id)));
   api.delete('/goals/:id', wrap((req) => goals.remove(req.params.id)));
   api.get('/goals/:id/summary', wrap((req) => ({ markdown: goalMarkdown(goals.view(goals.get(req.params.id))) })));
+  api.get('/big', wrap(() => bigTasks.list()));
+  api.post('/big', wrap((req) => (req.body?.skills || req.body?.mcp ? yourAttach(req) : null, bigTasks.create(req.body ?? {}))));
+  api.post('/big/:id/approve', wrap((req) => bigTasks.approve(req.params.id, req.body ?? {})));
+  api.post('/big/:id/replan', wrap((req) => bigTasks.replan(req.params.id)));
+  api.post('/big/:id/stop', wrap((req) => bigTasks.stop(req.params.id)));
+  api.post('/big/:id/tasks/:task/split', wrap((req) => bigTasks.split(req.params.id, req.params.task, req.body?.why ? String(req.body.why).slice(0, 300) : undefined)));
+  api.post('/big/:id/tasks/:task/retry', wrap((req) => bigTasks.retry(req.params.id, req.params.task)));
+  // Pushing and opening the pull request is the person's: never an agent's own call.
+  api.post('/big/:id/pr', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, "A big task's pull request is opened by the person, not by an agent");
+    return bigTasks.openPr(req.params.id, req.body ?? {});
+  }));
+  api.delete('/big/:id', wrap((req) => bigTasks.remove(req.params.id)));
+  api.get('/big/:id/summary', wrap((req) => ({ markdown: bigMarkdown(bigTasks.view(bigTasks.get(req.params.id))) })));
   api.post('/backlog/:id/ship', wrap((req) => autopilot.shipNow(req.params.id)));
   api.post(
     '/shutdown',
@@ -2714,7 +2739,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const eventSinks = new Set();
   api.get('/events/stream', (req, res) => {
     const send = sse(req, res);
-    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), background: healthView(), hold: holdView() });
+    send({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), big: bigTasks.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), background: healthView(), hold: holdView() });
     eventSinks.add(send);
     req.on('close', () => eventSinks.delete(send));
   });
@@ -2898,6 +2923,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     goalsSoon.unref?.();
   };
   goals.on('change', sendGoals);
+  let bigSoon = null;
+  const sendBig = () => {
+    if (bigSoon) return;
+    bigSoon = setTimeout(() => {
+      bigSoon = null;
+      broadcast({ t: 'big', big: bigTasks.list() });
+    }, 1000);
+    bigSoon.unref?.();
+  };
+  bigTasks.on('change', sendBig);
   backlog.on('change', sendGoals);
   manager.on('change', () => Object.values(goals.data).some((g) => g.status === 'running') && sendGoals());
   const raceTimers = new Map();
@@ -2931,7 +2966,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/ws/events') {
       eventClients.add(ws);
-      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift, background: healthView(), hold: holdView() }));
+      ws.send(JSON.stringify({ t: 'snapshot', agents: manager.list(), backlog: backlog.view(), goals: goals.list(), big: bigTasks.list(), projects: manager.listProjects(), races: races.list(), teams: teams.list(), built: reports.list(), rules: manager.rules.view(), repeats: repeats.view(), skillDrift: drift, background: healthView(), hold: holdView() }));
       ws.on('close', () => eventClients.delete(ws));
       return;
     }
@@ -3078,6 +3113,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     autopilot.close();
     autonomy.close();
     goals.close();
+    bigTasks.close();
     worklog.close();
     clearInterval(countTime);
     yourTime.close();

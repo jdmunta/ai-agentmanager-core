@@ -3,6 +3,7 @@
 // Claude Code would, echoes input, and exits on "exit" or SIGHUP.
 import { claimsReply } from './fake-claims.js';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { transcriptPath } from '../src/tracker.js';
 
@@ -266,6 +267,24 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       if (outcome.includes('#bogus')) tasks.push({ project: 'nope', title: 'Not a project' });
       return json({ tasks, note: 'One task per project' });
     }
+    if (input.startsWith('You plan a big piece of work') || input.startsWith('You split one task')) {
+      // Big tasks: a contract first, a web part and a docs part on it, a large part split in two, and
+      // a part that owns the same folder as web (it waits for web).
+      if (input.startsWith('You split one task')) {
+        return json({ tasks: [{ id: 'a', title: 'UI part A', owns: ['ui/a.txt'] }, { id: 'b', title: 'UI part B', owns: ['ui/b.txt'], dependsOn: ['a'] }] });
+      }
+      return json({
+        tasks: [
+          { id: 'api', title: 'Define the API contract', owns: ['api/'], provides: 'GET /items returns [{id, name}]', dependsOn: [] },
+          { id: 'web', title: 'Build the web page on the API', owns: ['web/'], dependsOn: ['api'] },
+          { id: 'docs', title: 'Write the docs', owns: ['docs/'], dependsOn: ['api'] },
+          { id: 'ui', title: 'The whole UI', owns: ['ui/'], large: true },
+          { id: 'web2', title: 'Add web styles', owns: ['web/styles.txt'], dependsOn: [] },
+        ],
+        note: 'Contract first',
+      });
+    }
+    if (input.startsWith('You check a big task')) return json({ met: true, reason: 'Every part was delivered', tasks: [] });
     if (input.startsWith('You check a work order')) {
       // "#more" in the outcome: one more task the first time, then met.
       const outcome = input.match(/<outcome[^>]*>\n([\s\S]*?)\n<\/outcome>/)?.[1] ?? '';
@@ -423,6 +442,22 @@ write({
   },
 });
 write({ type: 'pr-link', prNumber: 7, prUrl: 'https://github.com/example/repo/pull/7' });
+
+// A big task's part (src/bigtasks.js): write a file it owns and commit it on its branch.
+const bigPrompt = args.includes('--') ? args[args.indexOf('--') + 1] ?? '' : '';
+if (bigPrompt.includes('[Big task:')) {
+  const prompt = bigPrompt;
+  const own = prompt.match(/^You own: (\S+?)[.,]?\s/m)?.[1];
+  const rel = !own ? 'INTEGRATED.txt' : own.endsWith('/') ? `${own}part.txt` : own;
+  fs.mkdirSync(path.dirname(path.join(process.cwd(), rel)), { recursive: true });
+  fs.writeFileSync(path.join(process.cwd(), rel), `${prompt.split('\n')[0]}\n`);
+  // The contract is already on the shared branch when a part that builds on it starts.
+  if (/^Build the web page/m.test(prompt) && !fs.existsSync(path.join(process.cwd(), 'api/part.txt'))) fs.writeFileSync(path.join(process.cwd(), 'MISSING-CONTRACT'), '');
+  try {
+    execFileSync('git', ['add', '-A'], { cwd: process.cwd() });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', prompt.split('\n')[0].slice(0, 60)], { cwd: process.cwd() });
+  } catch {}
+}
 
 const briefDir = flag('--add-dir');
 if (briefDir) {

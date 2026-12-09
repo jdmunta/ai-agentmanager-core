@@ -7627,6 +7627,117 @@ test('goals: an outcome across projects is planned into backlog tasks, checked w
   }
 });
 
+test('skills and MCP servers of its own: given when an agent starts, added while it works, and refused from an agent', async () => {
+  const shared = path.join(home, 'shared-skills');
+  for (const [name, desc] of [['release-notes', 'Write release notes'], ['changelog', 'Keep the changelog']]) {
+    fs.mkdirSync(path.join(shared, name), { recursive: true });
+    fs.writeFileSync(path.join(shared, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n---\n\nSteps for ${name}.\n`);
+    fs.writeFileSync(path.join(shared, name, 'template.md'), `# ${name} template\n`);
+  }
+  const loose = path.join(home, 'tone.md');
+  fs.writeFileSync(loose, '# Our tone\n\nShort sentences.\n');
+  const mcpFile = path.join(home, 'team-mcp.json');
+  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { tracker: { command: 'tracker-mcp', args: ['--stdio'] } } }));
+  const dir = path.join(home, 'attach-repo');
+  fs.mkdirSync(dir);
+
+  assert.match((await call('POST', '/agents', { intent: 'x', dir, skills: path.join(home, 'nope') })).body.error, /No skill at/);
+  assert.match((await call('POST', '/agents', { intent: 'x', dir, mcp: '{"mcpServers": {"bad": {}}}' })).body.error, /needs a "command" or a "url"/);
+  assert.equal((await call('POST', '/agents', { intent: 'x', dir, skills: shared }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
+
+  // A folder of shared skills and an MCP config, when it starts.
+  const [a] = (await call('POST', '/agents', { intent: 'Write the release notes', dir, skills: shared, mcp: mcpFile })).body;
+  assert.deepEqual(a.attached.skills.map((s) => s.name).sort(), ['changelog', 'release-notes']);
+  assert.deepEqual(a.attached.servers, [{ name: 'tracker', target: 'tracker-mcp' }]);
+  await waitFor(async () => (await agentNow(a.id)).status === 'running', 15000, 'running');
+  const first = await waitFor(() => launches().filter((l) => l.args?.includes('--plugin-dir') && l.args.join(' ').includes('Write the release notes')).at(-1), 15000, 'launched');
+  const plugin = first.args[first.args.indexOf('--plugin-dir') + 1];
+  const config = first.args[first.args.indexOf('--mcp-config') + 1];
+  assert.ok(fs.existsSync(path.join(plugin, '.claude-plugin', 'plugin.json')));
+  assert.match(fs.readFileSync(path.join(plugin, 'skills', 'release-notes', 'SKILL.md'), 'utf8'), /Steps for release-notes/);
+  assert.ok(fs.existsSync(path.join(plugin, 'skills', 'release-notes', 'template.md')), 'its other files come with it');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(config, 'utf8')).mcpServers), ['tracker']);
+  assert.match(first.args.join('\n'), /Skills were attached for this task[\s\S]*- release-notes: Write release notes \(.*skills\/release-notes\/SKILL\.md\)/);
+
+  // While it works: a loose Markdown file becomes a skill and the agent is told; an MCP server waits for a restart, or restarts it.
+  assert.equal((await call('POST', `/agents/${a.id}/extras`, { skills: loose }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
+  const told = (await call('POST', `/agents/${a.id}/extras`, { skills: loose })).body;
+  assert.deepEqual([told.told, told.restartNeeded], [true, false], JSON.stringify(told));
+  assert.match(fs.readFileSync(path.join(plugin, 'skills', 'tone', 'SKILL.md'), 'utf8'), /^---\nname: tone\ndescription: Our tone\n---/);
+  const later = (await call('POST', `/agents/${a.id}/extras`, { mcp: '{"mcpServers": {"docs": {"type": "http", "url": "https://docs.example.com/mcp"}}}' })).body;
+  assert.deepEqual([later.restartNeeded, later.restarted], [true, false]);
+  const before = launches().length;
+  const now = (await call('POST', `/agents/${a.id}/extras`, { mcp: '{"mcpServers": {"wiki": {"command": "wiki-mcp"}}}', restart: true })).body;
+  assert.equal(now.restarted, true);
+  const resumed = await waitFor(() => launches().slice(before).find((l) => l.args.includes('--resume') && l.args.includes('--mcp-config')), 15000, 'resumed with the servers');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(resumed.args[resumed.args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers).sort(), ['docs', 'tracker', 'wiki']);
+  assert.equal((await agentNow(a.id)).desired, 'running');
+
+  // Taken off.
+  const off = (await call('DELETE', `/agents/${a.id}/extras/skill/changelog`)).body;
+  assert.deepEqual(off.attached.skills.map((s) => s.name).sort(), ['release-notes', 'tone']);
+  assert.ok(!fs.existsSync(path.join(plugin, 'skills', 'changelog')));
+  assert.deepEqual((await call('DELETE', `/agents/${a.id}/extras/mcp/docs`)).body.attached.servers.map((s) => s.name).sort(), ['tracker', 'wiki']);
+  assert.equal((await call('DELETE', `/agents/${a.id}/extras/mcp/docs`)).status, 404);
+
+  // A backlog item keeps them for its agent.
+  const [it] = (await call('POST', '/backlog', { items: ['Notes for 2.0'], dir, skills: `${shared}/release-notes`, start: false })).body;
+  assert.equal(it.skills, `${shared}/release-notes`);
+  await call('POST', `/backlog/${it.id}/cancel`);
+  await call('POST', `/agents/${a.id}/stop`);
+});
+
+test('big tasks: a graph of tasks run by agents at once, each landed on one shared branch, then integrated and checked', async () => {
+  const dir = path.join(home, 'big-repo');
+  fs.mkdirSync(dir);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
+  assert.equal((await call('POST', '/projects', { shortcut: 'bt', name: 'big-repo', dir })).status, 200);
+  assert.equal((await call('POST', '/big', { text: 'x', project: 'zz' })).status, 400);
+  assert.equal((await call('POST', '/big', { text: 'x', project: 'bt', parallel: 40 })).status, 400);
+  const btNow = async (id) => (await call('GET', '/big')).body.find((b) => b.id === id);
+
+  const b = (await call('POST', '/big', { text: 'Ship the items page #done', project: 'bt', parallel: 3, check: 'git rev-parse HEAD', review: true })).body;
+  assert.match(b.branch, /^big\/ship-the-items-page-done-[0-9a-f]{6}$/);
+  assert.equal(execFileSync('git', ['rev-parse', b.branch], { cwd: dir, encoding: 'utf8' }).trim(), execFileSync('git', ['rev-parse', 'main'], { cwd: dir, encoding: 'utf8' }).trim());
+  const planned = await waitFor(async () => ((await btNow(b.id)).status === 'review' ? btNow(b.id) : null), 15000, 'plan ready');
+  const task = (id) => planned.tasks.find((t) => t.id === id);
+  // The large task was planned again into two; the part owning a file inside web/ waits for web.
+  assert.equal(task('ui').status, 'split');
+  assert.deepEqual([task('ui.a').dependsOn, task('ui.b').dependsOn], [[], ['ui.a']]);
+  assert.deepEqual(task('web2').dependsOn, ['web']);
+  assert.deepEqual(task('web').dependsOn, ['api']);
+
+  // Start without the docs: every part lands on the shared branch, then the integrator, then the check.
+  assert.equal((await call('POST', `/big/${b.id}/approve`, { skip: ['docs'] })).body.status, 'running');
+  const done = await waitFor(async () => ((await btNow(b.id)).status === 'done' ? btNow(b.id) : null), 120000, 'big task done');
+  const byId = Object.fromEntries(done.tasks.map((t) => [t.id, t]));
+  assert.equal(byId.docs.status, 'cancelled');
+  for (const id of ['api', 'web', 'web2', 'ui.a', 'ui.b', 'integrate-1']) assert.equal(byId[id].status, 'merged', id);
+  assert.ok(Date.parse(byId.web.startedAt) >= Date.parse(byId.api.landed.at), 'web started after the contract landed');
+  assert.deepEqual([done.progress.merged, done.progress.total], [6, 6]);
+  assert.equal(done.checks.at(-1).met, true);
+  const files = execFileSync('git', ['ls-tree', '-r', '--name-only', b.branch], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
+  assert.deepEqual(files, ['INTEGRATED.txt', 'api/part.txt', 'ui/a.txt', 'ui/b.txt', 'web/part.txt', 'web/styles.txt']);
+  assert.equal(execFileSync('git', ['rev-list', '--count', 'main'], { cwd: dir, encoding: 'utf8' }).trim(), '1', 'main is untouched');
+  const items = (await call('GET', '/backlog')).body.items.filter((i) => i.owner === `big:${b.id}`);
+  assert.equal(items.length, 6);
+  assert.ok(items.every((i) => i.status === 'done' && i.base === b.branch));
+  // Landed: their sessions closed (their worktrees and branches stay).
+  await waitFor(async () => (await Promise.all(items.map((i) => agentNow(i.agentId)))).every((x) => x.desired === 'stopped'), 15000, 'landed sessions closed');
+  assert.match((await agentNow(items.find((i) => i.id === byId.web.itemId).agentId)).name, /^ship-the-items-.*-web$/, 'named after its task');
+  assert.match(items.find((i) => i.id === byId.web.itemId).title, /provides: GET \/items returns/);
+
+  const md = (await call('GET', `/big/${b.id}/summary`)).body.markdown;
+  assert.match(md, /^# Ship the items page/);
+  assert.match(md, /6 of 6 tasks merged on `big\//);
+  assert.match(md, /- \[x\] \*\*web2\*\* Add web styles · after web/);
+  // No remote to push to; an agent may not open it either way.
+  assert.match((await call('POST', `/big/${b.id}/pr`)).body.error, /no "origin" remote/);
+  assert.equal((await call('POST', `/big/${b.id}/pr`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
+  assert.equal((await call('DELETE', `/big/${b.id}`)).status, 200);
+});
+
 test("reviews: a reviewer agent on someone else's PR finds blockers and questions; you post the picked ones as a pending review", async () => {
   const origin = makeOrigin('reviews');
   const ghState = path.join(home, 'fake-gh-reviews.json');

@@ -8,6 +8,7 @@ import { dispatchPrompt, hash } from './judge.js';
 import { failedAs } from './health.js';
 import { engineOf } from './engines/index.js';
 import { held } from './hold.js';
+import { readAttach } from './attach.js';
 
 const now = () => new Date().toISOString();
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -115,10 +116,12 @@ export class Backlog extends EventEmitter {
   // ------------------------------------------------------------ editing
 
   /** Queue one item per title. Options are what an agent would take (repo, dir, base, project, ...). */
-  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, priority = 2 } = {}) {
+  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, owner, skills, mcp, name, priority = 2 } = {}) {
     const list = titles.map((t) => String(t ?? '').trim()).filter(Boolean);
     if (!list.length) throw err(400, 'At least one item is required');
     const pr = parsePriority(priority);
+    // Skills and MCP servers for its agent (attach.js): checked now, read again when it starts.
+    if (skills || mcp) readAttach({ skills, mcp }, engineOf(engine || this.config.engine || 'claude').id);
     // A project shortcut fills in the repo / folder / base branch.
     const entry = project ? this.manager.resolveProject(project) : null;
     if (entry) {
@@ -158,6 +161,12 @@ export class Backlog extends EventEmitter {
         designDoc: designDoc ?? null,
         demoPage: demoPage ?? null,
         benchmarks: benchmarks ?? null,
+        // Started, landed and accepted by what made it (a big task, bigtasks.js), not by the queue or autopilot.
+        owner: owner || null,
+        // Its agent's name, when what made it gives one (a big task's task id).
+        name: name || undefined,
+        skills: skills || null,
+        mcp: mcp || null,
         priority: pr,
         order: order + i,
         status: 'queued',
@@ -285,8 +294,10 @@ export class Backlog extends EventEmitter {
       designDoc: it.designDoc ?? undefined,
       demoPage: it.demoPage ?? undefined,
       benchmarks: it.benchmarks ?? undefined,
+      skills: it.skills ?? undefined,
+      mcp: it.mcp ?? undefined,
       priority: it.priority,
-      name: undefined,
+      name: it.name || undefined,
     };
     let agent;
     try {
@@ -391,7 +402,7 @@ export class Backlog extends EventEmitter {
    * Resolves to null while the judge is thinking (dispatch tries again shortly).
    */
   planned(items) {
-    const queued = items.filter((x) => x.status === 'queued');
+    const queued = items.filter((x) => x.status === 'queued' && !x.owner);
     const active = items.filter((x) => x.status === 'active');
     const judge = this.manager.judge;
     if (!judge?.enabled || !queued.length || (queued.length < 2 && !active.length)) return items;
@@ -444,8 +455,8 @@ export class Backlog extends EventEmitter {
     if (it.status !== 'queued') throw err(409, 'Only queued items can be split');
     const titles = (Array.isArray(parts) ? parts : it.aiSplit?.parts ?? []).map((t) => String(t).trim()).filter(Boolean);
     if (titles.length < 2) throw err(400, 'Give at least two parts');
-    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, priority } = it;
-    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, priority });
+    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills, mcp, priority } = it;
+    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills: skills ?? undefined, mcp: mcp ?? undefined, priority });
     this.manager.judge?.feedback('dispatch', { summary: `split "${it.title}"`, verdict: it.aiSplit ? 'split suggested' : 'not suggested', outcome: 'split it' });
     delete this.data.items[id];
     this.changed();
@@ -471,12 +482,12 @@ export class Backlog extends EventEmitter {
       let active = all.filter((x) => x.status === 'active').length;
       const max = this.config.backlogMaxActive ?? 4;
       // Nothing can start: don't spend a judge call on the order.
-      if (active >= max || !all.some((x) => x.status === 'queued' && all.filter((y) => y.projectKey === x.projectKey && y.status === 'active').length < this.limitFor(x.projectKey))) return [];
+      if (active >= max || !all.some((x) => x.status === 'queued' && !x.owner && all.filter((y) => y.projectKey === x.projectKey && y.status === 'active').length < this.limitFor(x.projectKey))) return [];
       const items = this.planned(all);
       if (!items) return [];
       for (const it of items) {
         if (active >= max) break;
-        if (it.status !== 'queued') continue;
+        if (it.status !== 'queued' || it.owner) continue;
         if (it.heldUntil && it.heldUntil > new Date().toISOString().slice(0, 10)) continue;
         const busy = items.filter((x) => x.projectKey === it.projectKey && x.status === 'active').length;
         if (busy >= this.limitFor(it.projectKey)) continue;

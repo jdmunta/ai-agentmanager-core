@@ -180,6 +180,7 @@ import { blameLine, readTranscripts } from './blame.js';
 import { fenceOf, pullBackMessage } from './fence.js';
 import { CHECKLIST_PROMPT, PRINCIPLE_KEYS, checklistMessage, checklistOf, toFix } from '../public/checklist.js';
 import { PROPOSAL_PROMPT, skillPolicy, staleSkillsPrompt } from './skills.js';
+import { attachArgs, attachDir, detach, readAttach, skillsPrompt, writeAttach } from './attach.js';
 import { GroundRules, groundRulesMessage } from './groundrules.js';
 import { autonomySettings, callLadder, eligible as autonomyEligible, levelOf, modelName, parseLevel } from './autonomy.js';
 import { STUCK_DEFAULTS, detectStuck } from './stuck.js';
@@ -820,6 +821,8 @@ export class AgentManager extends EventEmitter {
     reviewing,
     hunting,
     fixing,
+    skills,
+    mcp,
   }) {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
@@ -841,6 +844,9 @@ export class AgentManager extends EventEmitter {
     isolation = isolation === undefined ? this.config.isolation?.default ?? null : isolation || null;
     if (isolation && isolation !== 'container') throw Object.assign(new Error('isolation is "container" or nothing'), { status: 400 });
     if (isolation && !CONTAINER_ENGINES.has(engineId)) throw Object.assign(new Error(`${engineDef.label} can't run in a container yet (Claude Code and Codex can)`), { status: 400 });
+    // Skills and MCP servers of its own (attach.js): read and checked now, copied once it has an id.
+    const attach = skills || mcp ? readAttach({ skills, mcp }, engineId) : null;
+    if (attach && isolation && (attach.skills.length || Object.keys(attach.servers).length)) throw Object.assign(new Error("Skills and MCP servers can't be attached to an agent in a container yet"), { status: 400 });
     // The session moves between folders mid-plan; a container is bound to one folder.
     if (isolation) plan = false;
     const general = NO_REPO.has(kind);
@@ -952,6 +958,7 @@ export class AgentManager extends EventEmitter {
     // Modules where speed matters that the request names: benchmarked (benchmarks.js).
     const named = this.benchModules?.forIssue(agent) ?? [];
     if (named.length) agent.benchModules = named.map((m) => m.path);
+    if (attach && (attach.skills.length || Object.keys(attach.servers).length)) agent.attached = writeAttach(agent.id, attach);
     this.store.put(agent);
     this.registerProject(agent);
     this.changed(agent);
@@ -2379,6 +2386,13 @@ export class AgentManager extends EventEmitter {
     if (system?.markdown) prompts.push(designPrompt(projectOf(agent).name, system.markdown));
     // Credentials it needs: asked for by name and given by the person (vault.js), never pasted in.
     if (task && this.vault && this.config.vault !== false) prompts.push(secretPrompt());
+    // Skills attached to it (attach.js): where they are, for every engine; readable without a prompt.
+    const attachedSkills = skillsPrompt(agent);
+    if (attachedSkills) {
+      prompts.push(attachedSkills);
+      const dir = fs.realpathSync(path.join(attachDir(agent.id), 'plugin', 'skills'));
+      writableDir = writableDir ? [writableDir, dir].flat() : dir;
+    }
     // Appended system prompts last only for the process they're passed to, so they go on every launch.
     // Files attached for it (at creation or in its terminal): readable without a permission prompt.
     const uploads = path.join(paths.uploads, agent.id);
@@ -2406,7 +2420,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     const sandbox = own ? sandboxFor(this.projectEntry(agent)?.network, { port: PORT, lane: this.laneFor(agent) }) : null;
-    return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript(), sandbox }) : [])], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
+    return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript(), sandbox }) : []), ...attachArgs(agent, engine.id)], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
   }
 
   /** Spawn the agent's engine in a PTY, reusing its terminal clients and scrollback. */
@@ -2585,6 +2599,42 @@ export class AgentManager extends EventEmitter {
    * Close the claude process. Session IDs are kept so it can be resumed later.
    * `keepDesired` is for daemon shutdown: the agent comes back on next start.
    */
+  /**
+   * Give a working agent more skills or MCP servers (attach.js). A skill is told to it at once; an MCP
+   * server loads when its session next starts, now with `restart` (the session is resumed).
+   */
+  async addExtras(ref, { skills, mcp, restart = false } = {}) {
+    const agent = this.mustGet(ref);
+    const engine = engineOf(agent);
+    if (agent.isolation === 'container') throw Object.assign(new Error("Skills and MCP servers can't be attached to an agent in a container yet"), { status: 400 });
+    const add = readAttach({ skills, mcp }, engine.id);
+    if (!add.skills.length && !Object.keys(add.servers).length) throw Object.assign(new Error('Name a skill (a SKILL.md or a folder) or an MCP config'), { status: 400 });
+    const attached = writeAttach(agent.id, add, agent.attached);
+    this.patch(agent.id, { attached });
+    const running = Boolean(this.runtimes.get(agent.id)?.pty);
+    if (running && add.skills.length) {
+      const note = skillsPrompt(this.store.get(agent.id), attached.skills.filter((s) => add.skills.some((a) => a.name === s.name)));
+      this.write(agent.id, `\x1b[200~${note}\x1b[201~`);
+      setTimeout(() => this.write(agent.id, '\r'), 200);
+    }
+    const servers = Object.keys(add.servers).length > 0;
+    let restarted = false;
+    if (running && servers && restart) {
+      await this.stop(agent.id, { keepDesired: true });
+      await this.start(agent.id);
+      restarted = true;
+    }
+    return { attached, told: running && add.skills.length > 0, restarted, restartNeeded: running && servers && !restarted };
+  }
+
+  /** Take a skill or an MCP server off an agent (from its next start; a skill is no longer listed to it). */
+  removeExtra(ref, kind, name) {
+    const agent = this.mustGet(ref);
+    const attached = detach(agent.id, agent.attached, kind, name);
+    this.patch(agent.id, { attached });
+    return { attached };
+  }
+
   stop(ref, { timeoutMs = 5000, keepDesired = false } = {}) {
     const agent = this.mustGet(ref);
     if (this.runtimes.get(agent.id)?.pty) this.plugins.emit('agent.stopping', { agent: this.auditView(agent) });
