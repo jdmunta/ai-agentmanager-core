@@ -3,6 +3,10 @@
 // GitHub) are kept on this computer; facts from another computer come in as a file you add.
 // Nothing is sent from here.
 
+// Shown until you save your own, as text to edit rather than a placeholder.
+const EXAMPLE_VALUES = 'Customer obsession: we start from the customer and work backwards\nOwnership: we act on behalf of the whole company\nRaise the bar';
+const EXAMPLE_SCALE = 'Exceeds expectations\nMeets expectations\nPartially meets expectations\nDoes not meet expectations';
+
 export function initSelfReview({ api, esc, toast, $, md }) {
   const dlg = $('#selfreview-dialog');
   const form = $('#sr-form');
@@ -14,8 +18,8 @@ export function initSelfReview({ api, esc, toast, $, md }) {
   const loadedOnce = () => Boolean(view);
   function showInputs() {
     const s = view.settings;
-    form.values.value = s.values;
-    form.scale.value = s.scale;
+    form.values.value = s.values || EXAMPLE_VALUES;
+    form.scale.value = s.scale || EXAMPLE_SCALE;
     form.areas.value = s.areas ?? view.defaultAreas;
     form.skills.value = (s.skills ?? []).join('\n');
     form.emails.value = s.emails.join(', ');
@@ -24,7 +28,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     form.github.checked = s.github;
     const values = s.values.split('\n').filter((l) => l.trim()).length;
     const levels = s.scale.split('\n').filter((l) => l.trim()).length;
-    $('#sr-inputs-state').textContent = `${values ? `${values} value${values === 1 ? '' : 's'}` : 'no values yet'} · ${levels ? `${levels} rating levels` : 'no rating scale yet'} · ${s.emails.length ? s.emails.join(', ') : 'no commit email'}`;
+    $('#sr-inputs-state').textContent = `${values ? `${values} value${values === 1 ? '' : 's'}` : 'example values, not saved'} · ${levels ? `${levels} rating levels` : 'example rating scale, not saved'} · ${s.emails.length ? s.emails.join(', ') : 'no commit email'}`;
     $('#sr-others-list').innerHTML = view.others.length
       ? view.others.map((o) => `<li>${esc(o.machine)}: ${esc(o.period ?? '')}, ${o.repos} repositor${o.repos === 1 ? 'y' : 'ies'} <button type="button" class="small ghost" data-sr-remove="${esc(o.machine)}">Remove</button></li>`).join('')
       : '<li class="hint">None added.</li>';

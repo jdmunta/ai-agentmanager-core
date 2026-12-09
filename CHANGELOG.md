@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.119.1 (2026-12-09)
+
+- **Performance review: examples you can edit.** Company values and the rating scale now open with an example filled in as real text, not faded placeholder text, so you can change it to yours and save. Until you save, Your inputs says "example values, not saved".
+- **Performance review: actions at the top.** Write a first draft, Copy, Download and Save on this computer sit under the title, before Your inputs and the draft, instead of at the bottom of a long page. The × in the corner (or Esc) closes it.
+
 ## 1.119.0 (2026-12-09)
 
 - **Big tasks.** One large piece of work in a project, done by many agents at once on one shared branch (Backlog → **+ Big task**, or `agentmgr big add "<request>" -p <project> --parallel 6 --check "npm test"`). A model plans it into a graph of tasks: the files each owns, what it provides to the others and which it waits for. Contracts come first, a task marked large is planned again into smaller ones, a circle of dependencies is refused, and two tasks that own the same files never run at once. Each task whose dependencies are merged gets its own agent (up to 12 at once), branched from the shared branch with the upstream agents' notes. Landing is one at a time: the shared branch is merged into the task's branch, your check runs there, then the shared branch moves forward. A conflict or failed check goes back to the same agent; after 3 failures the task is split. A merged task's session closes. When all are merged an integrator agent runs the full tests and checks the whole against the request, and a model adds tasks for anything still missing. You can review the plan before it starts, untick tasks, split or retry one, and copy a Markdown summary. Nothing is pushed until you click **Open pull request** (`agentmgr big pr`), which an agent can't. In a real trial a 3-part tool was planned into 6 tasks plus the integrator and merged in about 4 minutes, its 31 tests passing, with main untouched.
