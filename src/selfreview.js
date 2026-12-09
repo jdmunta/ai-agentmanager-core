@@ -1,15 +1,20 @@
 // Performance review: a draft of your own (self) performance review for a year, a half or a quarter, in the sections
-// a review form asks for: accomplishments and contributions, roadblocks and solutions, company
-// values, strengths and development areas, and an overall rating.
+// a review form asks for: accomplishments and contributions, roadblocks and solutions, the areas
+// beyond the code a review weighs (architecture and design, communication, collaboration and
+// mentoring, goals and impact, by default; yours to name), company values, strengths and
+// development areas, and an overall rating.
 //
 // Your inputs, kept in config.json ("selfReview"): your company's values, its rating scale, the
-// emails you commit with, extra folders to look in, and whether to ask GitHub. The facts come from
-// what is on this computer, with no model call:
+// areas, the emails you commit with, extra folders to look in, and whether to ask GitHub. The facts
+// come from what is on this computer, with no model call:
 //   git history     your commits in every repository this computer knows (the agents' folders,
-//                   the repo cache, and the folders you add), over the whole period
-//   GitHub          the pull requests you merged, and the ones you reviewed (gh, when allowed)
+//                   the repo cache, and the folders you add), over the whole period, with what
+//                   each touched beyond code: design records, docs, interfaces, new files
+//   GitHub          the pull requests you merged (and how their descriptions read), the ones you
+//                   reviewed, the issues you opened and others' you took part in (gh, when allowed)
 //   the app         pull requests merged, tasks finished, bugs fixed, what got in the way and how it
-//                   was solved, what held up after merging, outcomes measured after shipping
+//                   was solved, what held up after merging, outcomes measured after shipping, the
+//                   decisions recorded (plans reviewed, design trade-offs), goals, dates, PRD reviews
 //   other computers facts exported there ("Export this computer's facts") and added here; nothing
 //                   goes through the hub or the network
 // From these it writes the review with the evidence only, then, when asked, one tool-less call on
@@ -26,6 +31,7 @@ import { keptPrivate } from './private.js';
 import { ghBin } from './tracker.js';
 import { TEST_FILE } from './traceability.js';
 import { areaOf } from './weekly.js';
+import { STAGES } from './milestones.js';
 
 const DAY = 86_400_000;
 const PRIVATE = '(kept private)';
@@ -44,6 +50,10 @@ const inRange = (iso, p) => {
   return t >= p.start && t < p.end;
 };
 // Not counted as lines written: lock files, vendored and built code.
+// What a file is beyond code: a design record (ADR, RFC, design doc), other docs, an interface between parts.
+const DESIGN_FILE = /((^|\/)(adrs?|rfcs?|designs?|architecture|decisions)\/[^/]*|(^|\/)(design|architecture)[^/]*|(^|\/)(adr|rfc)[-_ ]?\d[^/]*)\.(md|mdx|rst|adoc|txt)$/i;
+const DOC_FILE = /\.(md|mdx|rst|adoc)$|(^|\/)docs?\//i;
+const INTERFACE_FILE = /\.(proto|graphql|gql|thrift|avsc)$|(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$|(^|\/)(migrations?|schemas?)\/|\.d\.ts$/i;
 const NOT_WRITTEN = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|go\.sum|composer\.lock|Gemfile\.lock)$|(^|\/)(node_modules|vendor|dist|build|\.next)\/|\.min\.(js|css)$|\.map$/;
 
 // ---------------------------------------------------------------- the period
@@ -82,13 +92,20 @@ export function defaultPeriod(t = Date.now()) {
 
 // ---------------------------------------------------------------- your inputs
 
-export const SETTINGS_DEFAULTS = { values: '', scale: '', emails: [], githubUsers: [], folders: [], github: true };
+// The areas beyond the code a review weighs, until you name your form's own.
+export const DEFAULT_AREAS = [
+  'Architecture and design: how the systems were shaped; design records, decisions and their trade-offs, new components, the interfaces between parts',
+  'Communication: design docs, pull request descriptions, documentation and release notes, issues raised, keeping people informed',
+  "Collaboration and mentoring: reviews of others' work, discussions on their issues and pull requests, unblocking others",
+  'Goals and impact: the goals and dates committed to and how they went, outcomes measured after shipping',
+].join('\n');
+export const SETTINGS_DEFAULTS = { values: '', scale: '', areas: null, emails: [], githubUsers: [], folders: [], github: true };
 
 /** Your inputs from config.json, tidied. */
 export function settingsOf(config = {}) {
   const s = { ...SETTINGS_DEFAULTS, ...config.selfReview };
   const list = (v) => (Array.isArray(v) ? v : lines(v)).map((x) => String(x).trim()).filter(Boolean);
-  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
+  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), areas: s.areas == null ? null : String(s.areas), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
 }
 
 /** What was sent, checked: { values, scale, emails, folders, github }. Throws with a status. */
@@ -97,12 +114,15 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   const list = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[\n,]/)).map((x) => String(x).trim()).filter(Boolean);
   if ('values' in input) out.values = String(input.values ?? '').trim();
   if ('scale' in input) out.scale = String(input.scale ?? '').trim();
+  // The default areas as sent back stay the default (null), so a better default reaches you later; empty is none.
+  if ('areas' in input) out.areas = input.areas == null || String(input.areas).trim() === DEFAULT_AREAS ? null : String(input.areas).trim();
   if ('emails' in input) out.emails = [...new Set(list(input.emails).map((e) => e.toLowerCase()))];
   if ('githubUsers' in input) out.githubUsers = [...new Set(list(input.githubUsers).map((u) => u.replace(/^@/, '')))];
   if ('folders' in input) out.folders = [...new Set(list(input.folders))];
   if ('github' in input) out.github = input.github === true || input.github === 'on';
   if (out.values.length > 6000) throw err(400, 'Company values: at most 6000 characters');
   if (out.scale.length > 2000) throw err(400, 'Rating scale: at most 2000 characters');
+  if ((out.areas ?? '').length > 3000) throw err(400, 'Areas: at most 3000 characters');
   if (out.emails.length > 20) throw err(400, 'At most 20 commit emails');
   if (out.emails.some((e) => e.length > 200 || /\s/.test(e))) throw err(400, 'A commit email has no spaces');
   if (out.githubUsers.length > 10) throw err(400, 'At most 10 GitHub users');
@@ -122,6 +142,9 @@ export function valuesOf(text) {
       return m ? { name: m[1].trim(), about: m[2].trim() } : { name: l, about: '' };
     });
 }
+
+/** The areas beyond the code, as values are: yours, or the default ones. */
+export const areasOf = (s) => valuesOf(s.areas == null ? DEFAULT_AREAS : s.areas).slice(0, 8);
 
 /** The rating scale, one level a line, best first: "Exceeds expectations", "5 - Outstanding". */
 export const scaleOf = (text) => lines(text).map((l) => l.replace(/^[-*•]\s*/, '')).filter(Boolean).slice(0, 10);
@@ -178,10 +201,17 @@ export function parseLog(text) {
   for (const chunk of String(text).split('\x1e').slice(1)) {
     const [head, ...rest] = chunk.split('\n');
     const [sha, date, email, subject] = head.split('\x1f');
-    const c = { sha, date: new Date(date).toISOString(), email: String(email ?? '').toLowerCase(), subject: clip(subject, 200), files: 0, added: 0, removed: 0, tests: 0, areas: [] };
+    const c = { sha, date: new Date(date).toISOString(), email: String(email ?? '').toLowerCase(), subject: clip(subject, 200), files: 0, added: 0, removed: 0, tests: 0, areas: [], design: 0, docs: 0, interfaces: 0, newFiles: 0, spread: 0 };
     const areas = {};
     for (const l of rest) {
       if (!l.trim()) continue;
+      // From --summary: " create mode 100644 <file>" is a new file (new code counted); renames and modes are not files.
+      const sm = /^ (create|delete) mode \d+ (.+)$/.exec(l);
+      if (sm) {
+        if (sm[1] === 'create' && !NOT_WRITTEN.test(sm[2]) && !TEST_FILE.test(sm[2]) && !DOC_FILE.test(sm[2])) c.newFiles++;
+        continue;
+      }
+      if (/^ (rename|copy|mode change) /.test(l)) continue;
       // "<added>\t<removed>\t<file>" from --numstat; a bare file name from --name-only (no line counts).
       const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(l);
       if (!m) c.added = c.removed = null;
@@ -189,12 +219,17 @@ export function parseLog(text) {
       const file = raw.includes(' => ') ? raw.replace(/\{([^}]*) => ([^}]*)\}/, '$2').replace(/^.* => /, '') : raw;
       c.files++;
       if (TEST_FILE.test(file)) c.tests++;
-      if (m && c.added !== null && !NOT_WRITTEN.test(file)) {
+      // Lines of shipping code: not tests, docs, lock files or built code.
+      if (m && c.added !== null && !NOT_WRITTEN.test(file) && !TEST_FILE.test(file) && !DOC_FILE.test(file)) {
         c.added += m[1] === '-' ? 0 : Number(m[1]);
         c.removed += m[2] === '-' ? 0 : Number(m[2]);
       }
+      if (DESIGN_FILE.test(file)) c.design++;
+      else if (DOC_FILE.test(file)) c.docs++;
+      if (INTERFACE_FILE.test(file)) c.interfaces++;
       areas[areaOf(file)] = (areas[areaOf(file)] ?? 0) + 1;
     }
+    c.spread = Object.keys(areas).length;
     c.areas = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([a]) => a);
     out.push(c);
   }
@@ -204,10 +239,25 @@ export function parseLog(text) {
 /** Your commits in one repository over the period, on any branch, without merges. */
 export async function commitsIn(repo, emails, p) {
   if (!emails.length) return [];
-  const args = ['log', '--branches', '--remotes', '--tags', '--no-merges', '--regexp-ignore-case', `--since=${new Date(p.start).toISOString()}`, `--until=${new Date(p.end).toISOString()}`, `--max-count=${MAX_COMMITS}`, repo.partial ? '--name-only' : '--numstat', '--format=%x1e%H%x1f%aI%x1f%ae%x1f%s'];
+  const args = ['log', '--branches', '--remotes', '--tags', '--no-merges', '--regexp-ignore-case', `--since=${new Date(p.start).toISOString()}`, `--until=${new Date(p.end).toISOString()}`, `--max-count=${MAX_COMMITS}`, ...(repo.partial ? ['--name-only'] : ['--numstat', '--summary']), '--format=%x1e%H%x1f%aI%x1f%ae%x1f%s'];
   for (const e of emails) args.push(`--author=${reEscape(e)}`);
   const text = await exec('git', args, { cwd: repo.dir }).catch(() => '');
   return parseLog(text).filter((c) => inRange(c.date, p) && !/^agentmgr checkpoint/.test(c.subject));
+}
+
+/**
+ * The releases in one repository over the period: its tags made by you (the tagger) or on a commit
+ * of yours, [{ tag, date }], oldest first.
+ */
+export async function releasesIn(repo, emails, p) {
+  if (!emails.length) return [];
+  const text = await exec('git', ['for-each-ref', 'refs/tags', '--sort=creatordate', '--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(taggeremail)%1f%(authoremail)%1f%(*authoremail)'], { cwd: repo.dir }).catch(() => '');
+  const mine = new Set(emails.map((e) => `<${e.toLowerCase()}>`));
+  return lines(text)
+    .map((l) => l.split('\x1f'))
+    .filter(([tag, date, ...who]) => tag && date && inRange(date, p) && who.some((w) => mine.has(String(w).toLowerCase())))
+    .slice(-300)
+    .map(([tag, date]) => ({ tag, date: new Date(date).toISOString() }));
 }
 
 // ---------------------------------------------------------------- GitHub
@@ -219,7 +269,13 @@ export function repoRef(url) {
 }
 
 const day = (t) => new Date(t).toISOString().slice(0, 10);
-const ghCommit = (sha, date, email, message) => ({ sha, date: new Date(date).toISOString(), email: String(email ?? '').toLowerCase(), subject: clip(String(message ?? '').split('\n')[0], 200), files: 0, added: null, removed: null, tests: 0, areas: [] });
+const ghCommit = (sha, date, email, message) => ({ sha, date: new Date(date).toISOString(), email: String(email ?? '').toLowerCase(), subject: clip(String(message ?? '').split('\n')[0], 200), files: 0, added: null, removed: null, tests: 0, areas: [], design: 0, docs: 0, interfaces: 0, newFiles: 0, spread: 0 });
+
+/** How a pull request's description reads, without keeping it: its words and headings. */
+export function described(body) {
+  const b = String(body ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  return { words: (b.match(/[\p{L}\p{N}]\S*/gu) ?? []).length, sections: (b.match(/^#{1,6}\s+\S/gm) ?? []).length };
+}
 
 /** Run gh on a host (GH_HOST), answering its output. */
 export const ghRun = (args, host, { bin = ghBin() } = {}) => exec(bin, args, { timeout: 120_000, env: host && host !== 'github.com' ? { GH_HOST: host } : {} });
@@ -230,17 +286,21 @@ export const ghRun = (args, host, { bin = ghBin() } = {}) => exec(bin, args, { t
  * GitHub's limits, so the repositories are found first (the agents' `repos`, those of your merged
  * pull requests, those you pushed to in the period, and one small search per user and email),
  * then each one's commits by each user and email are listed with the API, a few at a time, from its
- * default branch (so a stale copy on this computer does not cut the history short).
- * `users`: logins (none: the one gh is signed in as on each host). Errors are kept, not thrown.
+ * default branch (so a stale copy on this computer does not cut the history short). And how you
+ * worked with others: how your pull requests' descriptions read (their length and sections; the
+ * text is not kept), the issues you opened, and others' issues and
+ * pull requests you commented on. `users`: logins (none: the one gh is signed in as on each host). Errors are kept, not thrown.
  */
 export async function githubFacts(p, { users = [], emails = [], repos = [], run = ghRun, pace = 2500, backoff = 60_000, maxRepos = 150, parallel = 4 } = {}) {
-  const none = { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], repos: [] };
+  const none = { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], issues: [], discussed: [], repos: [] };
   if (process.env.AGENTMGR_NO_GH) return { ...none, error: 'GitHub is off here (AGENTMGR_NO_GH)' };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const hosts = [...new Set(['github.com', ...repos.map((r) => r.host)])];
   const errors = [];
   const merged = new Map();
   const reviewed = new Map();
+  const issues = new Map();
+  const discussed = new Map();
   const out = [];
   const usersBy = {};
   const since = new Date(p.start).toISOString();
@@ -281,13 +341,18 @@ export async function githubFacts(p, { users = [], emails = [], repos = [], run 
     for (const r of repos.filter((x) => x.host === host)) note(r.name);
     // Pull requests: merged by you, and others' you reviewed.
     const range = `${day(p.start)}..${day(p.end - DAY)}`;
-    const pr = (x) => ({ title: clip(x.title, 200), url: x.url, repo: x.repository?.nameWithOwner ?? '', date: x.closedAt, author: x.author?.login ?? '' });
+    const pr = (x) => ({ title: clip(x.title, 200), url: x.url, repo: x.repository?.nameWithOwner ?? '', date: x.closedAt, author: x.author?.login ?? '', ...(typeof x.body === 'string' ? described(x.body) : {}) });
     for (const login of logins) {
-      for (const x of await json(['search', 'prs', '--author', login, '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author'])) {
+      for (const x of await json(['search', 'prs', '--author', login, '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author,body'])) {
         merged.set(x.url, pr(x));
         note(x.repository?.nameWithOwner);
       }
       for (const x of await json(['search', 'prs', '--reviewed-by', login, '--merged-at', range, '--limit', '1000', '--json', 'title,url,repository,closedAt,author'])) reviewed.set(x.url, pr(x));
+      // Issues you raised, and others' issues and pull requests you took part in (updated in the period).
+      for (const x of await json(['search', 'issues', '--author', login, '--created', range, '--limit', '300', '--json', 'title,url,repository,createdAt,commentsCount'])) issues.set(x.url, { title: clip(x.title, 200), url: x.url, repo: x.repository?.nameWithOwner ?? '', date: x.createdAt, comments: x.commentsCount ?? 0 });
+      for (const x of await json(['search', 'issues', '--commenter', login, '--updated', range, '--include-prs', '--limit', '300', '--json', 'title,url,repository,updatedAt,author,isPullRequest'])) {
+        if (!logins.includes(x.author?.login)) discussed.set(x.url, { title: clip(x.title, 200), url: x.url, repo: x.repository?.nameWithOwner ?? '', date: x.updatedAt, author: x.author?.login ?? '', pr: Boolean(x.isPullRequest) });
+      }
     }
     // Repositories pushed to in the period: yours and your organizations' (the signed-in user), others' public ones.
     for (const login of logins) {
@@ -303,7 +368,7 @@ export async function githubFacts(p, { users = [], emails = [], repos = [], run 
     }
     // Each repository's commits by each of you, a few repositories at a time.
     const queue = [...names.values()].slice(0, maxRepos);
-    if (names.size > maxRepos) errors.push(`${host}: only the first ${maxRepos} of ${names.size} repositories were read`);
+    if (names.size > maxRepos) errors.push(`${host}: your commits were read in only the first ${maxRepos} of ${names.size} repositories`);
     const worker = async () => {
       for (let name = queue.shift(); name; name = queue.shift()) {
         const commits = new Map();
@@ -321,16 +386,19 @@ export async function githubFacts(p, { users = [], emails = [], repos = [], run 
     await Promise.all(Array.from({ length: parallel }, worker));
   }
   for (const u of merged.keys()) reviewed.delete(u);
-  return { asked: true, error: errors[0] ?? null, errors, users: usersBy, merged: [...merged.values()], reviewed: [...reviewed.values()], repos: out.sort((x, y) => x.name.localeCompare(y.name)) };
+  for (const u of [...merged.keys(), ...reviewed.keys()]) discussed.delete(u);
+  return { asked: true, error: errors[0] ?? null, errors, users: usersBy, merged: [...merged.values()], reviewed: [...reviewed.values()], issues: [...issues.values()], discussed: [...discussed.values()], repos: out.sort((x, y) => x.name.localeCompare(y.name)) };
 }
 
 // ---------------------------------------------------------------- the app's record
 
 /**
  * What the app recorded over the period. `events`: the work record; `agents`: [{ agent, project }];
- * `quality`: its items. Work kept private is counted, not described.
+ * `quality`: its items; `decisions`: the decision log's entries; `goals`: the goals; `dates`: the
+ * projects' dates ([{ project, label, date, reachedAt }]); `prdReviews`: the PRD reviews. Work kept
+ * private is counted, not described.
  */
-export function appFacts({ p, events = [], agents = [], quality = [] }) {
+export function appFacts({ p, events = [], agents = [], quality = [], decisions = [], goals = [], dates = [], prdReviews = [] }) {
   const hidden = new Set(agents.filter((x) => keptPrivate(x.agent)).map((x) => x.agent.id));
   const byId = new Map(agents.map((x) => [x.agent.id, x]));
   const row = (e) => (hidden.has(e.agent_id) ? null : { date: e.date, project: e.project || 'Other', title: clip(e.title, 200), link: e.link || null, bugs: e.bugs || '' });
@@ -358,9 +426,33 @@ export function appFacts({ p, events = [], agents = [], quality = [] }) {
   const outcomes = agents
     .filter(({ agent: a }) => a.outcome?.status === 'agreed' && a.outcome.verdict && a.outcome.after?.at && inRange(a.outcome.after.at, p) && !hidden.has(a.id))
     .map(({ agent: a }) => ({ date: a.outcome.after.at, title: clip(String(a.intent ?? a.name).split('\n')[0], 160), what: a.outcome.what, before: a.outcome.baseline?.value ?? null, after: a.outcome.after.value, target: `${a.outcome.op} ${a.outcome.target}`, verdict: a.outcome.verdict }));
+  // Beyond the code: what was decided and why, the goals and dates worked to, PRDs checked against the work.
+  const decided = decisions
+    .filter((d) => d && !d.superseded && inRange(d.at, p) && !hidden.has(d.agentId))
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .slice(-300)
+    .map((d) => ({ date: d.at, project: d.project?.name || 'Other', kind: d.kind, title: clip(d.title, 160), decision: clip(d.decision, 220), why: d.why ? clip(d.why, 220) : null }));
+  const goalRows = goals
+    .filter((g) => g && (inRange(g.doneAt, p) || inRange(g.createdAt, p)))
+    .map((g) => ({ date: g.doneAt ?? g.createdAt, title: clip(g.title ?? g.text, 160), status: g.status, projects: g.projects ?? [], tasks: (g.items ?? []).length, done: (g.items ?? []).filter((it) => it.status === 'done').length }));
+  const today = new Date().toISOString().slice(0, 10);
+  const dateRows = dates
+    .filter((d) => d?.date && inRange(`${d.date}T12:00:00Z`, p))
+    .map((d) => ({ date: `${d.date}T12:00:00.000Z`, title: `${d.project}: ${d.label} (${d.date})`, met: d.reachedAt ? (d.reachedAt.slice(0, 10) <= d.date ? 'on time' : `late, met ${d.reachedAt.slice(0, 10)}`) : d.date < today ? 'not marked as met' : 'still ahead' }));
+  const prds = [];
+  for (const r of prdReviews ?? []) {
+    const run = (r.runs ?? []).find((x) => x.status === 'done' && inRange(x.doneAt, p));
+    if (!run) continue;
+    const c = run.result?.counts ?? {};
+    prds.push({ date: run.doneAt, title: clip(r.title, 160), project: r.project ?? '', counts: Object.entries(c).filter(([, n]) => n).map(([k, n]) => `${n} ${k.replace(/_/g, ' ')}`).join(', ') });
+  }
   return {
     merged,
     finished,
+    decisions: decided,
+    goals: goalRows,
+    dates: dateRows,
+    prdReviews: prds,
     bugsFixed: of('bug_fixed'),
     filed: of('issue_filed'),
     delivered: delivered.slice(0, 300),
@@ -380,7 +472,9 @@ export function joinFacts(list, p) {
   const repos = new Map();
   const prs = new Map();
   const reviewed = new Map();
-  const app = { merged: [], finished: [], bugsFixed: [], filed: [], delivered: [], roadblocks: [], afterwards: [], outcomes: [], held: { checked: 0, problems: 0 }, keptPrivate: 0, privateCommits: 0 };
+  const issues = new Map();
+  const discussed = new Map();
+  const app = { merged: [], finished: [], bugsFixed: [], filed: [], delivered: [], roadblocks: [], afterwards: [], outcomes: [], decisions: [], goals: [], dates: [], prdReviews: [], held: { checked: 0, problems: 0 }, keptPrivate: 0, privateCommits: 0 };
   const seen = new Set();
   const once = (k) => (seen.has(k) ? false : (seen.add(k), true));
   const machines = [];
@@ -388,19 +482,26 @@ export function joinFacts(list, p) {
     machines.push({ machine: f.machine, gathered: f.gathered, imported: Boolean(f.imported) });
     for (const r of [...(f.repos ?? []), ...(f.github?.repos ?? [])]) {
       const key = r.remote ? r.name.toLowerCase() : `${f.machine}:${r.name}`;
-      const repo = repos.get(key) ?? { name: r.name, remote: r.remote || '', commits: [] };
+      const repo = repos.get(key) ?? { name: r.name, remote: r.remote || '', commits: [], releases: [] };
+      for (const x of r.releases ?? []) if (inRange(x.date, p) && !repo.releases.some((y) => y.tag === x.tag)) repo.releases.push(x);
       for (const c of r.commits ?? []) {
         if (!inRange(c.date, p)) continue;
         const had = commits.get(c.sha);
         if (!had) commits.set(c.sha, (repo.commits.push(c), c));
-        else if ((had.added === null && c.added !== null) || (!had.files && c.files)) Object.assign(had, { added: c.added, removed: c.removed, files: c.files, tests: c.tests, areas: c.areas });
+        else if ((had.added === null && c.added !== null) || (!had.files && c.files)) Object.assign(had, { added: c.added, removed: c.removed, files: c.files, tests: c.tests, areas: c.areas, design: c.design, docs: c.docs, interfaces: c.interfaces, newFiles: c.newFiles, spread: c.spread });
       }
       repos.set(key, repo);
     }
     for (const x of f.github?.merged ?? []) if (inRange(x.date, p)) prs.set(x.url, x);
     for (const x of f.github?.reviewed ?? []) if (inRange(x.date, p)) reviewed.set(x.url, x);
+    for (const x of f.github?.issues ?? []) if (inRange(x.date, p)) issues.set(x.url, x);
+    for (const x of f.github?.discussed ?? []) if (inRange(x.date, p)) discussed.set(x.url, x);
     for (const k of ['merged', 'finished', 'bugsFixed', 'filed', 'delivered', 'roadblocks', 'afterwards', 'outcomes']) {
       for (const x of f.app?.[k] ?? []) if (inRange(x.date, p) && once(`${k}\n${x.link ?? ''}\n${x.title ?? x.text}`)) app[k].push(x);
+    }
+    // These repeat their titles ("Plan for …" each time), so told apart by their date too.
+    for (const k of ['decisions', 'goals', 'dates', 'prdReviews']) {
+      for (const x of f.app?.[k] ?? []) if (inRange(x.date, p) && once(`${k}\n${x.date}\n${x.title}`)) app[k].push(x);
     }
     app.held.checked += f.app?.held?.checked ?? 0;
     app.held.problems += f.app?.held?.problems ?? 0;
@@ -408,7 +509,25 @@ export function joinFacts(list, p) {
     app.privateCommits += f.privateCommits ?? 0;
   }
   for (const x of reviewed.keys()) if (prs.has(x)) reviewed.delete(x);
-  return { period: p, machines, repos: [...repos.values()].filter((r) => r.commits.length), prs: [...prs.values()], reviewed: [...reviewed.values()], app, github: list.map((f) => f.github).filter(Boolean) };
+  for (const x of discussed.keys()) if (prs.has(x) || reviewed.has(x)) discussed.delete(x);
+  for (const r of repos.values()) r.releases.sort((a, b) => a.date.localeCompare(b.date));
+  return { period: p, machines, repos: [...repos.values()].filter((r) => r.commits.length), prs: [...prs.values()], reviewed: [...reviewed.values()], issues: [...issues.values()], discussed: [...discussed.values()], app, github: list.map((f) => f.github).filter(Boolean) };
+}
+
+/** What shipped, month by month: releases, pull requests merged, commits and lines of shipping code. */
+export function progressOf(j) {
+  const by = {};
+  const at = (d) => (by[d.slice(0, 7)] ??= { month: d.slice(0, 7), releases: 0, prs: 0, commits: 0, added: 0 });
+  for (const r of j.repos) {
+    for (const c of r.commits) {
+      const m = at(c.date);
+      m.commits++;
+      if (c.added !== null && c.added + c.removed <= BULK) m.added += c.added;
+    }
+    for (const x of r.releases ?? []) at(x.date).releases++;
+  }
+  for (const x of j.prs) at(x.date).prs++;
+  return Object.values(by).sort((a, b) => a.month.localeCompare(b.month));
 }
 
 /** The numbers behind the review: per repository and overall. */
@@ -419,20 +538,24 @@ export function totalsOf(j) {
       const months = new Set();
       let added = 0;
       let removed = 0;
-      let tests = 0;
       let counted = 0;
+      const beyond = { design: 0, docs: 0, interfaces: 0, newFiles: 0, broad: 0 };
       for (const c of r.commits) {
+        if (c.design) beyond.design++;
+        if (c.docs) beyond.docs++;
+        if (c.interfaces) beyond.interfaces++;
+        beyond.newFiles += c.newFiles ?? 0;
+        if ((c.spread ?? 0) >= 3) beyond.broad++;
         if (c.added !== null && c.added + c.removed <= BULK) {
           counted++;
           added += c.added;
           removed += c.removed;
         }
-        if (c.tests) tests++;
         months.add(c.date.slice(0, 7));
         for (const a of c.areas) areas[a] = (areas[a] ?? 0) + 1;
       }
       const dates = r.commits.map((c) => c.date).sort();
-      return { name: r.name, remote: r.remote, commits: r.commits.length, added, removed, linesOf: counted, withTests: tests, months: months.size, first: dates[0], last: dates.at(-1), areas: Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([area, n]) => ({ area, n })) };
+      return { name: r.name, remote: r.remote, commits: r.commits.length, added, removed, linesOf: counted, releases: (r.releases ?? []).length, firstRelease: r.releases?.[0] ?? null, lastRelease: r.releases?.at(-1) ?? null, ...beyond, months: months.size, first: dates[0], last: dates.at(-1), areas: Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([area, n]) => ({ area, n })) };
     })
     .sort((a, b) => b.commits - a.commits);
   const sum = (k) => repos.reduce((n, r) => n + r[k], 0);
@@ -444,11 +567,29 @@ export function totalsOf(j) {
     commits: sum('commits'),
     added: sum('added'),
     removed: sum('removed'),
-    withTests: sum('withTests'),
+    releases: sum('releases'),
+    progress: progressOf(j),
+    designCommits: sum('design'),
+    docsCommits: sum('docs'),
+    interfaceCommits: sum('interfaces'),
+    newFiles: sum('newFiles'),
+    broadCommits: sum('broad'),
     activeMonths: months.size,
     prsMerged: j.prs.length,
     prRepos: Object.entries(prRepos).sort((a, b) => b[1] - a[1]).map(([repo, n]) => ({ repo, n })),
     reviewed: j.reviewed.length,
+    prsDescribed: j.prs.filter((x) => x.words != null).length,
+    prsWellDescribed: j.prs.filter((x) => x.words >= 50).length,
+    issuesOpened: (j.issues ?? []).length,
+    discussed: (j.discussed ?? []).length,
+    decisions: j.app.decisions.length,
+    plansReviewed: j.app.decisions.filter((d) => d.kind === 'plan').length,
+    designDecisions: j.app.decisions.filter((d) => d.kind === 'design' || d.kind === 'tradeoff').length,
+    goals: j.app.goals.length,
+    goalsDone: j.app.goals.filter((g) => g.status === 'done').length,
+    dates: j.app.dates.length,
+    datesOnTime: j.app.dates.filter((d) => d.met === 'on time').length,
+    prdReviews: j.app.prdReviews.length,
     appMerged: j.app.merged.length,
     finished: j.app.finished.length,
     bugsFixed: j.app.bugsFixed.length,
@@ -462,6 +603,8 @@ export function totalsOf(j) {
 // ---------------------------------------------------------------- the review
 
 const SECTIONS = ['Accomplishments and contributions', 'Roadblocks and solutions', 'Company values', 'Strengths and development areas', 'Overall performance rating'];
+const KINDS = { plan: ['plan reviewed', 'plans reviewed'], acceptance: ['"what done means" agreed', '"what done means" agreed'], answer: ["agent's question answered", "agents' questions answered"], design: ['design decision', 'design decisions'], tradeoff: ['trade-off', 'trade-offs'], manual: ['decision recorded', 'decisions recorded'] };
+const KIND = Object.fromEntries(Object.entries(KINDS).map(([k, [one]]) => [k, one]));
 const link = (title, url) => (url ? `[${title}](${url})` : title);
 /** A remote's web page: https as it is, "git@host:owner/repo.git" as https://host/owner/repo; else null. */
 export function webUrl(remote) {
@@ -473,14 +616,87 @@ export function webUrl(remote) {
 const short = (c) => c.sha.slice(0, 7);
 const VERDICT = { achieved: 'Achieved', not_achieved: 'Not achieved', unclear: 'Unclear' };
 
-/** The evidence, as Markdown: what every section draws on, to check a draft against. */
-export function evidenceMarkdown(j, t = totalsOf(j)) {
-  const out = ['## Evidence', ''];
+/** The commits that show a kind of work beyond code, newest last: "repo abc1234 subject". */
+const commitsWith = (j, test, n) =>
+  j.repos
+    .flatMap((r) => r.commits.filter(test).map((c) => ({ ...c, repo: r.name })))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-n)
+    .map((c) => `${c.date.slice(0, 10)} ${c.repo} ${short(c)} ${c.subject}`);
+
+/** The evidence beyond the code: design and architecture, communication, collaboration, goals and dates. */
+function beyondEvidence(j, t) {
+  const out = [];
+  const a = j.app;
+  const design = [];
+  const counts = [
+    t.designCommits ? `${plural(t.designCommits, 'commit')} to design records (ADRs, RFCs, design docs)` : '',
+    t.interfaceCommits ? `${plural(t.interfaceCommits, 'commit')} to interfaces between parts (API definitions, schemas, migrations, type declarations)` : '',
+    t.newFiles ? `${plural(t.newFiles, 'new code file')}` : '',
+    t.broadCommits ? `${plural(t.broadCommits, 'commit')} across three or more areas of a repository` : '',
+  ].filter(Boolean);
+  if (counts.length) design.push(`${counts.join('; ')}.`, '');
+  for (const l of commitsWith(j, (c) => c.design, 10)) design.push(`- ${l}`);
+  if (t.designCommits) design.push('');
+  if (a.decisions.length) {
+    const by = {};
+    for (const d of a.decisions) by[d.kind] = (by[d.kind] ?? 0) + 1;
+    design.push(`Decisions recorded (${a.decisions.length}): ${Object.entries(by).map(([k, n]) => (KINDS[k] ? `${n} ${KINDS[k][n === 1 ? 0 : 1]}` : `${n} ${k}`)).join(', ')}.`, '');
+    const shown = [...a.decisions.filter((d) => d.kind !== 'answer'), ...a.decisions.filter((d) => d.kind === 'answer')].slice(0, 25);
+    for (const d of shown) design.push(`- ${d.date.slice(0, 10)} ${d.title} (${d.project}, ${KIND[d.kind] ?? d.kind}): ${d.decision}${d.why ? `. Why: ${d.why}` : ''}`);
+    design.push('');
+  }
+  if (a.prdReviews.length) design.push('PRDs checked against the work:', '', ...a.prdReviews.map((r) => `- ${r.date.slice(0, 10)} ${r.title} (${r.project}): ${r.counts || 'no items'}`), '');
+  if (design.length) out.push('### Design and architecture', '', ...design);
+  const talk = [];
+  if (t.prsDescribed) talk.push(`Pull request descriptions: of ${plural(t.prsDescribed, 'merged pull request')} read, ${t.prsWellDescribed} have 50 words or more.`, '');
+  if (t.docsCommits) talk.push(`${plural(t.docsCommits, 'commit')} to documentation (READMEs, docs, changelogs).`, '');
+  if (j.issues?.length) {
+    talk.push(`Issues you opened (${j.issues.length}):`, '');
+    for (const x of [...j.issues].sort((a2, b) => a2.date.localeCompare(b.date)).slice(0, 30)) talk.push(`- ${x.date.slice(0, 10)} ${link(x.title, x.url)} (${x.repo}${x.comments ? `, ${plural(x.comments, 'comment')}` : ''})`);
+    if (j.issues.length > 30) talk.push(`- … and ${j.issues.length - 30} more`);
+    talk.push('');
+  }
+  if (talk.length) out.push('### Communication', '', ...talk);
+  if (j.discussed?.length) {
+    out.push('### Working with others', '', `You took part in ${plural(j.discussed.length, 'discussion')} on others' issues and pull requests, in ${[...new Set(j.discussed.map((x) => x.repo))].slice(0, 12).join(', ')}:`, '');
+    for (const x of j.discussed.slice(0, 20)) out.push(`- ${link(x.title, x.url)} (${x.pr ? 'pull request' : 'issue'} by ${x.author || 'someone'}, ${x.repo})`);
+    out.push('');
+  }
+  if (a.goals.length || a.dates.length) {
+    out.push('### Goals and dates', '');
+    for (const g of a.goals) out.push(`- Goal: ${g.title} (${g.status}${g.tasks ? `, ${g.done} of ${plural(g.tasks, 'task')} done` : ''})`);
+    for (const d of a.dates) out.push(`- Date: ${d.title}, ${d.met}`);
+    out.push('');
+  }
+  return out;
+}
+
+const releaseSpan = (r) => (r.releases === 1 ? `${r.firstRelease.tag} (${r.firstRelease.date.slice(0, 10)})` : `${r.firstRelease.tag} (${r.firstRelease.date.slice(0, 10)}) → ${r.lastRelease.tag} (${r.lastRelease.date.slice(0, 10)})`);
+
+/** What shipped: the releases of each repository, and progress month by month. */
+function shippedEvidence(j, t) {
+  const out = ['### Shipped', ''];
+  const released = t.repos.filter((r) => r.releases);
+  if (released.length) for (const r of released) out.push(`- **${r.name}**: ${plural(r.releases, 'release')}, ${releaseSpan(r)}`);
+  else out.push('- No releases tagged by you in the repositories looked at.');
+  out.push('', '| Month | Releases | Pull requests merged | Commits | Shipping code added |', '| --- | --- | --- | --- | --- |');
+  for (const m of t.progress) out.push(`| ${m.month} | ${m.releases} | ${m.prs} | ${m.commits} | +${m.added} |`);
+  out.push('');
+  return out;
+}
+
+/** The references, as Markdown: the draft's numbered ones, then the record every section draws on, to check it against. */
+export function evidenceMarkdown(j, t = totalsOf(j), { references = [] } = {}) {
+  const out = ['## References', ''];
+  for (const r of references) out.push(`- **[${r.n}]** ${r.cites.map(citeMarkdown).join('; ')}`);
+  if (references.length) out.push('', 'The record behind them:', '');
   out.push(`From ${j.machines.map((m) => `${m.machine}${m.imported ? ' (added from its export)' : ''}`).join(', ')}.`, '');
   if (t.repos.length) {
-    out.push('### Code', '', '| Repository | Commits | Lines added / removed | With tests | Active months | Main areas |', '| --- | --- | --- | --- | --- | --- |');
-    for (const r of t.repos) out.push(`| ${link(r.name, webUrl(r.remote))} | ${r.commits} | ${r.linesOf ? `+${r.added} / −${r.removed}${r.linesOf < r.commits ? ` (${r.linesOf} commits)` : ''}` : 'not counted'} | ${r.withTests} | ${r.months} | ${r.areas.map((a) => a.area).join(', ')} |`);
-    out.push('', `${plural(t.commits, 'commit')} in ${plural(t.repos.length, 'repository', 'repositories')}, over ${plural(t.activeMonths, 'month')}. Not counted as lines written: lock files, vendored and built files, single commits of more than ${BULK} lines (imports, generated code), and commits found only on GitHub or in the app's partial copy of a repository (add the folder you work in to count them).`, '');
+    out.push(...shippedEvidence(j, t));
+    out.push('### Code', '', '| Repository | Commits | Shipping code added / removed | Releases | Active months | Main areas |', '| --- | --- | --- | --- | --- | --- |');
+    for (const r of t.repos) out.push(`| ${link(r.name, webUrl(r.remote))} | ${r.commits} | ${r.linesOf ? `+${r.added} / −${r.removed}${r.linesOf < r.commits ? ` (${r.linesOf} commits)` : ''}` : 'not counted'} | ${r.releases} | ${r.months} | ${r.areas.map((a) => a.area).join(', ')} |`);
+    out.push('', `${plural(t.commits, 'commit')} in ${plural(t.repos.length, 'repository', 'repositories')}, over ${plural(t.activeMonths, 'month')}. Not counted as shipping code: tests, docs, lock files, vendored and built files, single commits of more than ${BULK} lines (imports, generated code), and commits found only on GitHub or in the app's partial copy of a repository (add the folder you work in to count them).`, '');
   } else out.push('### Code', '', 'No commits found with your commit emails in the repositories looked at.', '');
   for (const g of j.github) {
     const who = Object.entries(g.users ?? {}).filter(([, u]) => u.length).map(([host, u]) => `${u.join(', ')}${host === 'github.com' ? '' : ` on ${host}`}`);
@@ -494,6 +710,7 @@ export function evidenceMarkdown(j, t = totalsOf(j)) {
     out.push('');
   }
   if (j.reviewed.length) out.push(`### Reviews`, '', `You reviewed ${plural(j.reviewed.length, 'pull request')} by others that merged in the period, in ${[...new Set(j.reviewed.map((x) => x.repo))].join(', ')}.`, '');
+  out.push(...beyondEvidence(j, t));
   const a = j.app;
   if (a.merged.length || a.finished.length) {
     out.push('### Work done with agents', '');
@@ -511,36 +728,108 @@ export function evidenceMarkdown(j, t = totalsOf(j)) {
   return out.join('\n').trimEnd();
 }
 
+// Which of the record's kinds of evidence an area draws on, from its name.
+const AREA_KINDS = [
+  ['design', /architect|design|technical|system|craft|engineering/i],
+  ['communication', /communicat|writ|document|clarity|present|inform/i],
+  ['collaboration', /collaborat|mentor|team|leader|review|influence|help|together/i],
+  ['goals', /goal|impact|deliver|result|outcome|execution|strateg|business|customer|ownership|plan/i],
+];
+const kindsIn = (text) => AREA_KINDS.filter(([, re]) => re.test(text)).map(([k]) => k);
+// By its name; by what it covers when the name says nothing the record knows ("Craft: design and code").
+const kindsOf = (area) => (kindsIn(area.name).length ? kindsIn(area.name) : kindsIn(area.about ?? ''));
+
+/** The record's lines for one kind of evidence, for the review with the record only. */
+function areaLines(kind, j, t) {
+  const a = j.app;
+  if (kind === 'design') {
+    return [
+      t.designCommits ? `Design written down in design records (References: Design and architecture)` : '',
+      t.designDecisions ? `Design decisions and trade-offs recorded: ${t.designDecisions}, such as ${a.decisions.filter((d) => d.kind === 'design' || d.kind === 'tradeoff').slice(0, 2).map((d) => d.title).join('; ')}` : '',
+      t.plansReviewed ? `${plural(t.plansReviewed, 'plan')} reviewed before the code was written` : '',
+      t.interfaceCommits ? `${plural(t.interfaceCommits, 'commit')} to the interfaces between parts` : '',
+      t.newFiles ? `${plural(t.newFiles, 'new code file')}, ${plural(t.broadCommits, 'change')} across three or more areas` : '',
+      t.prdReviews ? `${plural(t.prdReviews, 'PRD')} checked against the work` : '',
+    ].filter(Boolean);
+  }
+  if (kind === 'communication') {
+    return [
+      t.prsDescribed ? `${t.prsWellDescribed} of ${plural(t.prsDescribed, 'pull request')} described in 50 words or more` : '',
+      t.docsCommits ? `${plural(t.docsCommits, 'commit')} to documentation` : '',
+      t.issuesOpened ? `${plural(t.issuesOpened, 'issue')} opened, such as ${j.issues.slice(0, 2).map((x) => link(x.title, x.url)).join('; ')}` : '',
+    ].filter(Boolean);
+  }
+  if (kind === 'collaboration') {
+    return [
+      t.reviewed ? `${plural(t.reviewed, 'pull request')} of others reviewed` : '',
+      t.discussed ? `${plural(t.discussed, 'discussion')} on others' issues and pull requests` : '',
+      a.decisions.some((d) => d.kind === 'answer') ? `${plural(a.decisions.filter((d) => d.kind === 'answer').length, 'question')} answered to unblock work` : '',
+    ].filter(Boolean);
+  }
+  return [
+    t.goals ? `${t.goalsDone} of ${plural(t.goals, 'goal')} done: ${a.goals.slice(0, 3).map((g) => g.title).join('; ')}` : '',
+    t.dates ? `${t.datesOnTime} of ${plural(t.dates, 'date')} met on time` : '',
+    t.outcomes ? `${t.achieved} of ${plural(t.outcomes, 'outcome')} measured after shipping achieved` : '',
+  ].filter(Boolean);
+}
+
+/**
+ * What stands between the record and the top rating, each with what would close it: what a top
+ * performer's record has that this one does not show. From the facts only, for you, not the form.
+ */
+export function gapsOf(j, t = totalsOf(j)) {
+  const read = j.github.some((g) => g.asked);
+  const out = [];
+  if (t.commits && !t.releases) out.push({ gap: 'No releases tagged in the period, so progress does not show as shipped', action: 'Tag each release, so what reached users and when is on the record' });
+  if (!t.goals) out.push({ gap: 'No goals recorded for the period', action: "Set the next period's goals with dates (Goals) and tie the work to them" });
+  if (!t.outcomes) out.push({ gap: 'No outcome measured after shipping: what the work changed for users or the business is not shown', action: 'Agree one outcome for the main product (usage, time saved, errors) and measure it after the next release (Outcome proof)' });
+  if (!t.dates) out.push({ gap: 'No committed dates', action: 'Commit to dates for the next release (Plan → Dates) and meet them' });
+  else if (t.datesOnTime < t.dates) out.push({ gap: `${t.dates - t.datesOnTime} of ${plural(t.dates, 'committed date')} not met on time`, action: 'Name the risk early and move the date before it passes, or cut scope' });
+  if (read && !t.reviewed) out.push({ gap: "No reviews of others' work", action: "Review teammates' pull requests each week: it shows leadership beyond your own delivery" });
+  if (t.broadCommits >= 10 && t.designCommits + t.designDecisions < t.broadCommits / 10) out.push({ gap: `Few design records for ${plural(t.broadCommits, 'change')} across many parts`, action: 'A short design record for each change that spans several parts, shared before building' });
+  if (t.prsDescribed >= 5 && t.prsWellDescribed < t.prsDescribed * 0.8) out.push({ gap: `${t.prsDescribed - t.prsWellDescribed} of ${plural(t.prsDescribed, 'pull request')} described in under 50 words`, action: 'Describe each change by what it does for users, so others can follow the progress' });
+  if (read && !t.issuesOpened && !t.discussed) out.push({ gap: "Little visible work with others on GitHub: no issues raised, no part in others' discussions", action: 'Raise the problems you see as issues and take part in the ones others raise' });
+  return out;
+}
+
 /** The review with the evidence only: each section from the facts, for you to write up. */
 export function plainMarkdown(j, s, { who = '' } = {}) {
   const t = totalsOf(j);
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
-  const out = [`# Self review: ${j.period.label}`, '', `${who ? `${who} · ` : ''}drafted from the record; not written up yet.`, ''];
+  const out = [`# Self review: ${j.period.label}`, '', `${who ? `${who} · ` : ''}the record sorted into the sections, not written up yet; the data is in References.`, ''];
   out.push(`## ${SECTIONS[0]}`, '');
   const parts = [];
+  if (t.releases) parts.push(`${plural(t.releases, 'release')} shipped`);
   if (t.commits) parts.push(`${plural(t.commits, 'commit')} across ${plural(t.repos.length, 'repository', 'repositories')}`);
   if (t.prsMerged) parts.push(`${plural(t.prsMerged, 'pull request')} merged`);
   if (t.reviewed) parts.push(`${plural(t.reviewed, 'pull request')} of others reviewed`);
   if (t.bugsFixed) parts.push(`${plural(t.bugsFixed, 'bug')} fixed`);
   if (t.outcomes) parts.push(`${t.achieved} of ${plural(t.outcomes, 'outcome')} measured after shipping achieved`);
   out.push(parts.length ? `${parts.join('; ')}.` : 'Nothing was found for this period.', '');
-  for (const r of t.repos.slice(0, 8)) out.push(`- **${r.name}**: ${plural(r.commits, 'commit')}, mostly in ${r.areas.slice(0, 3).map((x) => x.area).join(', ') || 'the top level'}`);
+  for (const r of t.repos.slice(0, 8)) out.push(`- **${r.name}**: ${r.releases ? `shipped ${releaseSpan(r)}` : 'work in progress, no release tagged'} (References: Shipped, Code)`);
+  if (t.progress.length > 1) out.push(`- Month by month: ${t.progress.map((m) => `${m.month} ${[m.releases ? plural(m.releases, 'release') : '', m.prs ? plural(m.prs, 'pull request') : '', `+${m.added} lines`].filter(Boolean).join(', ')}`).join('; ')}`);
   if (t.repos.length) out.push('');
   out.push(`## ${SECTIONS[1]}`, '');
   if (j.app.roadblocks.length) for (const r of j.app.roadblocks.slice(0, 10)) out.push(`- **${r.title}**: ${r.blockers[0]}${r.solved ? `. Solved${r.how ? `: ${r.how}` : ''}` : '. Still open'}`);
   else out.push('No roadblocks were recorded. Add the ones you remember.');
   for (const x of j.app.afterwards.slice(0, 6)) out.push(`- ${link(x.title, x.link)} ${x.what}`);
+  for (const area of areasOf(s)) {
+    const found = [...new Set(kindsOf(area).flatMap((k) => areaLines(k, j, t)))];
+    out.push('', `## ${area.name}`, '', ...(found.length ? found.map((l) => `- ${l}`) : ['Nothing in the record shows this yet; add your own examples.']));
+  }
   out.push('', `## ${SECTIONS[2]}`, '');
   if (!values.length) out.push('Add your company values in Your inputs to have examples matched to each.');
   for (const v of values) out.push(`- **${v.name}**: (an example from the work above)`);
   out.push('', `## ${SECTIONS[3]}`, '');
   const strong = [];
   if (t.repos[0]) strong.push(`Most work in ${t.repos[0].name}${t.repos[0].areas[0] ? ` (${t.repos[0].areas[0].area})` : ''}`);
-  if (t.commits) strong.push(`${Math.round((t.withTests / t.commits) * 100)}% of commits change tests`);
+  if (t.releases) strong.push(`Shipping steadily: ${plural(t.releases, 'release')} over ${plural(t.progress.filter((m) => m.releases).length, 'month')}`);
   if (t.reviewed) strong.push(`${plural(t.reviewed, 'review')} of others' work`);
+  if (t.designCommits || t.designDecisions) strong.push('Design written down before and while building');
   out.push(strong.length ? `- ${strong.join('\n- ')}` : '- (to write)', '');
   out.push(`## ${SECTIONS[4]}`, '', scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; the evidence is below.` : 'Add your rating scale in Your inputs; the evidence is below.', '');
+  out.push(...gapsMarkdown(gapsOf(j, t), scale));
   return `${out.join('\n')}\n${evidenceMarkdown(j, t)}\n`;
 }
 
@@ -552,16 +841,40 @@ function factsForModel(j) {
     const size = (c) => (c.added === null ? c.files * 20 : Math.min(c.added + c.removed, BULK));
     // Each repository's largest commits, in proportion to its share of the work.
     const n = Math.max(3, Math.min(60, Math.round((SAMPLES * r.commits.length) / all)));
-    const big = [...r.commits].sort((a, b) => size(b) - size(a)).slice(0, n);
-    return { repo: r.name, ...Object.fromEntries(Object.entries(t.repos.find((x) => x.name === r.name) ?? {}).filter(([k]) => !['name', 'remote'].includes(k))), commits_shown: `${big.length} of ${r.commits.length}`, commits_sample: big.map((c) => `${c.date.slice(0, 10)} ${short(c)} ${c.subject} (${c.added === null ? `${c.files} files` : `+${c.added}/−${c.removed}`}${c.tests ? ', tests' : ''})`) };
+    // And the ones that show design: design records, interfaces, new parts, changes across areas.
+    const shaped = (c) => c.design || c.interfaces || c.newFiles >= 2 || c.spread >= 3;
+    const big = [...new Set([...[...r.commits].sort((a, b) => size(b) - size(a)).slice(0, n), ...r.commits.filter(shaped).slice(-Math.ceil(n / 3))])];
+    const tags = (c) => [c.added === null ? `${c.files} files` : `+${c.added}/−${c.removed}`, c.design ? 'design record' : '', c.docs ? 'docs' : '', c.interfaces ? 'interface' : '', c.newFiles ? `${plural(c.newFiles, 'new file')}` : '', c.spread >= 3 ? `across ${c.spread} areas` : ''].filter(Boolean).join(', ');
+    return { repo: r.name, ...Object.fromEntries(Object.entries(t.repos.find((x) => x.name === r.name) ?? {}).filter(([k]) => !['name', 'remote'].includes(k))), commits_shown: `${big.length} of ${r.commits.length}`, commits_sample: big.map((c) => `${c.date.slice(0, 10)} ${short(c)} ${c.subject} (${tags(c)})`) };
   });
   const a = j.app;
   return {
     period: j.period.label,
-    totals: Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'repos' && k !== 'prRepos')),
+    // So an empty list from a GitHub that was not read is not taken as nothing done.
+    github: j.github.length ? j.github.map((g) => (g.asked ? (g.errors?.length ? `read, with gaps: ${g.errors.join('; ')}` : 'read') : `not read${g.error ? `: ${g.error}` : ''}`)) : ['not read'],
+    totals: Object.fromEntries(Object.entries(t).filter(([k]) => !['repos', 'prRepos', 'progress'].includes(k))),
+    shipped: {
+      releases: j.repos.filter((r) => r.releases?.length).map((r) => ({ repo: r.name, releases: r.releases.length, list: r.releases.slice(-60).map((x) => `${x.date.slice(0, 10)} ${x.tag}`) })),
+      by_month: t.progress,
+    },
     repositories: repos,
-    pull_requests_merged: j.prs.slice(0, 200).map((x) => `${x.date.slice(0, 10)} ${x.repo}: ${x.title} ${x.url}`),
+    pull_requests_merged: j.prs.slice(0, 200).map((x) => `${x.date.slice(0, 10)} ${x.repo}: ${x.title} ${x.url}${x.words != null ? ` (description: ${x.words} words${x.sections ? `, ${plural(x.sections, 'section')}` : ''})` : ''}`),
     reviews_of_others: j.reviewed.slice(0, 80).map((x) => `${x.repo}: ${x.title} by ${x.author}`),
+    design_and_architecture: {
+      decisions: a.decisions.slice(-80).map((d) => `${d.date.slice(0, 10)} ${d.project} [${KIND[d.kind] ?? d.kind}] ${d.title}: ${d.decision}${d.why ? ` (why: ${d.why})` : ''}`),
+      design_record_commits: commitsWith(j, (c) => c.design, 30),
+      interface_commits: commitsWith(j, (c) => c.interfaces, 30),
+      prd_reviews: a.prdReviews.map((r) => `${r.date.slice(0, 10)} ${r.project}: ${r.title} (${r.counts})`),
+    },
+    communication: {
+      docs_commits: commitsWith(j, (c) => c.docs, 30),
+      issues_opened: (j.issues ?? []).slice(0, 60).map((x) => `${x.date.slice(0, 10)} ${x.repo}: ${x.title} ${x.url}`),
+    },
+    collaboration: {
+      discussions_on_others_work: (j.discussed ?? []).slice(0, 60).map((x) => `${x.repo}: ${x.title} (${x.pr ? 'pull request' : 'issue'} by ${x.author}) ${x.url}`),
+    },
+    goals: a.goals.map((g) => `${g.title} (${g.status}, ${g.done} of ${g.tasks} tasks done)`),
+    dates: a.dates.map((d) => `${d.title}: ${d.met}`),
     agent_work: [...a.merged, ...a.finished].slice(0, 120).map((x) => `${x.date.slice(0, 10)} ${x.project}: ${x.title}${x.link ? ` ${x.link}` : ''}`),
     delivered: a.delivered.slice(0, 120).map((x) => `${x.project}: ${x.text}`),
     bugs_fixed: a.bugsFixed.slice(0, 60).map((x) => `${x.bugs || ''} ${x.title}`.trim()),
@@ -575,17 +888,26 @@ function factsForModel(j) {
 export function draftPrompt(j, s, { who = '' } = {}) {
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
+  const areas = areasOf(s);
   return [
     `Write a first draft of a self review for ${who || 'the person'}, for ${j.period.label}, in the first person ("I"), from the facts below only.`,
     'Rules:',
-    '- Every claim comes from the facts. Name the repository, and link the pull request (its URL) or give the short commit id, so each claim can be checked. Do not invent numbers, people, customers or impact.',
-    '- Plain, specific, confident without inflating. No money amounts. Group related work into themes; lead with the most significant.',
+    '- Written for executives: the products and capabilities I delivered, who they serve and what they make possible for the business, in plain words a non-engineer follows. No code specifics in the text: no commit ids, file, module or function names, line counts, languages or libraries (unless choosing one was the business decision). Name a product by its product name, not its repository path.',
+    '- The data stays in the references: every claim carries a reference marker like [1] in the text, and "references" lists, for each marker, what backs it: pull request URLs, short commit ids, release tags and the numbers from the facts. Numbers in the text only where an executive needs them (releases shipped, months, goals met); the rest go in the references.',
+    '- Every claim comes from the facts. Do not invent numbers, people, customers, users or impact; where the facts do not show the business effect, describe what the product does and leave the effect unsaid.',
+    `- Aim for the top: make the case for ${scale[0] ? `"${scale[0]}"` : 'the top rating'}, leading with the strongest evidence, confident without inflating. Then in "gaps", what stands between this record and that level: each gap as what the facts show against what a top performer shows, with a concrete action that closes it (where possible one that can be done before the review). Honest: a gap the facts show is named, not hidden.`,
+    '- Plain, specific, confident without inflating. No money amounts. Group the work by product or business theme; lead with the most significant: the problem solved and what it made possible.',
+    '- Show the progress on what shipped: the releases and the capabilities that reached users, and how each product moved over the period ("shipped" in the facts). Tests and testing are not a theme, a strength or a development area: leave them out.',
+    '- Beyond delivery, cover what a leader weighs: the product and architecture direction set (decisions and their trade-offs, plans reviewed), how the work was communicated, how the person worked with others, and the goals and dates it served.',
+    areas.length ? '- For each area under <review_areas>, two to five bullets of what the facts show in it, each with its reference markers; where they show little, say so plainly and name what would show it next time.' : '- No review areas were given: leave "areas" empty.',
+    '- Where "github" in the facts says it was not read, or read with gaps, do not conclude that pull requests, reviews, issues or discussions are missing: say they could not be checked.',
     '- Work "done with agents" was directed and reviewed by the person: say "I delivered", not "an agent".',
-    '- Development areas are honest and constructive, from gaps the facts show (for example little test work, a long time to merge, work concentrated in one area); each with a concrete next step.',
+    '- Strengths and development areas cover the areas beyond the code too. Development areas are honest and constructive, from gaps the facts show (for example large changes with no design record, short pull request descriptions, few reviews of others, work concentrated in one area); each with a concrete next step.',
     values.length ? '- For each company value, give one to three examples from the facts that show it; if the facts show none, say so plainly instead of stretching.' : '- No company values were given: leave "values" empty.',
     scale.length ? `- Suggest one rating from this scale, exactly as written: ${scale.map((x) => `"${x}"`).join(', ')}, with the reasons from the facts. If the facts are too thin to judge, say so in "why" and pick the level they support.` : '- No rating scale was given: leave "rating" null.',
     'Answer with JSON only:',
-    '{"accomplishments": "<Markdown: themes as ### headings, bullets with links>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it>", "values": [{"value": "<name as given>", "examples": "<Markdown>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "rating": {"level": "<from the scale>", "why": "<Markdown>"} or null}',
+    '{"accomplishments": "<Markdown: a ### heading per product or business theme, bullets on what it does for its users and the business, with [n] markers>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it, with [n]>", "areas": [{"area": "<name as given>", "text": "<Markdown bullets with [n]>"}], "values": [{"value": "<name as given>", "examples": "<Markdown with [n]>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "gaps": [{"gap": "<what the record lacks for the top level>", "action": "<what would close it>"}], "references": [{"n": 1, "cites": ["<a pull request URL, a short commit id, a release tag, or a number from the facts with what it counts>"]}], "rating": {"level": "<from the scale>", "why": "<Markdown>"}}  (rating: null when no scale was given)',
+    areas.length ? `<review_areas>\n${areas.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</review_areas>` : '',
     values.length ? `<company_values>\n${values.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</company_values>` : '',
     `<facts>\n${JSON.stringify(factsForModel(j))}\n</facts>`,
   ]
@@ -593,20 +915,43 @@ export function draftPrompt(j, s, { who = '' } = {}) {
     .join('\n');
 }
 
-/** The model's answer, checked: the five sections; a rating only from the scale. */
-export function parseDraft(text, s) {
+/**
+ * A draft's references, checked against the record when it is given: a link or commit id the
+ * record does not have is dropped (a model's slip, not a source); numbers and words are kept.
+ */
+function referencesOf(list, j) {
+  const urls = j ? new Set(JSON.stringify(j).match(/https?:\/\/[^\s"')\]]+/g) ?? []) : null;
+  const shas = j ? j.repos.flatMap((r) => r.commits.map((c) => c.sha)) : null;
+  const known = (c) => {
+    if (!j) return true;
+    if (/^https?:\/\//.test(c)) return urls.has(c.replace(/[.,;]+$/, ''));
+    if (/^[0-9a-f]{7,40}$/.test(c)) return shas.some((x) => x.startsWith(c));
+    return true;
+  };
+  return (Array.isArray(list) ? list : [])
+    .map((r) => ({ n: Number(r?.n), cites: (Array.isArray(r?.cites) ? r.cites : []).map((c) => clip(c, 300)).filter((c) => c && known(c)).slice(0, 12) }))
+    .filter((r) => Number.isInteger(r.n) && r.n > 0 && r.n < 1000 && r.cites.length)
+    .sort((a, b) => a.n - b.n);
+}
+
+/** The model's answer, checked: the sections; a rating only from the scale; references only the record has. */
+export function parseDraft(text, s, j = null) {
   const r = parseJsonReply(text);
   if (!r || typeof r !== 'object' || typeof r.accomplishments !== 'string') throw new Error('The model gave no review');
   const scale = scaleOf(s.scale);
   const names = valuesOf(s.values).map((v) => v.name.toLowerCase());
+  const areaNames = areasOf(s).map((v) => v.name.toLowerCase());
   const level = r.rating?.level && scale.find((x) => x.toLowerCase() === String(r.rating.level).trim().toLowerCase());
   return {
     accomplishments: String(r.accomplishments).trim(),
     roadblocks: String(r.roadblocks ?? '').trim(),
+    areas: (Array.isArray(r.areas) ? r.areas : []).filter((v) => areaNames.includes(String(v?.area ?? '').trim().toLowerCase())).map((v) => ({ area: String(v.area).trim(), text: String(v.text ?? '').trim() })),
     values: (Array.isArray(r.values) ? r.values : []).filter((v) => names.includes(String(v?.value ?? '').trim().toLowerCase())).map((v) => ({ value: String(v.value).trim(), examples: String(v.examples ?? '').trim() })),
     strengths: String(r.strengths ?? '').trim(),
     development: String(r.development ?? '').trim(),
     rating: level ? { level, why: String(r.rating.why ?? '').trim() } : null,
+    references: referencesOf(r.references, j),
+    gaps: (Array.isArray(r.gaps) ? r.gaps : []).map((g) => ({ gap: clip(g?.gap, 300), action: clip(g?.action, 300) })).filter((g) => g.gap && g.action).slice(0, 10),
   };
 }
 
@@ -614,9 +959,10 @@ export function parseDraft(text, s) {
 export function draftMarkdown(j, s, d, { who = '', by = '' } = {}) {
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
-  const out = [`# Self review: ${j.period.label}`, '', `${who ? `${who} · ` : ''}a first draft${by ? ` written by ${by}` : ''} from the record below. Check each line against the evidence before you submit it.`, ''];
+  const out = [`# Self review: ${j.period.label}`, '', `${who ? `${who} · ` : ''}a first draft${by ? ` written by ${by}` : ''} from the record. Each [n] points to its reference at the end; check them before you submit it.`, ''];
   out.push(`## ${SECTIONS[0]}`, '', d.accomplishments || '(to write)', '');
   out.push(`## ${SECTIONS[1]}`, '', d.roadblocks || 'No roadblocks were recorded. Add the ones you remember.', '');
+  for (const a of areasOf(s)) out.push(`## ${a.name}`, '', (d.areas ?? []).find((x) => x.area.toLowerCase() === a.name.toLowerCase())?.text || 'Nothing in the record shows this yet; add your own examples.', '');
   out.push(`## ${SECTIONS[2]}`, '');
   if (!values.length) out.push('Add your company values in Your inputs to have examples matched to each.', '');
   for (const v of values) out.push(`### ${v.name}`, '', d.values.find((x) => x.value.toLowerCase() === v.name.toLowerCase())?.examples || 'No example in the record; add one of your own.', '');
@@ -624,13 +970,32 @@ export function draftMarkdown(j, s, d, { who = '', by = '' } = {}) {
   out.push(`## ${SECTIONS[4]}`, '');
   if (d.rating) out.push(`Suggested: **${d.rating.level}**${scale.length ? ` (of ${scale.join(' · ')})` : ''}. The rating is yours to choose.`, '', d.rating.why, '');
   else out.push(scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; no level was suggested.` : 'Add your rating scale in Your inputs for a suggested level.', '');
-  return `${out.join('\n').trimEnd()}\n\n${evidenceMarkdown(j)}\n`;
+  out.push(...gapsMarkdown(d.gaps?.length ? d.gaps : gapsOf(j), scale));
+  return `${out.join('\n').trimEnd()}\n\n${evidenceMarkdown(j, totalsOf(j), { references: d.references ?? [] })}\n`;
+}
+
+/** The gaps to the top rating, as a section of its own (for you; not for the form). */
+function gapsMarkdown(gaps, scale) {
+  const top = scale[0] ? `"${scale[0]}"` : 'the top rating';
+  const out = [`## To reach ${top}`, '', `What stands between this record and ${top}, and how to close it. For you, not the form.`, ''];
+  if (!gaps.length) out.push('Nothing in the record falls short of it; check the draft against your own sense of the year.', '');
+  for (const g of gaps) out.push(`- **${g.gap}.** ${g.action}.`.replace(/\.\./g, '.'));
+  if (gaps.length) out.push('');
+  return out;
+}
+
+/** A reference's cite as Markdown: a pull request or issue link as "owner/repo#12", a commit id as code. */
+function citeMarkdown(c) {
+  const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)/.exec(c);
+  if (m) return `[${m[1]}#${m[2]}](${c})`;
+  if (/^https?:\/\//.test(c)) return `<${c}>`;
+  return /^[0-9a-f]{7,40}$/.test(c) ? `\`${c}\`` : c;
 }
 
 /** What a draft was written from, to tell when the record has changed since. */
 export const signatureOf = (j) => {
   const t = totalsOf(j);
-  return [t.commits, t.prsMerged, t.reviewed, t.appMerged, t.finished, t.roadblocks, t.outcomes, j.machines.map((m) => m.machine).sort().join('+')].join('/');
+  return ['v2', t.commits, t.prsMerged, t.reviewed, t.appMerged, t.finished, t.roadblocks, t.outcomes, t.decisions, t.goals, t.issuesOpened, t.discussed, j.machines.map((m) => m.machine).sort().join('+')].join('/');
 };
 
 // ---------------------------------------------------------------- the daemon's side
@@ -722,10 +1087,19 @@ export class SelfReview {
     const withCommits = [];
     for (const r of repos) {
       const commits = (await commitsIn(r, s.emails, p)).filter((c) => !(hidden.has(c.sha) && ++hiddenCommits));
-      if (commits.length) withCommits.push({ name: r.name, remote: r.remote, commits });
+      if (commits.length) withCommits.push({ name: r.name, remote: r.remote, commits, releases: await releasesIn(r, s.emails, p) });
     }
     const agents = this.store.list().map((agent) => ({ agent, project: this.manager.projectInfo?.(agent)?.name ?? null }));
-    const app = appFacts({ p, events: this.worklog?.state?.events ?? [], agents, quality: this.quality ? Object.values(this.quality.state.items) : [] });
+    const d = this.store.data;
+    const dates = [];
+    for (const [key, rec] of Object.entries(d.milestones ?? {})) {
+      let name = key;
+      try {
+        name = this.manager.resolveProject?.(key)?.name ?? key;
+      } catch {}
+      for (const [id, label] of STAGES) if (rec?.dates?.[id]) dates.push({ project: name, label, date: rec.dates[id], reachedAt: rec.reached?.[id] ?? null });
+    }
+    const app = appFacts({ p, events: this.worklog?.state?.events ?? [], agents, quality: this.quality ? Object.values(this.quality.state.items) : [], decisions: Object.values(d.decisions?.items ?? {}), goals: Object.values(d.goals ?? {}), dates, prdReviews: d.prdReviews ?? [] });
     // GitHub: your users' and emails' commits and pull requests, and every repository the agents worked on.
     const agentRepos = new Map();
     for (const a of this.store.list()) {
@@ -736,7 +1110,7 @@ export class SelfReview {
       const ref = repoRef(r.remote);
       if (ref) agentRepos.set(`${ref.host} ${ref.name.toLowerCase()}`, ref);
     }
-    const github = s.github ? await this.github(p, { users: s.githubUsers, emails: s.emails, repos: [...agentRepos.values()] }) : { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], repos: [] };
+    const github = s.github ? await this.github(p, { users: s.githubUsers, emails: s.emails, repos: [...agentRepos.values()] }) : { asked: false, error: null, errors: [], users: {}, merged: [], reviewed: [], issues: [], discussed: [], repos: [] };
     // Work kept private: its commits and its pull requests are counted, not described.
     const privatePrs = new Set(this.store.list().filter((a) => keptPrivate(a)).flatMap((a) => Object.keys(a.prs ?? {})));
     for (const r of github.repos) r.commits = r.commits.filter((c) => !(hidden.has(c.sha) && ++hiddenCommits));
@@ -785,6 +1159,7 @@ export class SelfReview {
     const s = await this.settings();
     return {
       settings: s,
+      defaultAreas: DEFAULT_AREAS,
       periods: periodChoices(),
       defaultPeriod: defaultPeriod(),
       others: this.imports().map((f) => ({ machine: f.machine, period: f.period?.label ?? null, gathered: f.gathered, repos: f.repos.length })),
@@ -834,7 +1209,7 @@ export class SelfReview {
       const writer = this.manager.writerFor({ engine: 'claude' });
       const text = await this.manager.oneShot({ id: 'self-review' }, draftPrompt(j, s, { who }), { ...writer, timeoutMs: 600_000 });
       const by = [writer.engine.label, writer.model].filter(Boolean).join(' · ');
-      const sections = parseDraft(text, s);
+      const sections = parseDraft(text, s, j);
       const st = (this.store.data.selfReview ??= {});
       (st.drafts ??= {})[p.key] = { sections, at: new Date().toISOString(), by, sig: signatureOf(j) };
       if (st.errors) delete st.errors[p.key];

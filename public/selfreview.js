@@ -16,6 +16,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     const s = view.settings;
     form.values.value = s.values;
     form.scale.value = s.scale;
+    form.areas.value = s.areas ?? view.defaultAreas;
     form.emails.value = s.emails.join(', ');
     form.githubUsers.value = s.githubUsers.join(', ');
     form.folders.value = s.folders.join('\n');
@@ -48,7 +49,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
       `${t.commits} commit${t.commits === 1 ? '' : 's'} in ${t.repos.length} repositor${t.repos.length === 1 ? 'y' : 'ies'}, with ${report.emails.join(', ') || 'no commit email'}. This computer looked in ${report.looked}${view.others.length ? `; facts added from ${view.others.map((o) => o.machine).join(', ')}` : ''}.`,
       as.length ? `GitHub as ${as.join('; ')}.` : '',
       gh ? `GitHub: ${gh}.` : '',
-      report.drafted ? `Drafted ${new Date(report.drafted.at).toLocaleString()}${report.drafted.stale ? '. The record has changed since: write it again to include what is new' : ''}; check each line against the evidence.` : 'The record only, sorted into the sections. Write a first draft to have it worded.',
+      report.drafted ? `Drafted ${new Date(report.drafted.at).toLocaleString()}${report.drafted.stale ? '. The record has changed since: write it again to include what is new' : ''}; check each [n] against its reference.` : 'The record only, sorted into the sections. Write a first draft to have it worded.',
       report.saved ? `Saved as ${report.file}.` : '',
     ]
       .filter(Boolean)
@@ -111,7 +112,7 @@ export function initSelfReview({ api, esc, toast, $, md }) {
     e.preventDefault();
     $('#sr-form-error').hidden = true;
     try {
-      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
+      view = await api('PUT', '/self-review/settings', { values: form.values.value, scale: form.scale.value, areas: form.areas.value, emails: form.emails.value, githubUsers: form.githubUsers.value, folders: form.folders.value, github: form.github.checked });
       showInputs();
       $('#sr-inputs').open = false;
       toast('Saved your inputs');

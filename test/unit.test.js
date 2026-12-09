@@ -11323,7 +11323,7 @@ test('performance review: periods, your inputs, git log parsing, facts joined ac
   // git log: line counts from --numstat; no counts from --name-only (a partial clone).
   const log = '\x1eaaa1\x1f2026-03-10T10:00:00+00:00\x1fPat@acme.test\x1fCart: retry\n\n3\t1\tsrc/cart.js\n10\t0\ttest/cart.test.js\n900\t0\tpackage-lock.json\n-\t-\tlogo.png\n\x1ebbb2\x1f2026-04-01T10:00:00+00:00\x1fpat@acme.test\x1fDocs\n\ndocs/a.md\n';
   const [c1, c2] = sr.parseLog(log);
-  assert.deepEqual([c1.sha, c1.email, c1.files, c1.added, c1.removed, c1.tests, c1.areas.includes('src')], ['aaa1', 'pat@acme.test', 4, 13, 1, 1, true]);
+  assert.deepEqual([c1.sha, c1.email, c1.files, c1.added, c1.removed, c1.areas.includes('src')], ['aaa1', 'pat@acme.test', 4, 3, 1, true], 'lines of shipping code: not the test, the lock file or the image');
   assert.deepEqual([c2.files, c2.added, c2.removed], [1, null, null]);
 
   // Joined across computers: each commit and pull request once; a full checkout's line counts win.
@@ -11335,19 +11335,19 @@ test('performance review: periods, your inputs, git log parsing, facts joined ac
   const t = sr.totalsOf(j);
   assert.deepEqual([t.commits, t.repos.length, t.prsMerged, t.reviewed, t.appMerged, t.roadblocks, t.solved], [3, 2, 1, 1, 1, 1, 1]);
   const shop = t.repos.find((r) => r.name === 'acme/shop');
-  assert.deepEqual([shop.commits, shop.added, shop.removed, shop.linesOf, shop.withTests], [2, 50, 6, 2, 1], 'the office checkout counted the lines the partial clone could not');
+  assert.deepEqual([shop.commits, shop.added, shop.removed, shop.linesOf, shop.releases], [2, 50, 6, 2, 0], 'the office checkout counted the lines the partial clone could not');
   const q1 = sr.totalsOf(sr.joinFacts([mac, office], sr.periodOf('2026-Q1')));
   assert.equal(q1.commits, 2, 'a quarter keeps its own commits');
   const ev = sr.evidenceMarkdown(j);
   assert.match(ev, /From mac, office \(added from its export\)\./);
-  assert.match(ev, /\| \[acme\/shop\]\(https:\/\/github\.com\/acme\/shop\) \| 2 \| \+50 \/ −6 \| 1 \|/);
+  assert.match(ev, /\| \[acme\/shop\]\(https:\/\/github\.com\/acme\/shop\) \| 2 \| \+50 \/ −6 \| 0 \|/);
   assert.match(ev, /Kept private, so not described here: 1 piece of work and 2 commits\./);
   assert.match(ev, /You reviewed 1 pull request by others/);
 
   // The review with the record only, from your inputs.
   const inputs = sr.cleanSettings({ values: 'Customer first: start from the customer\nOwnership', scale: 'Exceeds\nMeets\nBelow', emails: 'pat@acme.test' });
   const plain = sr.plainMarkdown(j, inputs, { who: 'Pat' });
-  for (const h2 of ['Accomplishments and contributions', 'Roadblocks and solutions', 'Company values', 'Strengths and development areas', 'Overall performance rating', 'Evidence']) assert.match(plain, new RegExp(`## ${h2}`));
+  for (const h2 of ['Accomplishments and contributions', 'Roadblocks and solutions', 'Company values', 'Strengths and development areas', 'Overall performance rating', 'References']) assert.match(plain, new RegExp(`## ${h2}`));
   assert.match(plain, /- \*\*Customer first\*\*: \(an example/);
   assert.match(plain, /\*\*Fix totals\*\*: No test data\. Solved: Made fixtures/);
   assert.match(plain, /Your scale: Exceeds · Meets · Below\. Your choice/);
@@ -11371,7 +11371,7 @@ test('performance review: periods, your inputs, git log parsing, facts joined ac
   assert.match(md, /### Customer first\n\n- The cart/);
   assert.match(md, /### Ownership\n\nNo example in the record; add one of your own\./);
   assert.match(md, /Suggested: \*\*Meets\*\* \(of Exceeds · Meets · Below\)\. The rating is yours to choose\./);
-  assert.match(md, /## Evidence/);
+  assert.match(md, /## References/);
   assert.notEqual(sr.signatureOf(j), sr.signatureOf(sr.joinFacts([mac], p)), 'adding a computer changes what a draft was written from');
 });
 
@@ -11446,6 +11446,133 @@ test('performance review: from GitHub, your users and emails across repositories
   const t = sr.totalsOf(sr.joinFacts([local], p));
   assert.deepEqual([t.commits, t.repos.find((r) => r.name === 'acme/shop').added], [4, 9]);
   assert.match(sr.evidenceMarkdown(sr.joinFacts([local], p)), /Read from GitHub as pat; pat-corp on ghe\.corp\.com\./);
+});
+
+test('performance review beyond the code: design, communication, collaboration and goals, from git, GitHub and the app; a section each, yours to name', async () => {
+  const sr = await import('../src/selfreview.js');
+  // git: what a commit touched beyond code, with --summary's new files.
+  const log = '\x1ec1\x1f2026-03-10T10:00:00+00:00\x1fpat@acme.test\x1fPayments: split the gateway out\n\n40\t0\tdocs/adr/0007-gateway.md\n120\t0\tsrc/gateway/client.js\n8\t2\tapi/openapi.yaml\n5\t1\tREADME.md\n3\t0\tweb/pay.js\n create mode 100644 docs/adr/0007-gateway.md\n create mode 100644 src/gateway/client.js\n create mode 100644 test/gateway.test.js\n rename src/{old.js => new.js} (100%)\n\x1ec2\x1f2026-03-11T10:00:00+00:00\x1fpat@acme.test\x1fTypo\n\n1\t1\tsrc/a.js\n';
+  const [c1, c2] = sr.parseLog(log);
+  assert.deepEqual([c1.design, c1.docs, c1.interfaces, c1.newFiles, c1.files, c1.added, c1.spread >= 3], [1, 1, 1, 1, 5, 131, true], 'the ADR, the README, the API definition; one new code file (not the doc, not the test); summary lines are not files; lines of shipping code only');
+  assert.deepEqual([c2.design, c2.docs, c2.interfaces, c2.newFiles, c2.spread], [0, 0, 0, 0, 1]);
+  assert.deepEqual(sr.described('<!-- template -->\n## Summary\nSplit the gateway so retries live in one place and the cart no longer knows the provider.\n\n## Notes\n- one more'), { words: 21, sections: 2 });
+  assert.deepEqual(sr.described('fix'), { words: 1, sections: 0 });
+
+  // The areas: four by default; the default sent back stays the default; empty is none; yours by name.
+  assert.deepEqual(sr.areasOf(sr.cleanSettings({})).map((a) => a.name), ['Architecture and design', 'Communication', 'Collaboration and mentoring', 'Goals and impact']);
+  assert.equal(sr.cleanSettings({ areas: sr.DEFAULT_AREAS }).areas, null);
+  assert.deepEqual(sr.areasOf(sr.cleanSettings({ areas: '' })), []);
+  assert.equal(sr.settingsOf({ selfReview: { areas: '' } }).areas, '', 'none, kept as none');
+
+  // The app: decisions (not private work's), goals, dates and PRD reviews in the period.
+  const p = sr.periodOf('2026');
+  const agents = [{ agent: { id: 'a1', intent: 'Gateway' }, project: 'shop' }, { agent: { id: 'a2', intent: 'Secret', idea: { private: true } }, project: 'shop' }];
+  const decisions = [
+    { kind: 'plan', at: '2026-03-01T00:00:00Z', agentId: 'a1', project: { name: 'shop' }, title: 'Plan for gateway', decision: 'Sent back for changes', why: 'Keep the provider behind one interface' },
+    { kind: 'design', at: '2026-03-02T00:00:00Z', agentId: 'a1', project: { name: 'shop' }, title: 'Retries in the gateway', decision: 'Retries in the gateway, not the cart' },
+    { kind: 'answer', at: '2026-03-03T00:00:00Z', agentId: 'a1', project: { name: 'shop' }, title: 'Cursor or offset paging?', decision: 'Cursor' },
+    { kind: 'design', at: '2026-03-02T00:00:00Z', agentId: 'a2', project: { name: 'shop' }, title: 'Secret design', decision: 'x' },
+    { kind: 'plan', at: '2025-03-01T00:00:00Z', agentId: 'a1', project: { name: 'shop' }, title: 'Last year', decision: 'Approved' },
+  ];
+  const goals = [{ title: 'Checkout under 2s', status: 'done', createdAt: '2026-02-01T00:00:00Z', doneAt: '2026-03-20T00:00:00Z', projects: ['shop'], items: [{ status: 'done' }, { status: 'done' }] }];
+  const dates = [{ project: 'shop', label: 'GA', date: '2026-04-01', reachedAt: '2026-03-31T10:00:00Z' }, { project: 'shop', label: 'Release candidate', date: '2026-03-15', reachedAt: '2026-03-18T10:00:00Z' }];
+  const prdReviews = [{ title: 'Payments PRD', project: 'shop', runs: [{ status: 'done', doneAt: '2026-03-25T00:00:00Z', result: { counts: { met: 9, missing: 1, partial: 0 } } }] }];
+  const app = sr.appFacts({ p, agents, decisions, goals, dates, prdReviews });
+  assert.deepEqual(app.decisions.map((d) => d.title), ['Plan for gateway', 'Retries in the gateway', 'Cursor or offset paging?'], "in the period, private work's left out");
+  assert.deepEqual(app.dates.map((d) => d.met), ['on time', 'late, met 2026-03-18']);
+  assert.deepEqual([app.goals[0].done, app.goals[0].tasks, app.prdReviews[0].counts], [2, 2, '9 met, 1 missing']);
+
+  // Joined: GitHub's issues and discussions once each, a discussion on a pull request you reviewed is a review.
+  const gh = { asked: true, merged: [{ title: 'Gateway', url: 'https://gh/acme/shop/pull/3', repo: 'acme/shop', date: '2026-03-12T00:00:00Z', words: 120, sections: 3 }, { title: 'Typo', url: 'https://gh/acme/shop/pull/4', repo: 'acme/shop', date: '2026-03-12T00:00:00Z', words: 2, sections: 0 }], reviewed: [{ title: 'Theirs', url: 'https://gh/acme/shop/pull/9', repo: 'acme/shop', date: '2026-03-12T00:00:00Z', author: 'sam' }], issues: [{ title: 'Gateway timeouts under load', url: 'https://gh/acme/shop/issues/5', repo: 'acme/shop', date: '2026-03-05T00:00:00Z', comments: 4 }], discussed: [{ title: 'Search is slow', url: 'https://gh/acme/search/issues/2', repo: 'acme/search', date: '2026-03-06T00:00:00Z', author: 'kim', pr: false }, { title: 'Theirs', url: 'https://gh/acme/shop/pull/9', repo: 'acme/shop', date: '2026-03-12T00:00:00Z', author: 'sam', pr: true }] };
+  const mac = { machine: 'mac', repos: [{ name: 'acme/shop', remote: 'https://github.com/acme/shop', commits: [c1, c2] }], github: gh, app };
+  const j = sr.joinFacts([mac, { ...mac, machine: 'office', imported: true }], p);
+  const t = sr.totalsOf(j);
+  assert.deepEqual([t.designCommits, t.docsCommits, t.interfaceCommits, t.newFiles, t.broadCommits], [1, 1, 1, 1, 1]);
+  assert.deepEqual([t.prsDescribed, t.prsWellDescribed, t.issuesOpened, t.discussed], [2, 1, 1, 1]);
+  assert.deepEqual([t.decisions, t.plansReviewed, t.designDecisions, t.goals, t.goalsDone, t.dates, t.datesOnTime, t.prdReviews], [3, 1, 1, 1, 1, 2, 1, 1], 'two computers, each counted once');
+
+  const ev = sr.evidenceMarkdown(j);
+  for (const h of ['### Design and architecture', '### Communication', '### Working with others', '### Goals and dates']) assert.ok(ev.includes(h), h);
+  assert.match(ev, /2026-03-10 acme\/shop c1 Payments: split the gateway out/);
+  assert.match(ev, /Plan for gateway \(shop, plan reviewed\): Sent back for changes\. Why: Keep the provider behind one interface/);
+  assert.match(ev, /of 2 merged pull requests read, 1 have 50 words or more\./);
+  assert.match(ev, /Date: shop: Release candidate \(2026-03-15\), late, met 2026-03-18/);
+
+  // The record only: a section for each area, with what the record shows in it.
+  const plain = sr.plainMarkdown(j, sr.cleanSettings({}));
+  assert.match(plain, /## Architecture and design\n\n- Design written down in design records \(References: Design and architecture\)/);
+  assert.match(plain, /## Communication\n\n- 1 of 2 pull requests described in 50 words or more/);
+  assert.match(plain, /## Collaboration and mentoring\n\n- 1 pull request of others reviewed\n- 1 discussion/);
+  assert.match(plain, /## Goals and impact\n\n- 1 of 1 goal done: Checkout under 2s\n- 1 of 2 dates met on time/);
+  const own = sr.cleanSettings({ areas: 'Technical leadership: direction across teams\nHiring' });
+  const mine = sr.plainMarkdown(j, own);
+  assert.match(mine, /## Technical leadership\n\n- Design written down/, 'matched by its name');
+  assert.match(mine, /## Hiring\n\nNothing in the record shows this yet/);
+  assert.match(sr.plainMarkdown(j, sr.cleanSettings({ areas: 'Craft: the design of what was built' })), /## Craft\n\n- Design written down/, 'by what it covers when the name says nothing');
+  assert.doesNotMatch(mine, /^## Communication/m);
+
+  // The draft: asked for each area and at a reviewer's level; areas only from yours.
+  const prompt = sr.draftPrompt(j, own);
+  assert.match(prompt, /<review_areas>\n- Technical leadership: direction across teams\n- Hiring\n<\/review_areas>/);
+  assert.match(prompt, /Written for executives: the products and capabilities I delivered/);
+  assert.match(prompt, /No code specifics in the text: no commit ids/);
+  assert.match(prompt, /The data stays in the references: every claim carries a reference marker like \[1\]/);
+  assert.match(prompt, /Tests and testing are not a theme, a strength or a development area/);
+  assert.match(prompt, /"shipped":\{"releases":\[\],"by_month":\[\{"month":"2026-03","releases":0,"prs":2,"commits":2,"added":132\}\]\}/);
+  assert.match(prompt, /"github":\["read","read"\]/, 'how GitHub was read, on each computer');
+  assert.match(sr.draftPrompt(sr.joinFacts([{ ...mac, github: null }], p), own), /"github":\["not read"\]/, 'told when GitHub was not read');
+  assert.match(sr.draftPrompt(sr.joinFacts([{ ...mac, github: { ...gh, errors: ['github.com: rate limit'] } }], p), own), /"github":\["read, with gaps: github.com: rate limit"\]/);
+  assert.match(prompt, /do not conclude that pull requests, reviews, issues or discussions are missing/);
+  assert.match(prompt, /"design_and_architecture":\{"decisions":\["2026-03-01 shop \[plan reviewed\] Plan for gateway/);
+  assert.match(prompt, /description: 120 words, 3 sections\)/);
+  assert.match(prompt, /design record, docs, interface, 1 new file, across 5 areas/);
+  const d = sr.parseDraft(JSON.stringify({ accomplishments: '### Payments\n- Payments go through one gateway, so a provider can be changed in one place [1]', areas: [{ area: 'technical leadership', text: '- Split the gateway (c1)' }, { area: 'Made up', text: 'y' }], references: [{ n: 1, cites: ['https://gh/acme/shop/pull/3', 'c1', 'https://gh/acme/shop/pull/999', 'deadbeef', '2 pull requests merged in March'] }, { n: 2, cites: ['https://made.up/x'] }] }), own, j);
+  assert.deepEqual(d.references, [{ n: 1, cites: ['https://gh/acme/shop/pull/3', 'c1', '2 pull requests merged in March'] }], 'links and commit ids only the record has; words and numbers kept');
+  assert.match(sr.draftMarkdown(j, own, d), /## References\n\n- \*\*\[1\]\*\* \[acme\/shop#3\]\(https:\/\/gh\/acme\/shop\/pull\/3\); c1; 2 pull requests merged in March\n\nThe record behind them:/);
+  assert.deepEqual(d.areas.map((a) => a.area), ['technical leadership']);
+  const md = sr.draftMarkdown(j, own, d);
+  assert.match(md, /## Technical leadership\n\n- Split the gateway \(c1\)\n\n## Hiring\n\nNothing in the record shows this yet/);
+  assert.ok(md.indexOf('## Technical leadership') > md.indexOf('## Roadblocks') && md.indexOf('## Hiring') < md.indexOf('## Company values'));
+  assert.match(sr.draftMarkdown(j, sr.cleanSettings({}), { accomplishments: 'x', values: [] }), /## Architecture and design\n\nNothing in the record/, 'a draft from before areas still shows them');
+
+  // Aiming for the top: what stands between the record and it, each with what closes it.
+  const gaps = sr.gapsOf(j);
+  assert.deepEqual(gaps.map((g) => g.gap.split(' ').slice(0, 3).join(' ')), ['No releases tagged', 'No outcome measured', '1 of 2'], 'goals were set; one date was late; GitHub showed reviews and discussions');
+  const scaled = sr.cleanSettings({ scale: 'Outstanding\nStrong\nMeets' });
+  assert.match(sr.plainMarkdown(j, scaled), /## To reach "Outstanding"\n\nWhat stands between this record and "Outstanding", and how to close it\. For you, not the form\.\n\n- \*\*No releases tagged in the period/);
+  assert.match(sr.draftPrompt(j, scaled), /Aim for the top: make the case for "Outstanding"/);
+  const aimed = sr.parseDraft(JSON.stringify({ accomplishments: 'x', gaps: [{ gap: 'No outcome measured', action: 'Measure checkout time after the next release' }, { gap: 'half' }] }), scaled, j);
+  assert.deepEqual(aimed.gaps, [{ gap: 'No outcome measured', action: 'Measure checkout time after the next release' }]);
+  assert.match(sr.draftMarkdown(j, scaled, aimed), /## To reach "Outstanding"[\s\S]*- \*\*No outcome measured\.\*\* Measure checkout time after the next release\.\n[\s\S]*## References/);
+
+  // Releases: the tags you made, or on your commits, in the period; not someone else's.
+  const dir = tmp();
+  const git = (args, email = 'pat@acme.test') => execFileSync('git', args, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: 'P', GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: 'P', GIT_COMMITTER_EMAIL: email } });
+  git(['init', '-q']);
+  git(['commit', '-q', '--allow-empty', '-m', 'one']);
+  git(['tag', '-a', 'v1.0.0', '-m', 'v1.0.0']);
+  git(['tag', 'v1.0.1']);
+  git(['commit', '-q', '--allow-empty', '-m', 'theirs'], 'sam@acme.test');
+  git(['tag', '-a', 'v2.0.0', '-m', 'theirs'], 'sam@acme.test');
+  const thisYear = sr.periodOf(String(new Date().getFullYear()));
+  assert.deepEqual((await sr.releasesIn({ dir }, ['Pat@acme.test'.toLowerCase()], thisYear)).map((x) => x.tag).sort(), ['v1.0.0', 'v1.0.1']);
+  assert.deepEqual(await sr.releasesIn({ dir }, ['pat@acme.test'], sr.periodOf('2020')), []);
+  const shipped = sr.joinFacts([{ machine: 'mac', repos: [{ name: 'acme/shop', remote: '', commits: [{ ...c2, date: new Date().toISOString() }], releases: [{ tag: 'v1.0.0', date: new Date().toISOString() }] }], github: null, app: null }], thisYear);
+  const ts = sr.totalsOf(shipped);
+  assert.deepEqual([ts.releases, ts.progress.at(-1).releases], [1, 1]);
+  assert.match(sr.evidenceMarkdown(shipped), /### Shipped\n\n- \*\*acme\/shop\*\*: 1 release, v1\.0\.0/);
+  assert.match(sr.plainMarkdown(shipped, sr.cleanSettings({})), /1 release shipped/);
+
+  // From GitHub: descriptions read, issues opened and discussions on others' work; your own and reviewed ones not twice.
+  const run = async (args) => {
+    if (args[1] === 'user') return 'pat\n';
+    if (args[0] === 'search' && args[1] === 'prs' && args[2] === '--author') return JSON.stringify([{ title: 'Gateway', url: 'u3', repository: { nameWithOwner: 'acme/shop' }, closedAt: '2026-03-12T00:00:00Z', author: { login: 'pat' }, body: '## Testing\nnpm test' }]);
+    if (args[0] === 'search' && args[1] === 'issues' && args[2] === '--author') return JSON.stringify([{ title: 'Timeouts', url: 'i5', repository: { nameWithOwner: 'acme/shop' }, createdAt: '2026-03-05T00:00:00Z', commentsCount: 4 }]);
+    if (args[0] === 'search' && args[1] === 'issues' && args[2] === '--commenter') return JSON.stringify([{ title: 'Slow', url: 'i2', repository: { nameWithOwner: 'acme/search' }, updatedAt: '2026-03-06T00:00:00Z', author: { login: 'kim' }, isPullRequest: false }, { title: 'Mine', url: 'i6', repository: { nameWithOwner: 'acme/shop' }, updatedAt: '2026-03-06T00:00:00Z', author: { login: 'pat' } }, { title: 'Gateway', url: 'u3', repository: { nameWithOwner: 'acme/shop' }, updatedAt: '2026-03-06T00:00:00Z', author: { login: 'sam' } }]);
+    return args[0] === 'search' ? '[]' : '';
+  };
+  const g = await sr.githubFacts(p, { run, pace: 0, backoff: 0 });
+  assert.deepEqual([g.merged[0].words, g.merged[0].sections, g.issues.map((x) => x.url), g.discussed.map((x) => x.url)], [3, 1, ['i5'], ['i2']]);
 });
 
 test('search: words in every agent\'s conversations and record, read once and then only what was added', async () => {
