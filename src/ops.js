@@ -82,8 +82,12 @@ export async function probe({ url, expect = 200, maxMs = OPS_DEFAULTS.maxMs }, f
   }
 }
 
-/** The default branch's latest completed run of each workflow that failed → findings. */
-export function ciFindings(runs = [], { project, base }) {
+/**
+ * The default branch's latest completed run of each workflow that failed → findings. `jobs`: a
+ * failed run's jobs by run id, when read: one whose only trouble is jobs GitHub never started (no
+ * runner to take them, so no steps) says the run didn't finish, which isn't the code failing.
+ */
+export function ciFindings(runs = [], { project, base, jobs = {} }) {
   const latest = new Map();
   for (const r of runs) {
     if (r.status !== 'completed' || r.conclusion === 'cancelled' || r.conclusion === 'skipped') continue;
@@ -92,7 +96,13 @@ export function ciFindings(runs = [], { project, base }) {
   }
   return [...latest.values()]
     .filter((r) => ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion))
-    .map((r) => ({ key: `ci:${project}:${r.workflowName}`, project, kind: 'ci', severity: 'high', title: `CI failing on ${base}: ${r.workflowName}`, detail: `Its latest run on ${base} ended in ${r.conclusion.replace('_', ' ')}.`, url: r.url ?? null }));
+    .map((r) => {
+      const js = jobs[r.databaseId];
+      const failed = js?.filter((j) => ['failure', 'timed_out'].includes(j.conclusion)) ?? [];
+      const unrun = js?.filter((j) => j.conclusion === 'cancelled' && !(j.steps ?? []).length) ?? [];
+      if (js && !failed.length && unrun.length) return { key: `ci:${project}:${r.workflowName}`, project, kind: 'ci', severity: 'medium', title: `CI on ${base} didn't finish: ${r.workflowName}`, detail: `GitHub never started ${unrun.map((j) => j.name).join(', ')} (no runner took ${unrun.length === 1 ? 'it' : 'them'}), so the run isn't a code failure. Run ${unrun.length === 1 ? 'it' : 'them'} again.`, url: r.url ?? null };
+      return { key: `ci:${project}:${r.workflowName}`, project, kind: 'ci', severity: 'high', title: `CI failing on ${base}: ${r.workflowName}`, detail: `Its latest run on ${base} ended in ${r.conclusion.replace('_', ' ')}${failed.length ? `: ${failed.map((j) => j.name).join(', ')}` : ''}.`, url: r.url ?? null };
+    });
 }
 
 /** Open Dependabot alerts → a finding for each critical or high, one for the rest. */
@@ -331,9 +341,17 @@ export class Ops {
 
   async checkCi(p, repo) {
     const runs = JSON.parse((await this.gh(['run', 'list', '--repo', repo.slug, '--branch', repo.base, '--limit', '30', '--json', 'databaseId,conclusion,status,workflowName,url,createdAt,event'])) || '[]');
-    const found = ciFindings(runs.filter((r) => r.event !== 'pull_request'), { project: p.key, base: repo.base });
+    const mine = runs.filter((r) => r.event !== 'pull_request');
+    // A failed run's jobs say whether the code failed or GitHub never ran them.
+    const jobs = {};
+    for (const f of ciFindings(mine, { project: p.key, base: repo.base })) {
+      const r = mine.find((x) => x.url === f.url);
+      if (r?.databaseId) jobs[r.databaseId] = JSON.parse((await this.gh(['run', 'view', String(r.databaseId), '--repo', repo.slug, '--json', 'jobs']).catch(() => '{}')) || '{}').jobs;
+    }
+    const found = ciFindings(mine, { project: p.key, base: repo.base, jobs });
     await this.reconcile(`ci:${p.key}:`, found, { tellResolved: true });
-    this.status('ci', found.length ? `${plural(found.length, 'workflow')} failing` : 'Passing', !found.length);
+    const bad = found.filter((f) => f.severity === 'high').length;
+    this.status('ci', bad ? `${plural(bad, 'workflow')} failing` : found.length ? "A run didn't finish: no runner" : 'Passing', !bad);
   }
 
   async checkSecurity(p, repo) {

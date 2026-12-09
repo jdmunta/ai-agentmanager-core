@@ -7163,6 +7163,10 @@ test('ops: health, CI, security, dependencies, stale pull requests, Jira and rev
     { project: 'shop', base: 'main' },
   );
   assert.deepEqual(ci.map((f) => [f.key, f.title, f.url]), [['ci:shop:CI', 'CI failing on main: CI', 'r2']]);
+  // Its jobs read: one GitHub never started (no runner, no steps) is not the code failing.
+  const runsOf = [{ databaseId: 5, workflowName: 'CI', status: 'completed', conclusion: 'failure', createdAt: '2026-12-09T10:00:00Z', url: 'r5' }];
+  assert.deepEqual(O.ciFindings(runsOf, { project: 'shop', base: 'main', jobs: { 5: [{ name: 'linux', conclusion: 'success', steps: [{}] }, { name: 'macos · Node 20', conclusion: 'cancelled', steps: [] }] } }).map((f) => [f.severity, f.title, f.detail]), [['medium', "CI on main didn't finish: CI", "GitHub never started macos · Node 20 (no runner took it), so the run isn't a code failure. Run it again."]]);
+  assert.deepEqual(O.ciFindings(runsOf, { project: 'shop', base: 'main', jobs: { 5: [{ name: 'linux', conclusion: 'failure', steps: [{}] }, { name: 'mac', conclusion: 'cancelled', steps: [] }] } }).map((f) => [f.severity, f.detail]), [['high', 'Its latest run on main ended in failure: linux.']]);
   // Security: critical and high one by one, the rest together.
   const sec = O.securityFindings([{ number: 1, html_url: 'a1', security_advisory: { severity: 'critical', summary: 'RCE' }, dependency: { package: { name: 'lodash' } }, security_vulnerability: { first_patched_version: { identifier: '4.17.21' } } }, { number: 2, security_advisory: { severity: 'low' }, dependency: { package: { name: 'qs' } } }, { number: 3, security_advisory: { severity: 'medium' }, dependency: { package: { name: 'ms' } } }], { project: 'shop' });
   assert.deepEqual(sec.map((f) => [f.severity, f.title, f.detail]), [['critical', 'Critical vulnerability in lodash', 'RCE Fixed in 4.17.21.'], ['medium', '2 other vulnerability alerts', 'qs (low), ms (medium)']]);
