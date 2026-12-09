@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.118.0 (2026-12-09)
+
+- **Performance review: written for executives, with the data in the references.** The first draft (`agentmgr my-review --draft`) now describes the products and capabilities you delivered, what they do for their users and the business, and how each moved over the period, in plain words. No commit ids, file names or line counts in the text, and nothing about tests. Each claim is marked [1], [2]… and **References** at the end lists the pull requests, commits, release tags and numbers behind it; a link or commit id the record doesn't have is dropped. Under them is the record itself.
+- **What shipped.** Your releases are read from the tags you made, or made on a commit of yours, in the period. **Shipped** shows each repository's releases (first → last) and a month-by-month table of releases, pull requests merged, commits and lines added. Lines count shipping code only: not tests, docs, lock files or built code.
+- **Beyond the code.** A section each for **Architecture and design**, **Communication**, **Collaboration and mentoring** and **Goals and impact**, or your form's own areas (**Beyond the code** in Your inputs, or `--areas <file>`). They draw on new evidence:
+  - **From git:** design records (ADRs, RFCs, architecture docs), interface files, new code files and changes across parts of a repository.
+  - **From GitHub:** how your pull request descriptions read, issues you opened, and your part in others' issues and pull requests.
+  - **From the app:** the decisions recorded (plans reviewed, design decisions and trade-offs, questions answered), goals, project dates and whether they were met, and PRD reviews.
+- **Missing GitHub data isn't read as absence.** When GitHub wasn't read, or was read with gaps, the draft says what couldn't be checked instead of concluding nothing was there.
+
 ## 1.117.0 (2026-12-08)
 
 - **Flaky test issues.** A Flaky tests hunt can now keep a GitHub issue for each test CI shows flaky, by itself and without starting an agent (tick **Keep a GitHub issue for each test CI shows flaky**, or `agentmgr flaky-tests <project> --track`). A test whose first attempt failed in a GitHub Actions run that passed on a retry gets an issue, "Flaky test: <name>" labelled `flaky`, with the runs it failed in; each new failure is added to it and a closed one is reopened. It is closed once the test has been quiet for 14 days (`--quiet-days`, 1 to 90) over at least 10 runs of its workflow, since days alone say nothing when CI didn't run. An issue you close or reopen yourself is kept as you left it, one with the same title is reused rather than filed twice, and failures from before a quiet spell are recorded, not filed. Looked at hourly; off unless you turn it on, which an agent can't, and nothing is done while on hold. `--issues` lists them. A read-only run on this repository's real CI found 6 retried runs in 100 and 3 tests it would file.

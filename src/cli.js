@@ -1138,11 +1138,12 @@ export async function main(argv) {
 
   program
     .command('my-review')
-    .description("Your performance self review for a year, a half or a quarter: accomplishments and contributions, roadblocks and solutions, company values, strengths and development areas, and an overall rating, from your commits in every repository, your GitHub pull requests, the app's record and other computers' facts. Set your company values, rating scale, commit emails and folders with the options below (kept in config.json). A draft: nothing is sent.")
+    .description("Your performance self review for a year, a half or a quarter: accomplishments and contributions, roadblocks and solutions, the areas beyond the code (architecture and design, communication, collaboration and mentoring, goals and impact, or your form's own), company values, strengths and development areas, and an overall rating, from your commits in every repository, your GitHub pull requests, issues and discussions, the app's record and other computers' facts. Set your company values, rating scale, commit emails and folders with the options below (kept in config.json). A draft: nothing is sent.")
     .option('-p, --period <key>', 'the period: 2026, 2026-H2 or 2026-Q4 (default: the last year)')
     .option('--draft', 'word a first draft on your own engine (one call; takes a few minutes)')
     .option('--values <file>', 'your company values, one a line ("Name: what it means"), from a file')
     .option('--scale <levels>', 'your rating scale, best first, comma separated ("Exceeds,Meets,Below")')
+    .option('--areas <file>', 'what else your review weighs beyond the code, one a line ("Name: what it covers"), from a file; an empty file for none, "default" for the default ones')
     .option('--emails <list>', 'the emails you commit with, comma separated (default: git user.email)')
     .option('--github-users <list>', 'your GitHub logins, comma separated (default: the one gh is signed in as)')
     .option('--folders <list>', 'more folders to look in for repositories, comma separated')
@@ -1157,6 +1158,7 @@ export async function main(argv) {
       const change = {};
       if (o.values) change.values = fs.readFileSync(o.values, 'utf8');
       if (o.scale) change.scale = o.scale.split(',').map((x) => x.trim()).join('\n');
+      if (o.areas) change.areas = o.areas === 'default' ? null : fs.readFileSync(o.areas, 'utf8');
       if (o.emails) change.emails = o.emails;
       if (o.githubUsers) change.githubUsers = o.githubUsers;
       if (o.folders) change.folders = o.folders;
