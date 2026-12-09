@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.121.0 (2026-12-09)
+
+- **More than one use case in one pull request.** The critics that review an agent's changes before its pull request now also list what the change does, use case by use case. When at least half of them find more than one that could be reviewed, shipped and reverted on its own (a fix and an unrelated feature, two features, a refactor the rest doesn't need), the agent's review rounds show **⚠ N use cases in one change** with each one and its files, and suggest a pull request per use case. **Split it…** opens Review changes, where **Split into a stack…** now splits by those use cases: shared groundwork first, then a part for each. The pull request's description starts with the same warning, and `agentmgr rounds <agent>` prints it. It is a warning, not a finding: it doesn't hold the pull request, and the agent isn't asked to change anything. In a real trial, an agent asked for a cart discount and an unrelated name fix was flagged by both critics with the two use cases named; one asked for the discount alone was not.
+
 ## 1.120.0 (2026-12-09)
 
 - **Performance review: the level you aim for next.** Your inputs take **The level you aim for next** (e.g. Staff engineer, or `agentmgr my-review --next-level "<level>"`). The gaps section and the draft aim at that level instead of the top of your scale.

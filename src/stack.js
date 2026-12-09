@@ -49,7 +49,7 @@ export function changedFiles(numstat, nameStatus) {
     });
 }
 
-export function stackPrompt({ intent, files, diff, failed = [] }) {
+export function stackPrompt({ intent, files, diff, failed = [], usecases = [] }) {
   return [
     'Split one change to a code repository into a stack of 2 to 5 small pull requests, each on top of the one before, so a reviewer can read each on its own.',
     'Rules:',
@@ -61,6 +61,9 @@ export function stackPrompt({ intent, files, diff, failed = [] }) {
     'Reply with JSON only:',
     '{"parts": [{"title": "<pull request title, imperative, at most 70 characters>", "why": "<one sentence: what this part does and why it comes here>", "files": ["<path>", "..."]}], "note": "<one sentence on how you split it, or why it does not split>"}',
     '',
+    ...(usecases.length > 1
+      ? ['', 'The review before the pull request found these separate use cases in this change. Split by them: shared groundwork first, then a part for each use case with its own tests, so each can be reviewed and reverted on its own.', '<usecases>', ...usecases.map((u, i) => `${i + 1}. ${u.title}${u.files?.length ? `: ${u.files.join(', ')}` : ''}`), '</usecases>']
+      : []),
     ...(failed.length
       ? ['', 'An earlier split failed: these parts did not pass the tests with only the parts before them. Put what they need below them, or merge parts.', '<failed>', ...failed.map((f) => `Part ${f.part} (${f.files.join(', ')}):\n${f.tail}`), '</failed>']
       : []),
@@ -180,7 +183,7 @@ export class Stacks {
     // Planned again after parts failed their tests: the model is told which, and why.
     const prev = c.agent.stack;
     const failed = (prev?.checks?.results ?? []).filter((r) => !r.ok).map((r) => ({ part: r.part, files: prev.parts[r.part - 1]?.files ?? [], tail: clip(r.tail, 800) }));
-    const reply = parseJsonReply(await this.manager.oneShot(c.agent, stackPrompt({ intent: c.agent.intent, files: c.files, diff, failed }), { ...writer, timeoutMs: 180_000 }));
+    const reply = parseJsonReply(await this.manager.oneShot(c.agent, stackPrompt({ intent: c.agent.intent, files: c.files, diff, failed, usecases: c.agent.preReview?.scope?.usecases ?? [] }), { ...writer, timeoutMs: 180_000 }));
     const { parts, unplaced, unknown } = checkParts(reply?.parts, c.files);
     const stack = { state: parts.length >= MIN_PARTS ? 'planned' : 'whole', head: c.head, base: c.base.sha, baseRef: c.base.ref, branch: c.branch, parts, files: c.files, note: clip(reply?.note, 400), unplaced, unknown, checks: null, at: now(), by: `${writer.engine.label}${writer.model ? ` (${writer.model})` : ''}` };
     return this.save(c.agent, stack);
