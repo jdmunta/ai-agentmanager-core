@@ -39,6 +39,8 @@ export const STEPS = [
 const ACTIVE = new Set(STEPS.map(([k]) => k));
 // No check seen by then: the repository has no CI for it.
 const NO_CHECKS_MS = 5 * 60_000;
+// A run started again: its old result is not read as the new one before then.
+const RERUN_WAIT_MS = 3 * 60_000;
 // A publish not seen on the registry by then is taken as done, with a note.
 const REGISTRY_WAIT_MS = 48 * 3_600_000;
 const MAX_PRS = 60;
@@ -320,7 +322,7 @@ export class Releases {
   async plan(ref, { bump = null, version = null } = {}) {
     const p = this.project(ref);
     const cur = this.all[p.key];
-    if (cur && (ACTIVE.has(cur.state) || cur.state === 'waiting')) throw err(409, `Release ${cur.version} is under way`);
+    if (cur && !['planned', 'done'].includes(cur.state)) throw err(409, `Release ${cur.version} is under way: cancel it first`);
     const s = this.settings(p.key);
     const dir = this.repoDir(p);
     await this.git(dir, 'fetch', 'origin', '--tags', '--prune');
@@ -409,7 +411,7 @@ export class Releases {
     const rel = this.all[p.key];
     if (!rel || !['failed', 'waiting'].includes(rel.state)) throw err(409, 'There is nothing to retry');
     rel.state = rel.step ?? 'opening';
-    if (rel.state === 'checks') rel.reruns = {};
+    if (rel.state === 'checks') Object.assign(rel, { reruns: {}, rerunAt: null });
     rel.error = null;
     this.note(rel, 'Retried by you');
     this.save(p.key, rel);
@@ -524,13 +526,16 @@ export class Releases {
       this.note(rel, `All ${plural(c.total, 'check')} passed`);
       return Object.assign(rel, { state: 'merging' });
     }
-    // Failed or cancelled: run again, twice at most per run, before it is anyone's problem.
+    // Failed or cancelled: run again, twice at most per run, before it is anyone's problem. A run
+    // just started again still shows its old result for a while: give it time to begin.
+    if (rel.rerunAt && this.now() - Date.parse(rel.rerunAt) < RERUN_WAIT_MS) return;
     const again = [...new Set(c.failed.map((f) => f.run).filter(Boolean))].filter((r) => (rel.reruns[r] ?? 0) < s.maxReruns);
     if (again.length) {
       for (const r of again) {
         await this.gh(this.repoDir(p), 'run', 'rerun', r, '--failed');
         rel.reruns[r] = (rel.reruns[r] ?? 0) + 1;
       }
+      rel.rerunAt = new Date(this.now()).toISOString();
       return this.note(rel, `Ran again: ${c.failed.map((f) => `${f.name} (${f.result.toLowerCase()})`).join(', ')}`);
     }
     Object.assign(rel, { state: 'waiting', step: 'checks', error: `Still failing after ${s.maxReruns === 1 ? '1 retry' : `${s.maxReruns} retries`}: ${c.failed.map((f) => f.name).join(', ')}` });

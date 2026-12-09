@@ -7244,6 +7244,9 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     assert.throws(() => rel.edit('shop', { version: '1.0.0' }), /after 1\.0\.0/);
     assert.throws(() => rel.edit('shop', { notes: ' ' }), /empty/);
     await assert.rejects(rel.plan('nope'), /No project/);
+    store.data.releases.shop.state = 'failed';
+    await assert.rejects(rel.plan('shop'), /cancel it first/);
+    store.data.releases.shop.state = 'planned';
     // Start: the pull request with the version and the changelog, from a worktree of its own.
     rel.start('shop');
     for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
@@ -7263,6 +7266,10 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     gh.pr.statusCheckRollup = [ck('mac', 'CANCELLED', '2026-12-09T10:00:00Z', 1), ck('mac', 'FAILURE', '2026-12-09T10:01:00Z', 2), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)];
     await rel.advance('shop');
     await rel.advance('shop');
+    assert.equal(calls.filter((c) => c[2] === 'rerun').length, 1, 'a run just started again is given time to begin');
+    t += 4 * 60_000;
+    await rel.advance('shop');
+    t += 4 * 60_000;
     await rel.advance('shop');
     r = store.data.releases.shop;
     assert.deepEqual([r.state, r.reruns, calls.filter((c) => c[2] === 'rerun').map((c) => c[3])], ['waiting', { 2: 2 }, ['2', '2']]);
