@@ -7233,6 +7233,16 @@ test('ops: health, CI, security, dependencies, stale pull requests, Jira and rev
     await ops.tick();
     assert.ok(keys().includes('health:shop:https://shop.example/health'));
     assert.ok(told.some((x) => x.startsWith('Shop: shop.example is down')) && told.some((x) => x.startsWith('New in Jira for you: OPS-2')) && told.some((x) => x.startsWith('Review asked of you: Another')));
+    // A read of the review requests that fails (none) and then works: nothing is told twice.
+    const all = asked;
+    asked = [];
+    t += 15 * 60_000;
+    await ops.tick();
+    asked = all;
+    t += 15 * 60_000;
+    told.length = 0;
+    await ops.tick();
+    assert.ok(!told.some((x) => x.startsWith('Review asked of you')));
     // Today: the serious ones first.
     const today = ops.todayItems();
     assert.deepEqual(today.map((x) => [x.kind, x.score, x.title]).sort((a, b) => a[1] - b[1]).slice(0, 2), [['ops', 5, 'shop.example is down'], ['ops', 20, 'CI failing on main: CI']]);

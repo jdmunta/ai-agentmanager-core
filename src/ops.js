@@ -393,7 +393,8 @@ export class Ops {
     const first = !st.seen.reviews;
     const known = new Set(st.seen.reviews ?? []);
     for (const r of asked) if (!first && !known.has(r.url)) await this.notify(`:eyes: *Review asked of you:* ${clip(r.title, 120)}${r.author ? ` by ${r.author}` : ''}\n<${r.url}|Open>`, `Review asked of you: ${clip(r.title, 120)}\n${r.url}`).catch(() => {});
-    st.seen.reviews = asked.map((r) => r.url).slice(0, 500);
+    // Kept across reads: a failed read (no requests) must not make every one new again.
+    st.seen.reviews = [...new Set([...asked.map((r) => r.url), ...known])].slice(0, 500);
     const found = [];
     const waiting = asked.filter((r) => this.now() - Date.parse(r.updatedAt) > s.reviewWaitHours * 3_600_000);
     if (waiting.length) found.push({ key: 'reviews:waiting', project: null, kind: 'reviews', severity: 'medium', title: `${plural(waiting.length, 'review')} waiting on you for over ${ago(s.reviewWaitHours * 3_600_000)}`, detail: waiting.slice(0, 10).map((r) => `${r.repo ?? ''}#${r.number} ${clip(r.title, 60)}`).join('; '), url: waiting[0].url, links: waiting.slice(0, 10).map((r) => r.url) });
