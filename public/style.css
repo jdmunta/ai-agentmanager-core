@@ -2788,3 +2788,5 @@ body.held .toast { bottom: 76px; }
 #prd-body details textarea { width: 100%; margin-top: 6px; }
 .prd-link { display: flex; gap: 6px; align-items: center; }
 .prd-link input { flex: 1; min-width: 0; }
+/* Performance review: the actions sit under the title, before Your inputs and the long draft. */
+.selfreview-dialog .sr-actions { justify-content: flex-start; margin: 4px 0 10px; }
