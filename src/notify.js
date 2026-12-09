@@ -28,6 +28,7 @@ export const EVENT_DEFAULTS = {
   standup: true, // the daily standup is ready to play
   value: true, // a scheduled value report (week, month, quarter)
   milestone: true, // a project's date (code complete, RC, GA) is coming up, at risk or late
+  ops: true, // Ops found something: the app down, CI failing on main, a security alert, a new Jira issue or review request
   usage: true, // an engine's plan limit is nearly used up (Usage)
   decided: true, // something was decided for you (a standing decision, or within the autonomy you set)
   announce: true, // an update for the people who asked is written and ready for you to send

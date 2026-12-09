@@ -1719,6 +1719,48 @@ export async function main(argv) {
     });
 
   program
+    .command('ops')
+    .description('Ops: your deployed app, CI on the default branch, security alerts, dependencies, stale pull requests, Jira and reviews, checked by themselves; what they found')
+    .option('--run', 'run every check now')
+    .option('--on', 'turn the checks on')
+    .option('--off', 'turn them off')
+    .option('--urls <list>', 'with -p: the URLs of the deployed app to check, comma separated ("" for none)')
+    .option('-p, --project <project>', 'the project, for --urls')
+    .option('--fix <key>', "put a finding in its project's backlog, for an agent")
+    .option('--dismiss <key>', 'not a problem: quiet until it is resolved and found again')
+    .option('--all', 'resolved and dismissed findings too')
+    .option('--json', 'as JSON')
+    .action(async (opts) => {
+      await daemon();
+      let v;
+      if (opts.on || opts.off) v = await api('PUT', '/ops', { enabled: Boolean(opts.on) });
+      if (opts.urls !== undefined) {
+        if (!opts.project) throw new Error('--urls needs -p <project>');
+        v = await api('PUT', '/ops', { project: opts.project, urls: opts.urls.split(',').map((u) => u.trim()).filter(Boolean) });
+      }
+      if (opts.fix) v = await api('POST', '/ops/fix', { key: opts.fix });
+      if (opts.dismiss) v = await api('POST', '/ops/dismiss', { key: opts.dismiss });
+      if (opts.run) {
+        process.stderr.write(dim('Checking…\n'));
+        v = await api('POST', '/ops/run');
+      }
+      v ??= await api('GET', '/ops');
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      console.log(`Ops ${v.enabled ? green('on') : dim('off (agentmgr ops --on)')}${v.autoTask ? dim(' · serious findings go to the backlog by themselves') : ''}`);
+      for (const m of v.monitors) console.log(`  ${!m.on ? dim('–') : !m.status ? dim('○') : m.status.ok ? green('✓') : red('✗')} ${m.label.padEnd(26)} ${dim(m.on ? (m.status?.text ?? 'not run yet') : 'off')}`);
+      for (const p of v.projects.filter((x) => x.urls.length)) for (const u of p.urls) console.log(`  ${u.ok === false ? red('✗') : u.ok ? green('✓') : dim('○')} ${u.url} ${dim(u.at ? `${u.status ?? 'no answer'} · ${u.ms} ms${u.why ? ` · ${u.why}` : ''}` : 'not checked yet')}`);
+      const list = v.findings.filter((f) => opts.all || f.status === 'open');
+      if (!list.length) return console.log(dim('\nNothing open.'));
+      console.log('');
+      const tone = { critical: red, high: red, medium: yellow, low: dim };
+      for (const f of list) {
+        console.log(`${(tone[f.severity] ?? dim)(f.severity.padEnd(8))} ${f.status === 'open' ? '' : dim(`[${f.status}] `)}${bold(f.title)}${f.task ? dim(' (in the backlog)') : ''}`);
+        if (f.detail) console.log(dim(`         ${f.detail}`));
+        console.log(dim(`         ${f.url ? `${f.url}  ` : ''}key: ${f.key}`));
+      }
+    });
+
+  program
     .command('release [project]')
     .description("A project's next version: notes drafted from what merged since the last release, then on your approval the release pull request, its checks, merge, tag, GitHub release and publish")
     .option('--plan', 'draft the notes and the version from what merged since the last release')

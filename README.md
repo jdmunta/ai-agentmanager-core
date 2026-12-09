@@ -41,6 +41,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Skills.** **Skills…** in the menu (or `agentmgr skills`) lists the Agent Skills Claude Code has here, yours and each project's, with which agents used them. Add more from a git repository (`anthropics/skills`, or any https address): you see what it offers first, with each skill's scripts flagged, then pick. A skill added here remembers its repository and commit, so **Check** says when a newer version is there and **Update** brings it; one you edited says so.
 - **Board.** **Board** in the top bar (or `B`, `#board`): every agent as a card in the column for where its work stands: starting, working, needs you, waiting, in review, done, closed. Cards move by themselves; drag one onto **Closed** to close its session, or from Closed onto **Waiting** to resume it.
 - **Lanes.** Every agent gets a range of ports and a name ending no other agent has, in its environment and its instructions, so dev servers and test databases of agents working side by side don't collide. **OS** shows what each open session listens on (`agentmgr lanes`).
+- **Ops.** **Ops** in the top bar (or `agentmgr ops`) keeps the product up by itself: your deployed app's URLs every 5 minutes, CI on the default branch, Dependabot alerts, dependencies behind, stale pull requests, Jira issues for you and reviews waiting on you. New findings go to your alerts, serious ones to Today, and **Fix** hands one to an agent. See [Ops](#ops-keeping-the-product-up).
 - **Releases.** Plan → **Releases** (or `agentmgr release <project> --plan`) drafts the next version's notes and number from what merged since the last release. **Start** is your one approval: the release pull request with the version and the changelog, its checks (cancelled or flaky ones run again), merge, tag, GitHub release and your publish command, then npm read until it is the latest. See [Releases](#releases-from-what-merged-to-the-registry).
 - **Review rounds before a pull request.** When an agent says it is done, critics on other models of the engine it runs on read its changes in the background and report what is wrong or missing. Their findings go to the agent's session, it fixes them, and they look again: until they approve or the rounds run out. Approved changes are committed, pushed and opened as a pull request that says what was found and fixed, so the bugs are met here and not by the pull request's reviewers. A change that bundles more than one use case is flagged, with how to split it. See [Review rounds](#review-rounds-before-a-pull-request).
 - **Local models.** Models served on this computer by Ollama, LM Studio, llama.cpp or MLX are found by themselves, and an agent can run on one, with the Codex CLI, OpenCode or Claude Code as the harness: no plan, no limits, nothing leaves the machine (`agentmgr models`).
@@ -249,6 +250,7 @@ agentmgr screen                               # this computer's screen in the pa
 agentmgr awake [off|working|always]           # keep this computer from going to sleep by itself: always, or while an agent works
 agentmgr models                               # models served on this computer (Ollama, LM Studio, llama.cpp, MLX), for --engine local
 agentmgr usage                                # each engine's plan limits: used, left, resets (--now, --lean on, --warn 80, --hold 95, --default codex)
+agentmgr ops                                  # what Ops found: app down, CI failing on main, security alerts… (--run, --urls <list> -p <project>, --fix <key>)
 agentmgr release <project> --plan             # the next release: notes and version from what merged (--start, --retry, --cancel; --publish "npm publish" --labels full-ci)
 agentmgr runbook --ticket REL-42              # a support runbook from a release ticket (or --epic KEY, or --since 2026-10-01 -p <project>; -o file.md)
 agentmgr decide                               # what waits for your decision, with its recommendation (--do <n>, --handled, --standing, --autonomy p=level, --priority, --risk)
@@ -830,6 +832,26 @@ A break the tests fail on is **Caught**. A break they still pass on is **Not not
 - "Caught" includes a break that stops the code from loading at all, which any test would notice. A high count shows the changed lines are exercised; it does not show every behaviour is checked.
 - The breaks are made on the text of a line, not on a parsed program. They cover JavaScript, TypeScript, Python, Go, Ruby, Java, Kotlin, Rust, C, C++, C#, PHP, Swift and Scala.
 - Each run of the tests may take 5 minutes at most, and a whole run 15 (`"testTheTests"` in config.json: `max`, `timeoutMs`, `budgetMs`). An agent in a container is not covered.
+
+## Ops: keeping the product up
+
+**Ops** in the top bar (or `agentmgr ops`) runs checks by itself, the way someone running the product would, and only reads: nothing is changed in GitHub, Jira or your app.
+
+| Check | What it looks at | How often |
+|---|---|---|
+| App health | Each URL you give a project (its deployed app, a health endpoint): the status it should answer (200 unless you say) and in under 3 seconds. Down twice in a row is an incident; it is resolved when it answers again. | 5 minutes |
+| CI on the default branch | Each GitHub Actions workflow's latest completed run on the default branch. A cancelled run doesn't count, and a run that failed only because GitHub never started some of its jobs (no runner took them) is "didn't finish", not failing. | 10 minutes |
+| Security alerts | Open Dependabot alerts: critical and high one by one, the rest together. A repository without them says so. | 6 hours |
+| Dependencies | `npm outdated`, in a project folder with `node_modules`. | Daily |
+| Stale pull requests | Open pull requests with no activity for 14 days, drafts left out. | Daily |
+| Jira | Issues assigned to you: a new one is told as it arrives, and yours not moved in 14 days are listed. | 15 minutes |
+| Reviews | Review requests waiting on you for over a day (a new one is told as it arrives), and your pull requests waiting for a review for over two days. | 15 minutes |
+
+- **Findings** stay open while a check still sees them and are resolved when it doesn't. A new one goes to your alerts (**Ops found something** in Alerts: Slack, the phone, your devices). When the app is back up or CI passes again, that is told too. Critical, high and medium ones are in Today.
+- **Fix** puts one in its project's backlog with what to do (investigate the outage, fix the failing workflow, update the vulnerable dependency…), for an agent; autopilot picks it up if it is on. Tick **Put the app down, CI failing and security alerts in the project's backlog by themselves** to skip the click. **Dismiss** keeps one quiet until it is resolved and found again.
+- **URLs:** in the panel under **Your deployed apps**, one a line with an optional status to expect (`https://app.example.com/health 204`), or `agentmgr ops --urls https://app.example.com/health -p <project>`.
+- Settings in config.json: `"ops": { "enabled": true, "autoTask": false, "off": ["deps"], "staleDays": 14, "jiraStaleDays": 14, "reviewWaitHours": 24, "ownWaitHours": 48 }`. Nothing runs while on hold. Agents can read what Ops found but can't change its settings or act on findings (`/api/ops` refuses their calls).
+- **Where it fits:** [Production signal](#production-signal-incidents-from-your-monitoring-tool) takes incidents your own monitoring tool reports; Ops is the watching itself, for when there isn't one.
 
 ## Production signal: incidents from your monitoring tool
 

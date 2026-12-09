@@ -647,6 +647,17 @@ test('ready worktrees: .worktreeinclude files, node_modules cloned, the setup co
   assert.equal((await call('POST', '/releases/rdy/start', {})).status, 409, 'nothing planned to start');
   assert.ok((await call('POST', '/releases/rdy/plan', {})).status >= 400, 'no origin to release to');
   assert.equal((await call('GET', '/releases/nosuch')).status, 404);
+  // Ops: the checks and what they found; yours to set, an agent can only read.
+  const opsView = await call('GET', '/ops');
+  assert.deepEqual([opsView.status, opsView.body.monitors.length, opsView.body.enabled], [200, 7, true]);
+  for (const [m, url, body] of [['PUT', '/ops', { enabled: false }], ['POST', '/ops/run', {}], ['POST', '/ops/fix', { key: 'x' }], ['POST', '/ops/dismiss', { key: 'x' }]]) assert.equal((await call(m, url, body, asAgentHdr)).status, 403, `an agent can't ${m} ${url}`);
+  assert.equal((await call('PUT', '/ops', { project: 'rdy', urls: ['ftp://x'] })).status, 400);
+  const opsSet = await call('PUT', '/ops', { project: 'rdy', urls: ['http://127.0.0.1:1/health'], off: ['jira', 'reviews'] });
+  assert.deepEqual([opsSet.status, opsSet.body.projects.find((p) => p.shortcut === 'rdy').urls.map((u) => u.url)], [200, ['http://127.0.0.1:1/health']]);
+  const ran = (await call('POST', '/ops/run', {})).body;
+  assert.equal(ran.projects.find((p) => p.shortcut === 'rdy').urls[0].ok, false, 'nothing answers on port 1');
+  assert.equal((await call('POST', '/ops/fix', { key: 'nope' })).status, 404);
+  assert.equal((await call('PUT', '/ops', { project: 'rdy', urls: [], off: [] })).status, 200);
   assert.equal((await call('POST', '/engines/claude/update', {}, asAgentHdr)).status, 403, "an agent can't update an engine");
   assert.equal((await call('POST', '/engines/nosuch/update', {})).status, 404);
   const versions = await call('GET', '/engines/versions');

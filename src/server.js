@@ -58,7 +58,7 @@ import { assignedIssues, jiraProblem, jiraView, prdFromLink, saveJira, searchIss
 import { ProposedIssues, issuesMarkdown } from './issues.js';
 import { MyActions } from './actions.js';
 import { designsMarkdown } from './designs.js';
-import { Reviews, reviewDraft, reviewMarkdown } from './reviews.js';
+import { Reviews, requestedReviews, reviewDraft, reviewMarkdown } from './reviews.js';
 import { CONTAINER_ENGINES, buildImage, claudeToken, dockerStatus, dockerStatusCached, isBuilding, saveSecrets } from './container.js';
 import { AgentkitReports } from './agentkit-reports.js';
 import { Builder } from './builder.js';
@@ -100,6 +100,7 @@ import { News } from './news.js';
 import { System } from './system.js';
 import { Advisor } from './advisor.js';
 import { Releases } from './releases.js';
+import { Ops } from './ops.js';
 import { Runbooks } from './runbooks.js';
 import { reaStatus } from './rea.js';
 import { EngineUsage, codexWindows } from './usage.js';
@@ -663,6 +664,24 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     onChange: () => pushPlan(),
   });
   setInterval(() => releases.tick().catch((e) => console.log(`[agentmgr] releases: ${e.message}`)), 60_000).unref();
+  let pushOps = () => {};
+  // Ops: the deployed app, CI on main, security alerts, dependencies, stale pull requests, Jira and reviews, checked by themselves (ops.js).
+  const ops = new Ops({
+    store,
+    config,
+    projects: () => manager.listProjects(),
+    dirOf: (p) => p.dir ?? (p.repo && git.isRemoteUrl(p.repo) ? repoCacheDir(p.repo) : p.repo ?? null),
+    jira: () => assignedIssues({ timeoutMs: 15_000 }),
+    reviews: () => requestedReviews(),
+    notify: async (text, plain) => {
+      const n = loadNotify();
+      if (!n.enabled || !n.events.ops) return;
+      await sendAlert(text, n, plain);
+    },
+    queue: async (p, title) => queueTask(p, title),
+    onChange: () => pushOps(),
+  });
+  setInterval(() => ops.tick().catch((e) => console.log(`[agentmgr] ops: ${e.message}`)), 60_000).unref();
   const debt = new Debt({
     store,
     config,
@@ -2311,6 +2330,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/releases/:project/start', wrap((req) => (yourRelease(req), releases.start(req.params.project))));
   api.post('/releases/:project/retry', wrap((req) => (yourRelease(req), releases.retry(req.params.project))));
   api.delete('/releases/:project', wrap((req) => (yourRelease(req), releases.cancel(req.params.project))));
+  // Ops: yours to set (it reads your app's URLs, GitHub and Jira); an agent can read what it found.
+  const yourOps = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Ops is set by the person, not by an agent');
+  };
+  api.get('/ops', wrap(() => ops.view()));
+  api.put('/ops', wrap((req) => {
+    yourOps(req);
+    const v = ops.change(req.body ?? {});
+    saveConfig({ ops: config.ops });
+    return v;
+  }));
+  api.post('/ops/run', wrap((req) => (yourOps(req), ops.runNow())));
+  api.post('/ops/fix', wrap((req) => (yourOps(req), ops.fix(String(req.body?.key ?? '')))));
+  api.post('/ops/dismiss', wrap((req) => (yourOps(req), ops.dismiss(String(req.body?.key ?? '')))));
   api.get('/runbooks', wrap(() => runbooks.list()));
   api.post('/runbooks', wrap((req) => runbooks.create(req.body ?? {})));
   api.get('/runbooks/:id', (req, res) => {
@@ -2470,7 +2503,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       got('reviews', () => reviews.rows()),
     ]);
     const findings = hunts.list().findings.filter((x) => x.status === 'open' || x.status === 'pr');
-    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), growth: selfReview.todayItems(), releases: releases.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
+    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), growth: selfReview.todayItems(), releases: releases.todayItems(), ops: ops.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
     // The day around your meetings: what needs you, placed in the free time (calendar.js).
     const day = await calendar
       .day({ items, agents: store.list().filter((a) => !NO_REPO.has(a.kind)).map((a) => ({ id: a.id, name: a.name, status: a.status, issue: manager.issueKey(a), prs: Object.values(a.prs ?? {}), project: projectOf(a).name })) })
@@ -2929,6 +2962,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   pushQuality = () => broadcast({ t: 'quality' });
   pushNews = () => broadcast({ t: 'news' });
   pushPlan = () => broadcast({ t: 'plan' });
+  pushOps = () => broadcast({ t: 'ops' });
   pushAdvisor = () => broadcast({ t: 'advisor' });
   pushUsage = () => broadcast({ t: 'usage' });
   // Coalesced: a burst of failures is one event.

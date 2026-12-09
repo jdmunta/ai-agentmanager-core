@@ -2819,3 +2819,23 @@ body.held .toast { bottom: 76px; }
 .rel-log { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
 .rel-settings form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 6px; }
 .rel-settings label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+
+/* Ops */
+.ops-mon { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.ops-mon li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ops-mon .ops-ok .icon, .ops-health .ops-ok { color: var(--ok, #3fb950); }
+.ops-mon .ops-bad .icon, .ops-health .ops-bad { color: var(--bad, #f85149); }
+.ops-mon .ops-off { opacity: 0.6; }
+.ops-list { list-style: none; padding: 0; margin: 6px 0; }
+.ops-f { border-left: 3px solid var(--border, #444); padding: 6px 10px; margin: 6px 0; border-radius: 4px; background: color-mix(in srgb, var(--fg, #888) 4%, transparent); overflow-wrap: anywhere; }
+.ops-f p { margin: 4px 0; }
+.ops-f.ops-critical { border-left-color: var(--bad, #f85149); }
+.ops-f.ops-high { border-left-color: #f0883e; }
+.ops-f.ops-medium { border-left-color: var(--warn, #d29922); }
+.ops-f.ops-closed { opacity: 0.6; }
+.ops-sev { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.8; white-space: nowrap; flex-shrink: 0; }
+.ops-check { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.ops-check input { margin-top: 3px; flex: none; width: auto; }
+.ops-urls { margin: 10px 0; }
+.ops-urls textarea { width: 100%; box-sizing: border-box; font: 12.5px/1.4 ui-monospace, monospace; }
+.ops-health { list-style: none; padding: 0; margin: 4px 0; font-size: 12.5px; }
