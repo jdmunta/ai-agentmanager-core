@@ -1151,6 +1151,12 @@ export async function main(argv) {
     .option('--draft', 'word a first draft on your own engine (one call; takes a few minutes)')
     .option('--values <file>', 'your company values, one a line ("Name: what it means"), from a file')
     .option('--scale <levels>', 'your rating scale, best first, comma separated ("Exceeds,Meets,Below")')
+    .option('--next-level <level>', 'the level you aim for next, a rating or a role ("Staff engineer"); the gaps are measured against it; "none" for the top of your scale')
+    .option('--beyond <file>', "what you did that the code can't show, one a line, the kind first (\"initiative: …\", \"blog: …\", \"talk: …\", \"mentoring: …\"), from a file; an empty file for none")
+    .option('--gaps', 'print only what stands between the record and the next level, and your reminders')
+    .option('--remind <text>', 'a reminder toward the next level (with --on), shown in Today from three days before')
+    .option('--on <date>', 'the day for --remind, like 2027-01-15 (default: in a month)')
+    .option('--reminder-done <id>', 'mark a reminder done')
     .option('--areas <file>', 'what else your review weighs beyond the code, one a line ("Name: what it covers"), from a file; an empty file for none, "default" for the default ones')
     .option('--skills <paths>', 'skills shared for writing reviews to follow: SKILL.md files or folders, comma separated; "none" to stop')
     .option('--emails <list>', 'the emails you commit with, comma separated (default: git user.email)')
@@ -1167,6 +1173,8 @@ export async function main(argv) {
       const change = {};
       if (o.values) change.values = fs.readFileSync(o.values, 'utf8');
       if (o.scale) change.scale = o.scale.split(',').map((x) => x.trim()).join('\n');
+      if (o.nextLevel) change.nextLevel = o.nextLevel === 'none' ? '' : o.nextLevel;
+      if (o.beyond) change.beyond = fs.readFileSync(o.beyond, 'utf8');
       if (o.areas) change.areas = o.areas === 'default' ? null : fs.readFileSync(o.areas, 'utf8');
       if (o.skills) change.skills = o.skills === 'none' ? 'none' : o.skills.split(',').map((x) => x.trim()).join('\n');
       if (o.emails) change.emails = o.emails;
@@ -1178,7 +1186,34 @@ export async function main(argv) {
         const v = await api('POST', '/self-review/others', JSON.parse(fs.readFileSync(o.add, 'utf8')));
         process.stderr.write(dim(`Added. Facts from: ${v.others.map((x) => x.machine).join(', ')}\n`));
       }
+      if (o.remind) {
+        const on = o.on || new Date(Date.now() + 30 * 86_400_000).toLocaleDateString('en-CA');
+        await api('POST', '/self-review/reminders', { action: o.remind, due: on });
+        return console.log(`${green('✓')} reminding you on ${on}: Today shows it from three days before`);
+      }
+      if (o.reminderDone) {
+        await api('POST', `/self-review/reminders/${encodeURIComponent(o.reminderDone)}`, { done: true });
+        return console.log(`${green('✓')} done`);
+      }
       const period = o.period || (await api('GET', '/self-review')).defaultPeriod;
+      if (o.gaps) {
+        const r = await api('GET', `/self-review/report?period=${encodeURIComponent(period)}`);
+        if (o.json) return console.log(JSON.stringify({ period: r.period, target: r.target, gaps: r.gaps, reminders: r.reminders }, null, 2));
+        console.log(bold(`To reach ${r.target} (${r.period.label})`));
+        if (!r.gaps.length) console.log(dim('  Nothing in the record falls short of it.'));
+        for (const g of r.gaps) {
+          console.log(`  ${g.kind ? cyan('beyond') : yellow('record')} ${g.gap}.\n         ${dim(g.action)}`);
+          (g.steps ?? []).forEach((x, i) => console.log(`         ${i + 1}. ${x}`));
+        }
+        const open = r.reminders.filter((x) => !x.done);
+        console.log(bold('\nReminders'));
+        if (!open.length) console.log(dim('  None. agentmgr my-review --remind "<what>" --on <date>'));
+        for (const x of open) {
+          console.log(`  ${x.due}  ${x.action}  ${dim(`${x.id}${x.gap ? ` · ${x.gap}` : ''}`)}`);
+          (x.steps ?? []).forEach((y, i) => console.log(`              ${i + 1}. ${y}`));
+        }
+        return;
+      }
       if (o.export) {
         fs.writeFileSync(o.export, JSON.stringify(await api('GET', `/self-review/facts?period=${encodeURIComponent(period)}`)));
         return process.stderr.write(dim(`This computer's facts for ${period} written to ${o.export}. On the other computer: agentmgr my-review --add ${path.basename(o.export)}\n`));

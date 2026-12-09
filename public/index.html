@@ -1057,6 +1057,10 @@
             <textarea name="values" rows="5"></textarea></label>
           <label>Rating scale <span class="hint">one level a line, best first. Starts with a common one: change it to yours and save</span>
             <textarea name="scale" rows="4"></textarea></label>
+          <label>The level you aim for next <span class="hint">a rating or a role; the gaps are measured against it. Empty: the top of your scale</span>
+            <input name="nextLevel" autocomplete="off" placeholder="Staff engineer" /></label>
+          <label>Beyond the record <span class="hint">what you did that the code can't show, one a line, the kind first: initiative, blog, article, white paper, talk, presentation, mentoring, or anything else (an award, a patent). A date and a link if you like</span>
+            <textarea name="beyond" rows="4" spellcheck="true" placeholder="initiative: Led the move to one CI for all services, 2026-04&#10;blog: Why we moved to queues, 2026-03, https://example.com/queues&#10;talk: Testing at scale, platform meetup, 2026-09&#10;mentoring: Onboarded two new engineers"></textarea></label>
           <label>Beyond the code <span class="hint">what else your review weighs, a section each, one a line; what it covers after a colon</span>
             <textarea name="areas" rows="4"></textarea></label>
           <label>Skills to follow <span class="hint">shared for writing reviews: a SKILL.md, a skill's folder or a folder of skills, one a line; the draft follows them</span>
@@ -1077,6 +1081,7 @@
           <div class="sr-row"><button class="small primary">Save inputs</button><span id="sr-form-error" class="error" hidden></span></div>
         </form>
       </details>
+      <div id="sr-gaps" class="sr-gaps" hidden></div>
       <div id="sr-body"></div>
       <p id="sr-note" class="hint"></p>
     </dialog>

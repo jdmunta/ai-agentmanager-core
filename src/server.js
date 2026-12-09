@@ -1964,6 +1964,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/self-review/facts', wrap((req) => selfReview.localFacts(String(req.query.period ?? ''))));
   api.post('/self-review/others', wrap((req) => selfReview.addImport(req.body)));
   api.delete('/self-review/others/:machine', wrap((req) => selfReview.removeImport(req.params.machine)));
+  // Reminders toward the next level: a gap to close by a date, shown in Today when it comes.
+  api.post('/self-review/reminders', wrap((req) => ({ reminders: selfReview.remind(req.body ?? {}) })));
+  api.post('/self-review/reminders/:id', wrap((req) => ({ reminders: selfReview.setReminder(req.params.id, req.body ?? {}) })));
+  api.delete('/self-review/reminders/:id', wrap((req) => ({ reminders: selfReview.removeReminder(req.params.id) })));
   api.get('/worklog', wrap(async (req) => (await worklog.record(), worklog.view({ days: Number(req.query.days ?? 30) || 0 }))));
   api.get('/worklog/summary', wrap(async (req) => {
     await worklog.record();
@@ -2435,7 +2439,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       got('reviews', () => reviews.rows()),
     ]);
     const findings = hunts.list().findings.filter((x) => x.status === 'open' || x.status === 'pr');
-    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
+    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), growth: selfReview.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
     // The day around your meetings: what needs you, placed in the free time (calendar.js).
     const day = await calendar
       .day({ items, agents: store.list().filter((a) => !NO_REPO.has(a.kind)).map((a) => ({ id: a.id, name: a.name, status: a.status, issue: manager.issueKey(a), prs: Object.values(a.prs ?? {}), project: projectOf(a).name })) })

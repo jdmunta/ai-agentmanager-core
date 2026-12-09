@@ -5,7 +5,8 @@
 // development areas, and an overall rating.
 //
 // Your inputs, kept in config.json ("selfReview"): your company's values, its rating scale, the
-// areas, the emails you commit with, extra folders to look in, and whether to ask GitHub. The facts
+// level you aim for next, the areas, what you did that the record can't see (initiatives, writing,
+// talks, mentoring), the emails you commit with, extra folders to look in, and whether to ask GitHub. The facts
 // come from what is on this computer, with no model call:
 //   git history     your commits in every repository this computer knows (the agents' folders,
 //                   the repo cache, and the folders you add), over the whole period, with what
@@ -19,7 +20,8 @@
 //                   goes through the hub or the network
 // From these it writes the review with the evidence only, then, when asked, one tool-less call on
 // your own engine words a first draft from the same facts. The rating is a suggestion with its
-// reasons; you pick it. Work that is kept private (private.js) is counted, not described. It is a
+// reasons; you pick it. Under it, what stands between the record and the next level, each with what
+// would close it; any of them can be a reminder on a date, which Today shows when it comes. Work that is kept private (private.js) is counted, not described. It is a
 // draft for you: nothing is sent to anyone.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -44,6 +46,16 @@ const clip = (s, n = 160) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** A reminder's day: "YYYY-MM-DD", today or later, within two years. */
+function dueDay(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v ?? '').trim());
+  const d = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!d || d.getMonth() !== Number(m[2]) - 1) throw err(400, 'The day to be reminded is a date like 2027-01-15');
+  if (m[0] < localDay(new Date())) throw err(400, 'The day to be reminded is today or later');
+  if (d.getTime() > Date.now() + 2 * 365 * DAY) throw err(400, 'The day to be reminded is within two years');
+  return m[0];
+}
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const lines = (s) => String(s ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 const inRange = (iso, p) => {
@@ -100,13 +112,13 @@ export const DEFAULT_AREAS = [
   "Collaboration and mentoring: reviews of others' work, discussions on their issues and pull requests, unblocking others",
   'Goals and impact: the goals and dates committed to and how they went, outcomes measured after shipping',
 ].join('\n');
-export const SETTINGS_DEFAULTS = { values: '', scale: '', areas: null, skills: [], emails: [], githubUsers: [], folders: [], github: true };
+export const SETTINGS_DEFAULTS = { values: '', scale: '', nextLevel: '', beyond: '', areas: null, skills: [], emails: [], githubUsers: [], folders: [], github: true };
 
 /** Your inputs from config.json, tidied. */
 export function settingsOf(config = {}) {
   const s = { ...SETTINGS_DEFAULTS, ...config.selfReview };
   const list = (v) => (Array.isArray(v) ? v : lines(v)).map((x) => String(x).trim()).filter(Boolean);
-  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), areas: s.areas == null ? null : String(s.areas), skills: list(s.skills), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
+  return { values: String(s.values ?? ''), scale: String(s.scale ?? ''), nextLevel: String(s.nextLevel ?? ''), beyond: String(s.beyond ?? ''), areas: s.areas == null ? null : String(s.areas), skills: list(s.skills), emails: list(s.emails), githubUsers: list(s.githubUsers), folders: list(s.folders), github: s.github !== false };
 }
 
 /** What was sent, checked: { values, scale, emails, folders, github }. Throws with a status. */
@@ -115,6 +127,8 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   const list = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[\n,]/)).map((x) => String(x).trim()).filter(Boolean);
   if ('values' in input) out.values = String(input.values ?? '').trim();
   if ('scale' in input) out.scale = String(input.scale ?? '').trim();
+  if ('nextLevel' in input) out.nextLevel = String(input.nextLevel ?? '').replace(/\s+/g, ' ').trim();
+  if ('beyond' in input) out.beyond = String(input.beyond ?? '').trim();
   // The default areas as sent back stay the default (null), so a better default reaches you later; empty is none.
   if ('areas' in input) out.areas = input.areas == null || String(input.areas).trim() === DEFAULT_AREAS ? null : String(input.areas).trim();
   // Skills someone shared for writing reviews: a SKILL.md, a skill's folder or a folder of them (attach.js).
@@ -125,6 +139,8 @@ export function cleanSettings(input = {}, prev = SETTINGS_DEFAULTS) {
   if ('github' in input) out.github = input.github === true || input.github === 'on';
   if (out.values.length > 6000) throw err(400, 'Company values: at most 6000 characters');
   if (out.scale.length > 2000) throw err(400, 'Rating scale: at most 2000 characters');
+  if (out.nextLevel.length > 120) throw err(400, 'The level you aim for: at most 120 characters');
+  if (out.beyond.length > 8000) throw err(400, 'Beyond the record: at most 8000 characters');
   if ((out.areas ?? '').length > 3000) throw err(400, 'Areas: at most 3000 characters');
   if ((out.skills ?? []).length > 10) throw err(400, 'At most 10 skills');
   for (const p of 'skills' in input ? out.skills : []) skillsAt(p); // there, and a skill: else a 400 that says why
@@ -153,6 +169,42 @@ export const areasOf = (s) => valuesOf(s.areas == null ? DEFAULT_AREAS : s.areas
 
 /** The rating scale, one level a line, best first: "Exceeds expectations", "5 - Outstanding". */
 export const scaleOf = (text) => lines(text).map((l) => l.replace(/^[-*•]\s*/, '')).filter(Boolean).slice(0, 10);
+
+/** The level the gaps are measured against: the one you aim for next, else the top of your scale. */
+export const targetOf = (s) => (s.nextLevel ? `"${s.nextLevel}"` : scaleOf(s.scale)[0] ? `"${scaleOf(s.scale)[0]}"` : 'the top rating');
+
+// What git, GitHub and the app can't see, that a review for the next level weighs. Yours to add under
+// "Beyond the record", a kind first: "talk: Scaling CI at the platform meetup, 2026-05, https://…".
+export const BEYOND_KINDS = [
+  { id: 'initiative', label: 'Initiatives led', re: /^(initiatives?|led|lead|leading|programs?|programmes?|efforts?|launch(es)?|projects? led)$/i, gap: 'No initiative you led beyond your own work is recorded', action: 'Lead one initiative across the team or the company (a process, a tool, a migration), with a goal and a date' },
+  { id: 'writing', label: 'Blogs, articles and white papers', re: /^(blogs?|blog posts?|articles?|posts?|white ?papers?|papers?|newsletters?|writing|publications?)$/i, gap: 'No blog posts, articles or white papers are recorded', action: 'Write up one problem you solved: a blog post, an article or a white paper, for the team, the company or outside' },
+  { id: 'talk', label: 'Presentations and talks', re: /^(talks?|presentations?|presented|keynotes?|webinars?|demos?|conferences?|meetups?|workshops?|lectures?|tech talks?)$/i, gap: 'No presentations or talks are recorded', action: 'Present your main work: a team demo, a tech talk, a meetup or a conference' },
+  { id: 'mentoring', label: 'Mentoring and hiring', re: /^(mentor(ing|ed)?|coach(ing|ed)?|onboard(ing|ed)?|interview(s|ing|ed)?|hiring|teach(ing)?|training)$/i, gap: 'No mentoring, onboarding or hiring is recorded', action: 'Mentor one person through a piece of work, onboard a new teammate, or interview, and note it' },
+];
+const BEYOND_OTHER = { id: 'other', label: 'Other recognition' };
+
+/**
+ * "Beyond the record", one a line, kind first: "blog: Why we moved to queues, 2026-03, https://…" →
+ * { kind, title, date, link }. A line with no kind it knows is "other" (an award, a patent, open source).
+ */
+export function beyondOf(text) {
+  return lines(text)
+    .map((l) => l.replace(/^[-*•]\s*/, ''))
+    .filter(Boolean)
+    .slice(0, 100)
+    .map((l) => {
+      const m = /^([^:]{1,30}):\s*(.+)$/.exec(l);
+      const kind = (m && BEYOND_KINDS.find((k) => k.re.test(m[1].trim()))) || BEYOND_OTHER;
+      const rest = kind === BEYOND_OTHER ? l : m[2];
+      const link = /https?:\/\/\S+/.exec(rest)?.[0] ?? null;
+      const date = /\b(\d{4}-\d{2}(?:-\d{2})?)\b/.exec(rest)?.[1] ?? null;
+      const title = rest.replace(link ?? '', '').replace(date ?? '', '').replace(/[\s,;·–—-]+$/, '').replace(/^[\s,;·–—-]+/, '').replace(/\s*,\s*,/g, ',').trim();
+      return { kind: kind.id, title: title || rest, date, link };
+    });
+}
+
+/** Those in the period: a dated one when its date falls in it; one with no date counts in every period. */
+export const beyondIn = (s, p) => beyondOf(s.beyond).filter((b) => !b.date || inRange(`${b.date.length === 7 ? `${b.date}-01` : b.date}T12:00:00`, p));
 
 // ---------------------------------------------------------------- git
 
@@ -692,7 +744,7 @@ function shippedEvidence(j, t) {
 }
 
 /** The references, as Markdown: the draft's numbered ones, then the record every section draws on, to check it against. */
-export function evidenceMarkdown(j, t = totalsOf(j), { references = [] } = {}) {
+export function evidenceMarkdown(j, t = totalsOf(j), { references = [], beyond = [] } = {}) {
   const out = ['## References', ''];
   for (const r of references) out.push(`- **[${r.n}]** ${r.cites.map(citeMarkdown).join('; ')}`);
   if (references.length) out.push('', 'The record behind them:', '');
@@ -716,6 +768,11 @@ export function evidenceMarkdown(j, t = totalsOf(j), { references = [] } = {}) {
   }
   if (j.reviewed.length) out.push(`### Reviews`, '', `You reviewed ${plural(j.reviewed.length, 'pull request')} by others that merged in the period, in ${[...new Set(j.reviewed.map((x) => x.repo))].join(', ')}.`, '');
   out.push(...beyondEvidence(j, t));
+  if (beyond.length) {
+    out.push('### Beyond the record', '', 'From Your inputs:', '');
+    for (const k of [...BEYOND_KINDS, BEYOND_OTHER]) for (const b of beyond.filter((x) => x.kind === k.id)) out.push(`- ${k.label}: ${b.link ? link(b.title, b.link) : b.title}${b.date ? ` (${b.date})` : ''}`);
+    out.push('');
+  }
   const a = j.app;
   if (a.merged.length || a.finished.length) {
     out.push('### Work done with agents', '');
@@ -782,23 +839,64 @@ function areaLines(kind, j, t) {
  * What stands between the record and the top rating, each with what would close it: what a top
  * performer's record has that this one does not show. From the facts only, for you, not the form.
  */
-export function gapsOf(j, t = totalsOf(j)) {
+export function gapsOf(j, t = totalsOf(j), s = null) {
   const read = j.github.some((g) => g.asked);
   const out = [];
-  if (t.commits && !t.releases) out.push({ gap: 'No releases tagged in the period, so progress does not show as shipped', action: 'Tag each release, so what reached users and when is on the record' });
-  if (!t.goals) out.push({ gap: 'No goals recorded for the period', action: "Set the next period's goals with dates (Goals) and tie the work to them" });
-  if (!t.outcomes) out.push({ gap: 'No outcome measured after shipping: what the work changed for users or the business is not shown', action: 'Agree one outcome for the main product (usage, time saved, errors) and measure it after the next release (Outcome proof)' });
-  if (!t.dates) out.push({ gap: 'No committed dates', action: 'Commit to dates for the next release (Plan → Dates) and meet them' });
-  else if (t.datesOnTime < t.dates) out.push({ gap: `${t.dates - t.datesOnTime} of ${plural(t.dates, 'committed date')} not met on time`, action: 'Name the risk early and move the date before it passes, or cut scope' });
-  if (read && !t.reviewed) out.push({ gap: "No reviews of others' work", action: "Review teammates' pull requests each week: it shows leadership beyond your own delivery" });
-  if (t.broadCommits >= 10 && t.designCommits + t.designDecisions < t.broadCommits / 10) out.push({ gap: `Few design records for ${plural(t.broadCommits, 'change')} across many parts`, action: 'A short design record for each change that spans several parts, shared before building' });
-  if (t.prsDescribed >= 5 && t.prsWellDescribed < t.prsDescribed * 0.8) out.push({ gap: `${t.prsDescribed - t.prsWellDescribed} of ${plural(t.prsDescribed, 'pull request')} described in under 50 words`, action: 'Describe each change by what it does for users, so others can follow the progress' });
-  if (read && !t.issuesOpened && !t.discussed) out.push({ gap: "Little visible work with others on GitHub: no issues raised, no part in others' discussions", action: 'Raise the problems you see as issues and take part in the ones others raise' });
-  return out;
+  if (s) out.push(...beyondGaps(s, j.period));
+  if (t.commits && !t.releases) out.push({ key: 'releases', gap: 'No releases tagged in the period, so progress does not show as shipped', action: 'Tag each release, so what reached users and when is on the record' });
+  if (!t.goals) out.push({ key: 'goals', gap: 'No goals recorded for the period', action: "Set the next period's goals with dates (Goals) and tie the work to them" });
+  if (!t.outcomes) out.push({ key: 'outcomes', gap: 'No outcome measured after shipping: what the work changed for users or the business is not shown', action: 'Agree one outcome for the main product (usage, time saved, errors) and measure it after the next release (Outcome proof)' });
+  if (!t.dates) out.push({ key: 'dates', gap: 'No committed dates', action: 'Commit to dates for the next release (Plan → Dates) and meet them' });
+  else if (t.datesOnTime < t.dates) out.push({ key: 'late', gap: `${t.dates - t.datesOnTime} of ${plural(t.dates, 'committed date')} not met on time`, action: 'Name the risk early and move the date before it passes, or cut scope' });
+  if (read && !t.reviewed) out.push({ key: 'reviews', gap: "No reviews of others' work", action: "Review teammates' pull requests each week: it shows leadership beyond your own delivery" });
+  if (t.broadCommits >= 10 && t.designCommits + t.designDecisions < t.broadCommits / 10) out.push({ key: 'design', gap: `Few design records for ${plural(t.broadCommits, 'change')} across many parts`, action: 'A short design record for each change that spans several parts, shared before building' });
+  if (t.prsDescribed >= 5 && t.prsWellDescribed < t.prsDescribed * 0.8) out.push({ key: 'descriptions', gap: `${t.prsDescribed - t.prsWellDescribed} of ${plural(t.prsDescribed, 'pull request')} described in under 50 words`, action: 'Describe each change by what it does for users, so others can follow the progress' });
+  if (read && !t.issuesOpened && !t.discussed) out.push({ key: 'together', gap: "Little visible work with others on GitHub: no issues raised, no part in others' discussions", action: 'Raise the problems you see as issues and take part in the ones others raise' });
+  // Those the record shows first; then influence beyond your own work.
+  return withSteps([...out.filter((g) => !g.kind), ...out.filter((g) => g.kind)], j, t);
+}
+
+/**
+ * Each gap with suggested steps to close it: concrete, from your own record where it has something
+ * to start from (your main product, a roadblock you solved, a design decision), else the usual way.
+ */
+export function withSteps(gaps, j, t = totalsOf(j)) {
+  const a = j.app ?? {};
+  const product = t.repos[0]?.name ?? null;
+  const release = t.repos.find((r) => r.lastRelease)?.lastRelease?.tag ?? null;
+  const solved = (a.roadblocks ?? []).find((r) => r.solved)?.title ?? null;
+  const decision = (a.decisions ?? []).find((d) => d.kind === 'design' || d.kind === 'tradeoff')?.title ?? null;
+  const goal = (a.goals ?? []).find((g) => g.status !== 'done')?.title ?? null;
+  const q = (x) => `"${clip(x, 80)}"`;
+  const on = product ? ` on ${product}` : '';
+  const STEPS = {
+    releases: [`Tag the next release${on} (git tag v…, or a GitHub release) with a line on what it brings users`, 'Tag past releases from their merge commits, so the period shows what shipped and when'],
+    goals: [`Write two or three goals for the next period${product ? `, one about ${product}` : ''}, each with a measure and a date (Goals)`, 'Agree them with your manager, so the review reads against them', 'Look at them once a month and note what moved'],
+    outcomes: [`Pick one number ${product ? `${product} should move` : 'your main work should move'} (usage, time saved, errors) and write down where it is today`, 'Set a target and the date to read it again (Outcome proof)', 'After the release, read it and share the result in one paragraph'],
+    dates: [`Commit to a date for the next release${on} (Plan → Dates)`, 'Share it with the people who depend on it', 'Check it weekly; if it slips, say so early and cut scope'],
+    late: ['For each date at risk, name the risk this week and tell the people waiting on it', 'Move the date before it passes, or cut scope to keep it', 'In the next plan, leave room for review and testing'],
+    reviews: ["Review two of your teammates' pull requests each week", 'Leave one comment that teaches something, not only approves', 'Ask to be added as a reviewer on the parts you know best'],
+    design: [`Write a one-page design record before the next change that spans several parts${decision ? `, like the one for ${q(decision)}` : ''}`, 'Share it for comments before building', 'Keep it next to the code (docs/adr or docs/design)'],
+    descriptions: ['Open each pull request with what it changes for users and why, in two or three sentences', 'Add how it was checked and what to look at first', 'Link the issue or goal it serves'],
+    together: ['Raise the next problem you see as an issue, with what you found', 'Comment on one issue or pull request of someone else each week', 'Answer a question in your team channel with a link to the fix'],
+    initiative: [`Pick one problem that slows the whole team${solved ? `, like the one you solved in ${q(solved)}` : ''}, and propose a fix in one page`, 'Get one other person to sponsor or join it, and set a goal and a date', 'Report progress monthly and record it under Beyond the record'],
+    writing: [`Outline a post on ${solved ? `how you solved ${q(solved)}` : decision ? `the decision ${q(decision)}` : product ? `what you built in ${product} and why` : 'a problem you solved this period'}: the problem, what you tried, what worked`, 'Ask your manager where it fits: the team wiki, the company blog, or outside', 'Publish it, then add the link under Beyond the record'],
+    talk: [`Offer a 15-minute demo of ${product ? `${product}${release ? ` ${release}` : ''}` : 'your main work'} at the next team or all-hands meeting`, 'Turn it into a tech talk for a wider audience (another team, a meetup)', 'Add it under Beyond the record, with the slides or recording'],
+    mentoring: ['Offer to pair with a newer teammate on their next piece of work', `Write an onboarding note for ${product ?? 'the area you know best'} and walk someone through it`, 'Join the interview loop, then note it under Beyond the record'],
+  };
+  const fallback = ['Break it into one first step you can do this week, and put it on your calendar', 'Tell your manager you are working on it, so it counts', 'Note what you did and when, so the next review can show it'];
+  return gaps.map((g) => ({ ...g, steps: g.steps?.length ? g.steps : (STEPS[g.kind ?? g.key] ?? fallback) }));
+}
+
+/** Influence beyond your own work that "Beyond the record" doesn't show for the period: initiatives, writing, talks, mentoring. */
+export function beyondGaps(s, period) {
+  const p = period?.start != null ? period : periodOf(period?.key ?? period);
+  const have = new Set(beyondIn(s, p).map((b) => b.kind));
+  return BEYOND_KINDS.filter((k) => !have.has(k.id)).map((k) => ({ gap: k.gap, action: k.action, kind: k.id }));
 }
 
 /** The review with the evidence only: each section from the facts, for you to write up. */
-export function plainMarkdown(j, s, { who = '' } = {}) {
+export function plainMarkdown(j, s, { who = '', reminders = [] } = {}) {
   const t = totalsOf(j);
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
@@ -834,8 +932,8 @@ export function plainMarkdown(j, s, { who = '' } = {}) {
   if (t.designCommits || t.designDecisions) strong.push('Design written down before and while building');
   out.push(strong.length ? `- ${strong.join('\n- ')}` : '- (to write)', '');
   out.push(`## ${SECTIONS[4]}`, '', scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; the evidence is below.` : 'Add your rating scale in Your inputs; the evidence is below.', '');
-  out.push(...gapsMarkdown(gapsOf(j, t), scale));
-  return `${out.join('\n')}\n${evidenceMarkdown(j, t)}\n`;
+  out.push(...gapsMarkdown(gapsOf(j, t, s), s, reminders));
+  return `${out.join('\n')}\n${evidenceMarkdown(j, t, { beyond: beyondIn(s, periodOf(j.period.key)) })}\n`;
 }
 
 /** The facts for the model, compact: numbers, then the work itself. */
@@ -895,13 +993,16 @@ export function draftPrompt(j, s, { who = '' } = {}) {
   const scale = scaleOf(s.scale);
   const areas = areasOf(s);
   const guide = s.skills?.length ? skillText(s.skills) : '';
+  const beyond = beyondIn(s, periodOf(j.period.key));
+  const target = targetOf(s);
   return [
     `Write a first draft of a self review for ${who || 'the person'}, for ${j.period.label}, in the first person ("I"), from the facts below only.`,
     'Rules:',
     '- Written for executives: the products and capabilities I delivered, who they serve and what they make possible for the business, in plain words a non-engineer follows. No code specifics in the text: no commit ids, file, module or function names, line counts, languages or libraries (unless choosing one was the business decision). Name a product by its product name, not its repository path.',
     '- The data stays in the references: every claim carries a reference marker like [1] in the text, and "references" lists, for each marker, what backs it: pull request URLs, short commit ids, release tags and the numbers from the facts. Numbers in the text only where an executive needs them (releases shipped, months, goals met); the rest go in the references.',
     '- Every claim comes from the facts. Do not invent numbers, people, customers, users or impact; where the facts do not show the business effect, describe what the product does and leave the effect unsaid.',
-    `- Aim for the top: make the case for ${scale[0] ? `"${scale[0]}"` : 'the top rating'}, leading with the strongest evidence, confident without inflating. Then in "gaps", what stands between this record and that level: each gap as what the facts show against what a top performer shows, with a concrete action that closes it (where possible one that can be done before the review). Honest: a gap the facts show is named, not hidden.`,
+    `- Aim for the top: make the case for ${scale[0] ? `"${scale[0]}"` : 'the top rating'}, leading with the strongest evidence, confident without inflating. Then in "gaps", what stands between this record and ${s.nextLevel ? `${target}, the level the person aims for next` : 'that level'}: each gap as what the facts show against what a top performer shows, with a concrete action that closes it (where possible one that can be done before the review). Honest: a gap the facts show is named, not hidden. Gaps in initiatives led, writing (blogs, articles, white papers), talks and mentoring are listed separately from <beyond_the_record>: leave those out of "gaps".`,
+    beyond.length ? '- <beyond_the_record> is what the person did that the code record cannot show (initiatives led, writing, talks, mentoring, recognition), from their own notes: use it in the areas, values and strengths it fits, with the item itself as the reference.' : '',
     '- Plain, specific, confident without inflating. No money amounts. Group the work by product or business theme; lead with the most significant: the problem solved and what it made possible.',
     '- Show the progress on what shipped: the releases and the capabilities that reached users, and how each product moved over the period ("shipped" in the facts). Tests and testing are not a theme, a strength or a development area: leave them out.',
     '- Beyond delivery, cover what a leader weighs: the product and architecture direction set (decisions and their trade-offs, plans reviewed), how the work was communicated, how the person worked with others, and the goals and dates it served.',
@@ -916,6 +1017,7 @@ export function draftPrompt(j, s, { who = '' } = {}) {
     '{"accomplishments": "<Markdown: a ### heading per product or business theme, bullets on what it does for its users and the business, with [n] markers>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it, with [n]>", "areas": [{"area": "<name as given>", "text": "<Markdown bullets with [n]>"}], "values": [{"value": "<name as given>", "examples": "<Markdown with [n]>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "gaps": [{"gap": "<what the record lacks for the top level>", "action": "<what would close it>"}], "references": [{"n": 1, "cites": ["<a pull request URL, a short commit id, a release tag, or a number from the facts with what it counts>"]}], "rating": {"level": "<from the scale>", "why": "<Markdown>"}}  (rating: null when no scale was given)',
     areas.length ? `<review_areas>\n${areas.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</review_areas>` : '',
     guide ? `<shared_skills>\n${guide}\n</shared_skills>` : '',
+    beyond.length ? `<beyond_the_record>\n${beyond.map((b) => `- ${b.kind}: ${b.title}${b.date ? ` (${b.date})` : ''}${b.link ? ` ${b.link}` : ''}`).join('\n')}\n</beyond_the_record>` : '',
     values.length ? `<company_values>\n${values.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</company_values>` : '',
     `<facts>\n${JSON.stringify(factsForModel(j))}\n</facts>`,
   ]
@@ -927,8 +1029,8 @@ export function draftPrompt(j, s, { who = '' } = {}) {
  * A draft's references, checked against the record when it is given: a link or commit id the
  * record does not have is dropped (a model's slip, not a source); numbers and words are kept.
  */
-function referencesOf(list, j) {
-  const urls = j ? new Set(JSON.stringify(j).match(/https?:\/\/[^\s"')\]]+/g) ?? []) : null;
+function referencesOf(list, j, more = []) {
+  const urls = j ? new Set([...(JSON.stringify(j).match(/https?:\/\/[^\s"')\]]+/g) ?? []), ...more]) : null;
   const shas = j ? j.repos.flatMap((r) => r.commits.map((c) => c.sha)) : null;
   const known = (c) => {
     if (!j) return true;
@@ -958,13 +1060,13 @@ export function parseDraft(text, s, j = null) {
     strengths: String(r.strengths ?? '').trim(),
     development: String(r.development ?? '').trim(),
     rating: level ? { level, why: String(r.rating.why ?? '').trim() } : null,
-    references: referencesOf(r.references, j),
+    references: referencesOf(r.references, j, beyondOf(s.beyond).map((b) => b.link).filter(Boolean)),
     gaps: (Array.isArray(r.gaps) ? r.gaps : []).map((g) => ({ gap: clip(g?.gap, 300), action: clip(g?.action, 300) })).filter((g) => g.gap && g.action).slice(0, 10),
   };
 }
 
 /** The written draft as Markdown, with the evidence under it. */
-export function draftMarkdown(j, s, d, { who = '', by = '' } = {}) {
+export function draftMarkdown(j, s, d, { who = '', by = '', reminders = [] } = {}) {
   const values = valuesOf(s.values);
   const scale = scaleOf(s.scale);
   const out = [`# Self review: ${j.period.label}`, '', `${who ? `${who} · ` : ''}a first draft${by ? ` written by ${by}` : ''} from the record. Each [n] points to its reference at the end; check them before you submit it.`, ''];
@@ -978,17 +1080,36 @@ export function draftMarkdown(j, s, d, { who = '', by = '' } = {}) {
   out.push(`## ${SECTIONS[4]}`, '');
   if (d.rating) out.push(`Suggested: **${d.rating.level}**${scale.length ? ` (of ${scale.join(' · ')})` : ''}. The rating is yours to choose.`, '', d.rating.why, '');
   else out.push(scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; no level was suggested.` : 'Add your rating scale in Your inputs for a suggested level.', '');
-  out.push(...gapsMarkdown(d.gaps?.length ? d.gaps : gapsOf(j), scale));
-  return `${out.join('\n').trimEnd()}\n\n${evidenceMarkdown(j, totalsOf(j), { references: d.references ?? [] })}\n`;
+  out.push(...gapsMarkdown(draftGaps(j, s, d), s, reminders));
+  return `${out.join('\n').trimEnd()}\n\n${evidenceMarkdown(j, totalsOf(j), { references: d.references ?? [], beyond: beyondIn(s, periodOf(j.period.key)) })}\n`;
 }
 
-/** The gaps to the top rating, as a section of its own (for you; not for the form). */
-function gapsMarkdown(gaps, scale) {
-  const top = scale[0] ? `"${scale[0]}"` : 'the top rating';
+/** A draft's gaps: the model's from the record, then those beyond it that "Beyond the record" doesn't show. */
+export function draftGaps(j, s, d) {
+  return d.gaps?.length ? withSteps([...d.gaps.filter((g) => !g.kind), ...beyondGaps(s, periodOf(j.period.key))], j) : gapsOf(j, totalsOf(j), s);
+}
+
+/** The gaps to the next level, as a section of its own, with your reminders (for you; not for the form). */
+function gapsMarkdown(gaps, s, reminders = []) {
+  const top = targetOf(s);
   const out = [`## To reach ${top}`, '', `What stands between this record and ${top}, and how to close it. For you, not the form.`, ''];
+  const line = (g) => [`- **${g.gap}.** ${g.action}.`.replace(/\.\./g, '.'), ...(g.steps ?? []).map((x) => `  - ${x}`)].join('\n');
+  const shown = gaps.filter((g) => !g.kind);
+  const beyond = gaps.filter((g) => g.kind);
   if (!gaps.length) out.push('Nothing in the record falls short of it; check the draft against your own sense of the year.', '');
-  for (const g of gaps) out.push(`- **${g.gap}.** ${g.action}.`.replace(/\.\./g, '.'));
-  if (gaps.length) out.push('');
+  for (const g of shown) out.push(line(g));
+  if (shown.length) out.push('');
+  if (beyond.length) {
+    out.push('### Beyond your own work', '', 'Initiatives, writing, talks and mentoring weigh more at each level up; the app can\'t see them, so add what you did under Beyond the record in Your inputs.', '');
+    for (const g of beyond) out.push(line(g));
+    out.push('');
+  }
+  const open = reminders.filter((r) => !r.done).sort((a, b) => a.due.localeCompare(b.due));
+  if (open.length) {
+    out.push('### Reminders', '');
+    for (const r of open) out.push(`- ${r.due}: ${r.action}${r.gap ? ` (${r.gap})` : ''}`, ...(r.steps ?? []).map((x) => `  - ${x}`));
+    out.push('');
+  }
   return out;
 }
 
@@ -1190,13 +1311,17 @@ export class SelfReview {
     const w = this.writing.get(p.key);
     // The draft's words, with the evidence as it is now.
     const drafted = saved?.sections ? { at: saved.at, by: saved.by, stale: saved.sig !== signatureOf(j) } : null;
+    const reminders = this.reminders();
     return {
       period: { key: p.key, label: p.label },
       totals: totalsOf(j),
       looked: local.looked,
       emails: s.emails,
       github: j.github.map((g) => ({ asked: g.asked, error: g.error, errors: g.errors ?? [], users: g.users ?? {} })),
-      markdown: drafted ? draftMarkdown(j, s, saved.sections, { who, by: saved.by }) : plainMarkdown(j, s, { who }),
+      markdown: drafted ? draftMarkdown(j, s, saved.sections, { who, by: saved.by, reminders }) : plainMarkdown(j, s, { who, reminders }),
+      target: targetOf(s),
+      gaps: drafted ? draftGaps(j, s, saved.sections) : gapsOf(j, totalsOf(j), s),
+      reminders,
       drafted,
       writing: Boolean(w),
       error: this.store.data.selfReview?.errors?.[p.key] ?? null,
@@ -1241,6 +1366,60 @@ export class SelfReview {
     delete this.store.data.selfReview?.drafts?.[p.key];
     this.store.save();
     return this.report(p.key);
+  }
+
+  // ------------------------------------------------------------ reminders for the next level
+
+  /** Your reminders, soonest first: { id, gap, action, due: "YYYY-MM-DD", at, done }. */
+  reminders() {
+    return [...(this.store.data.selfReview?.reminders ?? [])].sort((a, b) => Number(Boolean(a.done)) - Number(Boolean(b.done)) || a.due.localeCompare(b.due));
+  }
+
+  /** A reminder to close a gap (or anything toward the next level), on a date; Today shows it from three days before. */
+  remind({ gap = '', action, due, steps = [] } = {}) {
+    const text = clip(action, 300);
+    if (!text) throw err(400, 'Say what to be reminded of');
+    const day = dueDay(due);
+    const st = (this.store.data.selfReview ??= {});
+    const list = (st.reminders ??= []);
+    if (list.filter((r) => !r.done).length >= 50) throw err(400, 'At most 50 open reminders');
+    const todo = (Array.isArray(steps) ? steps : []).map((x) => clip(x, 300)).filter(Boolean).slice(0, 6);
+    const same = list.find((r) => !r.done && r.action === text);
+    if (same) Object.assign(same, { due: day, gap: clip(gap, 300) || same.gap, steps: todo.length ? todo : (same.steps ?? []) });
+    else list.push({ id: Math.random().toString(16).slice(2, 10), gap: clip(gap, 300), action: text, steps: todo, due: day, at: new Date().toISOString(), done: null });
+    this.store.save();
+    return this.reminders();
+  }
+
+  /** Done (or not after all), or moved to another day. */
+  setReminder(id, { done, due } = {}) {
+    const r = (this.store.data.selfReview?.reminders ?? []).find((x) => x.id === id);
+    if (!r) throw err(404, 'No such reminder');
+    if (due !== undefined) r.due = dueDay(due);
+    if (done !== undefined) r.done = done ? new Date().toISOString() : null;
+    this.store.save();
+    return this.reminders();
+  }
+
+  removeReminder(id) {
+    const st = this.store.data.selfReview;
+    const i = (st?.reminders ?? []).findIndex((x) => x.id === id);
+    if (i < 0) throw err(404, 'No such reminder');
+    st.reminders.splice(i, 1);
+    this.store.save();
+    return this.reminders();
+  }
+
+  /** Today's items: the reminders due within three days, or past due, not done. */
+  todayItems(now = new Date()) {
+    const today = localDay(now);
+    const soon = localDay(new Date(now.getTime() + 3 * DAY));
+    return this.reminders()
+      .filter((r) => !r.done && r.due <= soon)
+      .map((r) => {
+        const late = r.due < today;
+        return { id: `growth:${r.id}`, kind: 'growth', label: 'Next level', title: r.action, why: [late ? `was due ${r.due}` : r.due === today ? 'due today' : `due ${r.due}`, r.gap].filter(Boolean).join(' · '), score: late ? 33 : 43, at: r.at, due: `${r.due}T09:00:00`, reminderId: r.id, steps: r.steps ?? [] };
+      });
   }
 
   /** Write the review to its file (again: replaced). Nothing is sent. */

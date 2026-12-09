@@ -12,7 +12,7 @@ import { expandButton, expandable } from './expand.js';
 // Up to this score an item is pressing: it counts on the button.
 const PRESSING = 32;
 
-export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions, openIssues, openReviews, openBugs, openChanges, openEval, openPlan, toast }) {
+export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions, openIssues, openReviews, openBugs, openChanges, openEval, openPlan, openGrowth, toast }) {
   const dialog = $('#today-dialog');
   const body = $('#today-body');
   let data = null;
@@ -66,6 +66,7 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
     if (it.kind === 'pr-ready') return [btn('open-reviews', 'Open review', 'Pick what to post (Enter)', true), link(it.url, 'PR')].join(' ');
     if (it.kind === 'rule') return btn('inbox', 'Inbox', 'Decide in the inbox (Enter)', true);
     if (it.kind === 'milestone') return btn('plan', 'Checklist', 'What is open for this date, and its reminders (Enter)', true);
+    if (it.kind === 'growth') return [btn('done', 'Done', 'You did it: off the list (d)'), btn('snooze', 'In a week', 'Remind me again in a week (z)'), btn('growth', 'Gaps', 'The gaps to the next level, in your performance review (Enter)')].join(' ');
     if (it.kind === 'eval') return [btn('gaps', 'Close the gaps', 'Send what is pending to the agent, to bring it to 100% (a)', true), btn('eval', 'Eval', 'What was run and verified, and what is pending (Enter)'), btn('done', 'Seen', 'Off the list until its confidence changes (d)'), btn('open', 'Open', "Open the agent's session")].join(' ');
     if (it.kind === 'bench') return [btn('fix', 'Ask to fix', 'Ask the agent to make it as fast as before, or say why it can\'t be (a)', true), btn('done', "It's fine", 'The slowdown is expected: off the list (d)'), btn('open', 'Open', "Open the agent's session (Enter)")].join(' ');
     if (it.kind === 'bug-pr') return [link(it.url, 'Open PR'), btn('done', 'Done', 'You looked at it: off the list (d)'), btn('bugs', 'Details', 'The bug and how the fix was checked (Enter)')].join(' ');
@@ -75,6 +76,8 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
 
   /** Under an item: the agent's choices and a reply box, a drafted answer, or a send-back box. */
   function extra(it) {
+    // A reminder toward the next level: the suggested steps to close its gap.
+    if (it.kind === 'growth' && it.steps?.length) return `<details class="today-steps"><summary>${it.steps.length} suggested step${it.steps.length === 1 ? '' : 's'}</summary><ol>${it.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></details>`;
     const box = (placeholder, send) => `<form class="today-reply" data-today-form="${esc(it.id)}"><input data-today-text="${esc(it.id)}" placeholder="${esc(placeholder)}" value="${esc(drafts.get(it.id) ?? '')}" autocomplete="off" /><button class="small primary">${esc(send)}</button></form>`;
     if (it.answer) {
       const a = it.answer;
@@ -282,6 +285,10 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
         dialog.close();
         return openPlan?.('dates');
       }
+      if (what === 'growth' || (what === 'enter' && it.kind === 'growth')) {
+        dialog.close();
+        return openGrowth?.();
+      }
       if (what === 'inbox' || (what === 'enter' && it.kind === 'rule')) {
         dialog.close();
         return showInbox();
@@ -377,6 +384,13 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
       } else if (it.kind === 'bench' && what === 'done') {
         await api('POST', `/benchruns/${it.runId}/accept`, { accepted: true });
         changedWith("It's fine: off the list", 'accepted', () => api('POST', `/benchruns/${it.runId}/accept`, { accepted: false }));
+      } else if (it.kind === 'growth' && what === 'done') {
+        await api('POST', `/self-review/reminders/${it.reminderId}`, { done: true });
+        changedWith('Done: off the list', 'done', () => api('POST', `/self-review/reminders/${it.reminderId}`, { done: false }));
+      } else if (it.kind === 'growth' && what === 'snooze') {
+        const d = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString('en-CA');
+        await api('POST', `/self-review/reminders/${it.reminderId}`, { due: d });
+        toast?.(`Reminding you again on ${d}`, 3000);
       } else if (it.kind === 'bug-pr' && what === 'done') {
         await api('POST', '/findings/set', { ids: [it.findingId], status: 'done' });
         changedWith('Done: off the list', 'done', () => api('POST', '/findings/set', { ids: [it.findingId], status: 'pr' }));

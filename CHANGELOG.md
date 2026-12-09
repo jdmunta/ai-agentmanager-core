@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.120.0 (2026-12-09)
+
+- **Performance review: the level you aim for next.** Your inputs take **The level you aim for next** (e.g. Staff engineer, or `agentmgr my-review --next-level "<level>"`). The gaps section and the draft aim at that level instead of the top of your scale.
+- **Beyond the record.** A new input lists what git and GitHub can't see: initiatives, blogs, articles, white papers, talks and presentations, and mentoring, one per line as `kind: title, date, link` (or `--beyond <file>`). Entries dated in the period appear in the review under **Beyond the record**, and their links can be cited. A kind with nothing in the period becomes a gap under **Beyond your own work**, e.g. "No blog posts, articles or white papers are recorded".
+- **Gaps with suggested steps.** At the top of the review page a **To reach <level>** panel lists each gap, from the record and beyond your own work, with concrete steps drawn from your record: your busiest repository, your latest release, a roadblock you solved, a design decision you made. `agentmgr my-review --gaps` prints the same.
+- **Reminders.** **Remind me** on a gap (or your own reminder, or `agentmgr my-review --remind "<text>" --on <date>`) sets a date. From 3 days before, it shows in Today under **Next level** with its steps, and Done, In a week and Gaps buttons. Open reminders are listed in the panel and in the Markdown, and `--reminder-done <id>` closes one.
+
 ## 1.119.1 (2026-12-09)
 
 - **Performance review: examples you can edit.** Company values and the rating scale now open with an example filled in as real text, not faded placeholder text, so you can change it to yours and save. Until you save, Your inputs says "example values, not saved".
