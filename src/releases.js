@@ -44,6 +44,9 @@ const RERUN_WAIT_MS = 3 * 60_000;
 // A publish not seen on the registry by then is taken as done, with a note.
 const REGISTRY_WAIT_MS = 48 * 3_600_000;
 const MAX_PRS = 60;
+// Network errors a step gets past by trying again.
+const MAX_TRIES = 3;
+export const transient = (msg) => /TLS handshake timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|socket hang up|i\/o timeout|Could not resolve host|Connection (reset|timed out)|HTTP 50[234]|502 Bad Gateway|503 Service|504 Gateway|secondary rate limit/i.test(String(msg ?? ''));
 const MAX_LOG = 60;
 
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -172,12 +175,13 @@ export function notesPrompt({ project, prev, prs = [], commits = [] }) {
     'Rules:',
     '- One bullet per change a user of it would notice, most important first: "- **<Short name.>** <What it does for them, in plain words, one to three sentences.>"',
     '- Leave out what users never see (CI, tests, refactoring, version bumps) unless it is all there is; then one bullet for it.',
+    '- A fix or follow-up to something that is new in this same release is part of that bullet, not a bullet of its own: users never saw the version before the fix.',
     '- Use only what the pull requests and commits say. No marketing words.',
     '- bump: "major" when something users rely on stops working as before, "minor" when there is anything new, else "patch".',
     'Reply with JSON only: {"bump": "major|minor|patch", "notes": ["- **…** …"], "title": "<a few words for the release, or empty>"}',
     '',
     '<pull_requests>',
-    ...prs.map((p) => `#${p.number} ${p.title}${p.labels?.length ? ` [${p.labels.join(', ')}]` : ''}\n${clip(p.body, 700)}`),
+    ...prs.map((p) => `#${p.number} ${p.title}${p.labels?.length ? ` [${p.labels.join(', ')}]` : ''}\n${clip(p.body, 1500)}`),
     '</pull_requests>',
     '<other_commits>',
     ...commits.slice(0, 80),
@@ -309,7 +313,12 @@ export class Releases {
 
   async gh(cwd, ...args) {
     if (process.env.AGENTMGR_NO_GH) throw new Error('gh is turned off here (AGENTMGR_NO_GH)');
-    return this.exec(ghBin(), args, { cwd, timeout: 120_000 });
+    try {
+      return await this.exec(ghBin(), args, { cwd, timeout: 120_000 });
+    } catch (e) {
+      // What gh said, not the whole command line (it carries the notes).
+      throw Object.assign(new Error(`gh ${args.slice(0, 2).join(' ')} failed: ${String(e.message).split(' failed: ').pop().trim()}`), { cause: e });
+    }
   }
 
   async baseOf(dir, p) {
@@ -447,10 +456,20 @@ export class Releases {
         try {
           await this[`step_${was}`](this.projects().find((x) => x.key === key), rel);
         } catch (e) {
+          // A network blip is tried again on the next tick, a few times; publishing is not, since it
+          // may have gone through.
+          const tries = (rel.tries ??= {});
+          if (was !== 'publishing' && transient(e.message) && (tries[was] ?? 0) < MAX_TRIES) {
+            tries[was] = (tries[was] ?? 0) + 1;
+            this.note(rel, `${STEPS.find(([k]) => k === was)[1]}: ${clip(e.message, 200)}; trying again in a minute (${tries[was]} of ${MAX_TRIES})`);
+            this.save(key, rel);
+            return;
+          }
           Object.assign(rel, { step: was, state: 'failed', error: clip(e.message, 600) });
           this.note(rel, `${STEPS.find(([k]) => k === was)[1]}: failed: ${clip(e.message, 300)}`);
           this.log(`release ${rel.version}: ${was}: ${e.message}`);
         }
+        if (this.all[key] && this.all[key].state !== was) this.all[key].tries = {};
         this.save(key, this.all[key]);
         if (this.all[key]?.state === was) return;
       }

@@ -7324,6 +7324,7 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
   assert.deepEqual(R.parseNotes({ bump: 'minor', notes: ['**CSV.** Export to CSV', '- **Fix.** x', ''], title: 't' }), { bump: 'minor', notes: '- **CSV.** Export to CSV\n- **Fix.** x', title: 't' });
   assert.equal(R.parseNotes({ bump: 'huge', notes: ['a'] }).bump, null);
   assert.equal(R.parseNotes({ notes: [] }), null);
+  assert.deepEqual(['Post "https://api.github.com/graphql": net/http: TLS handshake timeout', 'connect ETIMEDOUT 1.2.3.4:443', 'HTTP 502: Bad Gateway', 'GraphQL: Pull request is not mergeable', 'HTTP 422: Validation Failed'].map(R.transient), [true, true, true, false, false]);
   assert.match(R.notesPrompt({ project: 'shop', prev: 'v1.0.0', prs: [{ number: 3, title: 'Add CSV export', body: 'Exports orders', labels: ['feature'] }], commits: ['Fix typo'] }), /after v1\.0\.0[\s\S]*#3 Add CSV export \[feature\]\nExports orders[\s\S]*<other_commits>\nFix typo/);
   assert.deepEqual(R.releaseSettings({ releases: { shop: { publish: 'npm publish', labels: ['full-ci'], mergeMethod: 'nope', maxReruns: 9 } } }, 'shop'), { publish: 'npm publish', labels: ['full-ci'], mergeMethod: 'merge', tagPrefix: 'v', changelog: 'CHANGELOG.md', maxReruns: 5 });
 
@@ -7344,7 +7345,7 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
   g(dir, 'push', '-q', 'origin', 'main', '--tags');
   g(dir, 'remote', 'set-head', 'origin', 'main');
   const calls = [];
-  const gh = { pr: { state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [] }, merged: null };
+  const gh = { pr: { state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [] }, merged: null, failCreate: 1 };
   const exec = async (cmd, args, opts) => {
     if (cmd === 'git') return run('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], opts);
     calls.push([cmd === '/bin/sh' ? 'sh' : 'gh', ...args]);
@@ -7352,6 +7353,7 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     const [a, b] = args;
     if (a === 'pr' && b === 'list' && args.includes('--head')) return '[]';
     if (a === 'pr' && b === 'list') return JSON.stringify([{ number: 3, title: 'Add CSV export', body: 'Orders as CSV', url: 'https://github.com/o/shop/pull/3', labels: [{ name: 'feature' }] }, { number: 99, title: 'Older', url: 'u' }]);
+    if (a === 'pr' && b === 'create' && gh.failCreate-- > 0) throw new Error(`gh ${args.join(' ')} failed: Post "https://api.github.com/graphql": net/http: TLS handshake timeout`);
     if (a === 'pr' && b === 'create') return 'https://github.com/o/shop/pull/4\n';
     if (a === 'pr' && b === 'view') return JSON.stringify({ ...gh.pr, mergeCommit: gh.merged ? { oid: gh.merged } : null });
     if (a === 'pr' && b === 'merge') {
@@ -7408,8 +7410,14 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     // Start: the pull request with the version and the changelog, from a worktree of its own.
     rel.start('shop');
     for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
+    // A network blip: tried again on the next tick, and the error doesn't carry the notes.
     let r = store.data.releases.shop;
+    assert.deepEqual([r.state, r.tries], ['opening', { opening: 1 }]);
+    assert.equal(r.log.at(-1).text, 'Release pull request: gh pr create failed: Post "https://api.github.com/graphql": net/http: TLS handshake timeout; trying again in a minute (1 of 3)');
+    await rel.advance('shop');
+    r = store.data.releases.shop;
     assert.equal(r.state, 'checks', r.error);
+    assert.deepEqual(r.tries, {});
     assert.deepEqual(r.files, ['package.json', 'CHANGELOG.md']);
     const create = calls.find((c) => c[1] === 'pr' && c[2] === 'create');
     assert.deepEqual(create.slice(create.indexOf('--label')), ['--label', 'full-ci']);
