@@ -12,7 +12,7 @@ const CACHE_MS = 10 * MIN;
 export const CALENDAR_DEFAULTS = { ics: [], workStart: '09:00', workEnd: '18:00' };
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 /** Minutes a thing that needs you usually takes, by its kind in Today. */
-const MINUTES = { prompt: 3, waiting: 5, question: 5, ask: 10, rule: 2, reminder: 10, stuck: 10, conflict: 10, review: 15, growth: 30, release: 10, issue: 10, 'issue-review': 20, 'issue-new': 10, action: 20, 'pr-review': 25, 'pr-requested': 25, 'pr-ready': 5, bug: 15, 'bug-pr': 15, eval: 10, bench: 10, milestone: 10 };
+const MINUTES = { prompt: 3, waiting: 5, question: 5, ask: 10, rule: 2, reminder: 10, stuck: 10, conflict: 10, review: 15, growth: 30, release: 10, ops: 15, issue: 10, 'issue-review': 20, 'issue-new': 10, action: 20, 'pr-review': 25, 'pr-requested': 25, 'pr-ready': 5, bug: 15, 'bug-pr': 15, eval: 10, bench: 10, milestone: 10 };
 const err = (status, message) => Object.assign(new Error(message), { status });
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();

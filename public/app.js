@@ -63,6 +63,7 @@ import { initPrdReview } from '/prdreview.js';
 import { drawDiagram } from '/diagram.js';
 import { initValue } from '/value.js';
 import { initQuality } from '/quality.js';
+import { initOps } from '/ops.js';
 import { initNews } from '/news.js';
 import { initPlan } from '/plan.js';
 import { initSystem } from '/system.js';
@@ -400,6 +401,7 @@ const todayUi = initToday({
   openEval: (id) => (showTab('agents'), select(id), openDoc(id, 'eval')),
   openPlan: (tab) => planUi.open(tab),
   openGrowth: () => selfReviewUi.openGaps(),
+  openOps: () => opsUi.open(),
 });
 $('#today-btn').onclick = () => todayUi.open();
 // Designs: every agent's design doc, the ones waiting for your review first.
@@ -427,6 +429,8 @@ $('#value-btn').onclick = () => valueUi.open();
 // Quality: what happened to the agents' pull requests after they merged.
 const qualityUi = initQuality({ api, $, esc, toast: (m, ms) => toast(m, ms), ago: (t) => ago(t), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#quality-btn').onclick = () => qualityUi.open();
+const opsUi = initOps({ api, $, esc, toast: (m, ms) => toast(m, ms), ago: (t) => ago(t) });
+$('#ops-btn').onclick = () => opsUi.open();
 // AI News: the frontier labs' latest releases, summarized.
 const newsUi = initNews({ api, $, esc, ago, toast: (m, ms) => toast(m, ms) });
 $('#news-btn').onclick = () => newsUi.open();
@@ -5571,6 +5575,9 @@ function handleEvent(msg) {
     decideUi.changed();
   } else if (msg.t === 'plan') {
     planUi.changed();
+    todayUi.changed();
+  } else if (msg.t === 'ops') {
+    opsUi.changed();
     todayUi.changed();
   } else if (msg.t === 'screen') {
     screenUi.viewers(msg.viewers);

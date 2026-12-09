@@ -12,7 +12,7 @@ import { expandButton, expandable } from './expand.js';
 // Up to this score an item is pressing: it counts on the button.
 const PRESSING = 32;
 
-export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions, openIssues, openReviews, openBugs, openChanges, openEval, openPlan, openGrowth, toast }) {
+export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions, openIssues, openReviews, openBugs, openChanges, openEval, openPlan, openGrowth, openOps, toast }) {
   const dialog = $('#today-dialog');
   const body = $('#today-body');
   let data = null;
@@ -66,6 +66,7 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
     if (it.kind === 'pr-ready') return [btn('open-reviews', 'Open review', 'Pick what to post (Enter)', true), link(it.url, 'PR')].join(' ');
     if (it.kind === 'rule') return btn('inbox', 'Inbox', 'Decide in the inbox (Enter)', true);
     if (it.kind === 'milestone') return btn('plan', 'Checklist', 'What is open for this date, and its reminders (Enter)', true);
+    if (it.kind === 'ops') return [it.project && !it.task ? btn('fix', 'Fix', "Into the project's backlog, for an agent (a)", true) : '', btn('done', 'Dismiss', 'Not a problem: quiet until it is resolved and found again (d)'), btn('ops', 'Ops', 'Everything Ops found (Enter)'), link(it.url, 'Open')].join(' ');
     if (it.kind === 'release') return btn('release', 'Releases', 'The release, in Plan → Releases (Enter)');
     if (it.kind === 'growth') return [btn('done', 'Done', 'You did it: off the list (d)'), btn('snooze', 'In a week', 'Remind me again in a week (z)'), btn('growth', 'Gaps', 'The gaps to the next level, in your performance review (Enter)')].join(' ');
     if (it.kind === 'eval') return [btn('gaps', 'Close the gaps', 'Send what is pending to the agent, to bring it to 100% (a)', true), btn('eval', 'Eval', 'What was run and verified, and what is pending (Enter)'), btn('done', 'Seen', 'Off the list until its confidence changes (d)'), btn('open', 'Open', "Open the agent's session")].join(' ');
@@ -286,6 +287,10 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
         dialog.close();
         return openPlan?.('dates');
       }
+      if (what === 'ops' || (what === 'enter' && it.kind === 'ops')) {
+        dialog.close();
+        return openOps?.();
+      }
       if (what === 'release' || (what === 'enter' && it.kind === 'release')) {
         dialog.close();
         return openPlan?.('releases');
@@ -389,6 +394,12 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
       } else if (it.kind === 'bench' && what === 'done') {
         await api('POST', `/benchruns/${it.runId}/accept`, { accepted: true });
         changedWith("It's fine: off the list", 'accepted', () => api('POST', `/benchruns/${it.runId}/accept`, { accepted: false }));
+      } else if (it.kind === 'ops' && (what === 'fix' || what === 'assign')) {
+        await api('POST', '/ops/fix', { key: it.findingKey });
+        toast?.("In the project's backlog: an agent picks it up", 3000);
+      } else if (it.kind === 'ops' && what === 'done') {
+        await api('POST', '/ops/dismiss', { key: it.findingKey });
+        toast?.('Dismissed: quiet until it is resolved and found again', 3000);
       } else if (it.kind === 'growth' && what === 'done') {
         await api('POST', `/self-review/reminders/${it.reminderId}`, { done: true });
         changedWith('Done: off the list', 'done', () => api('POST', `/self-review/reminders/${it.reminderId}`, { done: false }));

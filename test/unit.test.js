@@ -7136,6 +7136,150 @@ test('review rounds: settings, a critic\'s reply made safe, findings merged acro
   assert.deepEqual(pre.change({ enabled: 'on', rounds: 5, critics: 1, openPr: false }), { enabled: true, rounds: 5, critics: 1, openPr: false });
 });
 
+test('ops: health, CI, security, dependencies, stale pull requests, Jira and reviews, found and resolved', async () => {
+  const O = await import('../src/ops.js');
+  assert.deepEqual(['git@github.com:o/r.git', 'https://github.com/o/r', 'https://github.com/o/r.js/', '/local/path'].map(O.githubSlug), ['o/r', 'o/r', 'o/r.js', null]);
+  assert.deepEqual(O.cleanUrl('https://app.example.com/health'), { url: 'https://app.example.com/health', expect: 200 });
+  assert.deepEqual(O.cleanUrl({ url: 'http://x.test', expect: '204', maxMs: 800 }), { url: 'http://x.test/', expect: 204, maxMs: 800 });
+  for (const bad of ['nope', 'ftp://x.test', { url: 'http://x.test', expect: 42 }, { url: 'http://x.test', maxMs: 5 }]) assert.throws(() => O.cleanUrl(bad), (e) => e.status === 400);
+  // A probe: the status, the time, no answer.
+  let clock = 0;
+  const tick = () => clock;
+  const answer = (status, ms) => async () => ((clock += ms), { status });
+  assert.deepEqual(await O.probe({ url: 'u', expect: 200, maxMs: 1000 }, answer(200, 50), tick), { ok: true, status: 200, ms: 50, why: '' });
+  assert.equal((await O.probe({ url: 'u', expect: 200, maxMs: 1000 }, answer(503, 5), tick)).why, 'answered 503, not 200');
+  assert.equal((await O.probe({ url: 'u', expect: 200, maxMs: 100 }, answer(200, 400), tick)).why, 'took 400 ms, more than 100');
+  assert.equal((await O.probe({ url: 'u' }, async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }, tick)).why, 'ECONNREFUSED');
+  // CI: the latest completed run of each workflow; cancelled ones don't count.
+  const ci = O.ciFindings(
+    [
+      { workflowName: 'CI', status: 'completed', conclusion: 'success', createdAt: '2026-12-09T09:00:00Z' },
+      { workflowName: 'CI', status: 'completed', conclusion: 'failure', createdAt: '2026-12-09T10:00:00Z', url: 'r2' },
+      { workflowName: 'CI', status: 'completed', conclusion: 'cancelled', createdAt: '2026-12-09T11:00:00Z' },
+      { workflowName: 'Docs', status: 'completed', conclusion: 'failure', createdAt: '2026-12-09T08:00:00Z' },
+      { workflowName: 'Docs', status: 'completed', conclusion: 'success', createdAt: '2026-12-09T09:00:00Z' },
+      { workflowName: 'Nightly', status: 'in_progress', conclusion: '', createdAt: '2026-12-09T12:00:00Z' },
+    ],
+    { project: 'shop', base: 'main' },
+  );
+  assert.deepEqual(ci.map((f) => [f.key, f.title, f.url]), [['ci:shop:CI', 'CI failing on main: CI', 'r2']]);
+  // Security: critical and high one by one, the rest together.
+  const sec = O.securityFindings([{ number: 1, html_url: 'a1', security_advisory: { severity: 'critical', summary: 'RCE' }, dependency: { package: { name: 'lodash' } }, security_vulnerability: { first_patched_version: { identifier: '4.17.21' } } }, { number: 2, security_advisory: { severity: 'low' }, dependency: { package: { name: 'qs' } } }, { number: 3, security_advisory: { severity: 'medium' }, dependency: { package: { name: 'ms' } } }], { project: 'shop' });
+  assert.deepEqual(sec.map((f) => [f.severity, f.title, f.detail]), [['critical', 'Critical vulnerability in lodash', 'RCE Fixed in 4.17.21.'], ['medium', '2 other vulnerability alerts', 'qs (low), ms (medium)']]);
+  // Dependencies: behind, a major version counts more.
+  assert.deepEqual(O.depsFindings({ a: { current: '1.0.0', latest: '1.2.0' }, b: { current: '2.0.0', latest: '3.1.0' }, c: { current: '1.0.0', latest: '1.0.0' } }, { project: 'shop' }).map((f) => [f.severity, f.title, f.detail]), [['medium', '2 dependencies behind, 1 a major version', 'a 1.0.0 → 1.2.0, b 2.0.0 → 3.1.0']]);
+  assert.deepEqual(O.depsFindings({}, { project: 'shop' }), []);
+  // Stale pull requests, drafts left out.
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  assert.deepEqual(O.staleFindings([{ number: 4, title: 'Old', updatedAt: '2026-11-01T00:00:00Z', url: 'p4' }, { number: 5, title: 'Draft', isDraft: true, updatedAt: '2026-10-01T00:00:00Z' }, { number: 6, title: 'New', updatedAt: '2026-12-08T00:00:00Z' }], { project: 'shop', days: 14, now }).map((f) => [f.title, f.detail]), [['1 pull request with no activity for 14 days', '#4 Old (39 days)']]);
+  assert.deepEqual(O.opsSettings({ ops: { staleDays: 0, off: ['ci', 'nope'] } }).staleDays, 1);
+  assert.deepEqual(O.opsSettings({ ops: { off: ['ci', 'nope'] } }).off, ['ci']);
+
+  // The whole thing: a project with a GitHub origin, a URL, gh, npm, Jira and reviews standing in.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-ops-'));
+  fs.writeFileSync(path.join(tmp, 'package.json'), '{}');
+  fs.mkdirSync(path.join(tmp, 'node_modules'));
+  let t = now;
+  const told = [];
+  const queued = [];
+  let up = false;
+  let runs = [{ workflowName: 'CI', status: 'completed', conclusion: 'failure', createdAt: '2026-12-09T10:00:00Z', url: 'run1', event: 'push' }];
+  let jira = [{ key: 'OPS-1', summary: 'Old one', updated: '2026-11-01T00:00:00Z', status: 'In Progress' }];
+  let asked = [{ url: 'pr9', title: 'Please review', updatedAt: '2026-12-09T11:00:00Z', number: 9, repo: 'o/r' }];
+  const exec = async (cmd, args) => {
+    if (cmd === 'git' && args[0] === 'remote') return 'git@github.com:o/shop.git';
+    if (cmd === 'git') return 'origin/main';
+    if (cmd === '/bin/sh') return JSON.stringify({ left: { current: '1.0.0', latest: '1.1.0' } });
+    const [a, b] = args;
+    if (a === 'run' && b === 'list') return JSON.stringify(runs);
+    if (a === 'api') return JSON.stringify([{ number: 7, html_url: 'adv7', security_advisory: { severity: 'high', summary: 'Prototype pollution' }, dependency: { package: { name: 'minimist' } } }]);
+    if (a === 'pr' && b === 'list') return '[]';
+    if (a === 'search') return JSON.stringify([{ url: 'mine1', title: 'Mine', createdAt: '2026-12-01T00:00:00Z', number: 1, repository: { nameWithOwner: 'o/shop' } }]);
+    throw new Error(`unexpected ${cmd} ${args.join(' ')}`);
+  };
+  const store = { data: {}, save() {} };
+  const config = { ops: { projects: { shop: { urls: [{ url: 'https://shop.example/health', expect: 200 }] } } } };
+  const saved = process.env.AGENTMGR_NO_GH;
+  delete process.env.AGENTMGR_NO_GH;
+  const ops = new O.Ops({
+    store,
+    config,
+    projects: () => [{ key: 'shop', shortcut: 'shop', name: 'Shop', dir: tmp }],
+    dirOf: (p) => p.dir,
+    exec,
+    fetchImpl: async () => ({ status: up ? 200 : 502 }),
+    jira: async () => jira,
+    reviews: async () => asked,
+    notify: async (text, plain) => told.push(plain),
+    queue: async (p, title) => (queued.push([p.key, title]), { id: `b${queued.length}` }),
+    now: () => t,
+    log: () => {},
+  });
+  try {
+    await ops.tick();
+    let v = ops.view();
+    const keys = () => ops.view().findings.filter((f) => f.status === 'open').map((f) => f.key).sort();
+    // Down once is not yet down; CI, security, dependencies, Jira not moving, reviews: found and told.
+    assert.deepEqual(keys(), ['ci:shop:CI', 'deps:shop:all', 'jira:stale', 'reviews:mine', 'security:shop:7']);
+    assert.equal(v.monitors.find((m) => m.key === 'health').status.text, 'All answering');
+    assert.ok(told.some((x) => x.startsWith('Shop: CI failing on main: CI')) && told.some((x) => x.startsWith('Shop: High vulnerability in minimist')));
+    assert.ok(!told.some((x) => /New in Jira|Review asked/.test(x)), 'what is there when it first looks is not news');
+    // Five minutes on: down twice is an incident; a new Jira issue and a new review request are told.
+    t += 5 * 60_000;
+    jira = [...jira, { key: 'OPS-2', summary: 'Checkout broken', updated: '2026-12-09T12:00:00Z' }];
+    asked = [...asked, { url: 'pr10', title: 'Another', updatedAt: '2026-12-09T12:00:00Z', number: 10 }];
+    t += 10 * 60_000;
+    told.length = 0;
+    await ops.tick();
+    assert.ok(keys().includes('health:shop:https://shop.example/health'));
+    assert.ok(told.some((x) => x.startsWith('Shop: shop.example is down')) && told.some((x) => x.startsWith('New in Jira for you: OPS-2')) && told.some((x) => x.startsWith('Review asked of you: Another')));
+    // Today: the serious ones first.
+    const today = ops.todayItems();
+    assert.deepEqual(today.map((x) => [x.kind, x.score, x.title]).sort((a, b) => a[1] - b[1]).slice(0, 2), [['ops', 5, 'shop.example is down'], ['ops', 20, 'CI failing on main: CI']]);
+    assert.ok(!today.some((x) => x.findingKey === 'jira:stale'), 'low ones stay in Ops');
+    // Fix: into the backlog with what to do; twice is refused; Jira is not a project task.
+    await ops.fix('ci:shop:CI');
+    assert.deepEqual([queued[0][0], /CI is failing on the default branch: CI failing on main: CI\. Read the failing run \(run1\)/.test(queued[0][1])], ['shop', true]);
+    await assert.rejects(ops.fix('ci:shop:CI'), /in the backlog already/);
+    await assert.rejects(ops.fix('jira:stale'), /yours, not a project task/);
+    // Back up, CI green: resolved, and told.
+    up = true;
+    runs = [...runs, { workflowName: 'CI', status: 'completed', conclusion: 'success', createdAt: '2026-12-09T12:30:00Z', event: 'push' }];
+    t += 15 * 60_000;
+    told.length = 0;
+    await ops.tick();
+    assert.ok(!keys().includes('ci:shop:CI') && !keys().some((k) => k.startsWith('health:')));
+    assert.ok(told.includes('Resolved: shop.example is down') && told.includes('Resolved: CI failing on main: CI'));
+    // Dismissed: quiet while it is still seen.
+    ops.dismiss('security:shop:7');
+    t += 7 * 3_600_000;
+    await ops.tick();
+    assert.equal(ops.view().findings.find((f) => f.key === 'security:shop:7').status, 'dismissed');
+    // Auto tasks: a new serious finding goes to the backlog by itself.
+    ops.change({ autoTask: true });
+    runs = [...runs, { workflowName: 'CI', status: 'completed', conclusion: 'failure', createdAt: '2026-12-09T20:00:00Z', url: 'run3', event: 'push' }];
+    t += 15 * 60_000;
+    await ops.tick();
+    assert.equal(queued.length, 2);
+    // Settings: URLs checked and replaced; one no longer checked is over; a monitor off.
+    assert.throws(() => ops.change({ project: 'shop', urls: ['ftp://x'] }), /Only http/);
+    assert.throws(() => ops.change({ project: 'nope', urls: [] }), /No project/);
+    assert.throws(() => ops.change({ off: ['bogus'] }), /Monitors/);
+    v = ops.change({ project: 'shop', urls: 'https://shop.example/ready', off: ['deps'] });
+    assert.deepEqual([v.projects[0].urls.map((u) => u.url), v.monitors.find((m) => m.key === 'deps').on], [['https://shop.example/ready'], false]);
+    // Off: nothing runs.
+    ops.change({ enabled: false });
+    const before = told.length;
+    t += 24 * 3_600_000;
+    await ops.tick();
+    assert.equal(told.length, before);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTMGR_NO_GH;
+    else process.env.AGENTMGR_NO_GH = saved;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('releases: versions, notes, files, checks, and a release from plan to the registry', async () => {
   const R = await import('../src/releases.js');
   const { run } = await import('../src/git.js');

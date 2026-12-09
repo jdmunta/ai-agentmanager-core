@@ -68,7 +68,7 @@ const INBOX = {
  * The list: [{ id, kind, label, title, why, score, at, agentId?, url?, actionId?, issueKey?, reviewUrl? }],
  * most pressing first. Each source may be missing (turned off, or it couldn't be had).
  */
-export function todayItems({ inbox = [], issues = [], actions = [], reviews = [], findings = [], slower = [], unsure = [], milestones = [], growth = [], releases = [], now = new Date() } = {}) {
+export function todayItems({ inbox = [], issues = [], actions = [], reviews = [], findings = [], slower = [], unsure = [], milestones = [], growth = [], releases = [], ops = [], now = new Date() } = {}) {
   const items = [];
   // The issue each agent works on: named on its questions, and not listed twice.
   const issueOfAgent = new Map(issues.filter((r) => r.agent?.id).map((r) => [r.agent.id, r]));
@@ -144,7 +144,7 @@ export function todayItems({ inbox = [], issues = [], actions = [], reviews = []
   // A project's dates coming up, at risk or late (milestones.js), already scored.
   items.push(...milestones);
   // Your reminders toward the next level, from the performance review (selfreview.js), already scored.
-  items.push(...growth, ...releases);
+  items.push(...growth, ...releases, ...ops);
   return items.sort((x, y) => x.score - y.score || String(y.at ?? '').localeCompare(String(x.at ?? '')));
 }
 
