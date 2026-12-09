@@ -4430,6 +4430,105 @@ test('bughunt: write tests: a test writer on its own branch; only tests go out a
   assert.equal(agents.get(r4.agent.id).worktree, undefined);
 });
 
+test('flaky test issues: opened, added to, closed after a quiet spell with runs, reopened; what you did on GitHub kept', async () => {
+  const { planTracking, FlakyTracker, trackedView, issueTitle, openBody } = await import('../src/flakytrack.js');
+  const { BugHunts } = await import('../src/bughunt.js');
+  const DAY = 86_400_000;
+  const t0 = Date.parse('2026-12-01T00:00:00Z');
+  const at = (d) => new Date(t0 + d * DAY).toISOString();
+  const run = (id, d, tests, workflow = 'CI') => ({ runId: id, at: at(d), tests, where: `${workflow} · ubuntu`, what: 'main, passed on attempt 2', url: `https://github.com/acme/app/actions/runs/${id}`, workflow });
+  const ci = (n, from, workflow = 'CI') => Array.from({ length: n }, (_, i) => ({ at: at(from + i * 0.5), workflow }));
+
+  // The decisions: a new test opens; runs already counted aren't again; a closed one reopens only for a failure after it closed.
+  assert.deepEqual(planTracking({}, [run(1, 0, ['logs in', 'pays']), run(2, 1, ['logs in']), { runId: 3, tests: [] }], []).map((a) => [a.op, a.test, a.sightings.length]), [['open', 'logs in', 2], ['open', 'pays', 1]]);
+  const tracked = { 'logs in': { url: 'u1', state: 'open', runs: ['1'], lastAt: at(0), workflow: 'CI' }, pays: { url: 'u2', state: 'closed', runs: ['1'], lastAt: at(0), closedAt: at(5) }, constructor: undefined };
+  delete tracked.constructor;
+  assert.deepEqual(planTracking(tracked, [run(1, 0, ['logs in']), run(4, 3, ['pays']), run(5, 6, ['constructor'])], [], { now: t0 + 6 * DAY }).map((a) => [a.op, a.test]), [['note', 'pays'], ['open', 'constructor']]);
+  assert.deepEqual(planTracking(tracked, [run(6, 7, ['pays'])], [], { now: t0 + 7 * DAY }).map((a) => [a.op, a.test]), [['reopen', 'pays']]);
+  // Quiet for 14 days closes only after 10 runs of its own workflow since; days without CI don't count.
+  assert.deepEqual(planTracking(tracked, [], ci(9, 1).concat(ci(20, 1, 'Nightly')), { now: t0 + 20 * DAY }), []);
+  assert.deepEqual(planTracking(tracked, [], ci(10, 1), { now: t0 + 13 * DAY }), []);
+  assert.deepEqual(planTracking(tracked, [], ci(10, 1), { now: t0 + 15 * DAY }), [{ op: 'close', test: 'logs in', since: 10 }]);
+  // A failure from CI's history that has gone quiet since: noted, not filed.
+  assert.deepEqual(planTracking({}, [run(1, 0, ['old one']), run(2, 14, ['new one'])], ci(10, 1), { now: t0 + 15 * DAY }).map((a) => [a.op, a.test]), [['note', 'old one'], ['open', 'new one']]);
+  assert.match(openBody('logs in', [run(1, 0, ['logs in'])], { project: 'app' }), /`logs in` failed on a first attempt[\s\S]*2026-12-01, CI · ubuntu \(main, passed on attempt 2\) https:\/\/github\.com\/acme\/app\/actions\/runs\/1[\s\S]*at least 10 times over 14 days[\s\S]*agentmgr flaky-tests app/);
+
+  // Through gh (a stand-in): the hunt's issues kept over three weeks.
+  const calls = [];
+  const issues = {};
+  let sightings = [run(1, 0, ['logs in'])];
+  let runs = [];
+  const git = {
+    flakes: async (project, o) => (calls.push(['flakes', project, o.max]), sightings),
+    ciRuns: async () => runs,
+    issue: async (project, op, o) => {
+      calls.push([op, o.url ?? o.title]);
+      if (op === 'find') return Object.values(issues).find((i) => i.title === o.title) ?? null;
+      if (op === 'create') {
+        const url = `https://github.com/acme/app/issues/${Object.keys(issues).length + 1}`;
+        issues[url] = { url, title: o.title, state: 'OPEN', body: o.body, comments: [] };
+        return url;
+      }
+      if (op === 'state') return issues[o.url].state;
+      issues[o.url].comments.push(o.body);
+      if (op === 'close') issues[o.url].state = 'CLOSED';
+      if (op === 'reopen') issues[o.url].state = 'OPEN';
+    },
+  };
+  const tr = new FlakyTracker({ git });
+  const h = { name: 'flaky: app', project: 'app', quietDays: 14 };
+  assert.deepEqual(await tr.track(h, { now: t0 + DAY }), [{ op: 'open', test: 'logs in', url: 'https://github.com/acme/app/issues/1' }]);
+  assert.equal(issues['https://github.com/acme/app/issues/1'].title, issueTitle('logs in'));
+  assert.deepEqual(calls.slice(0, 2), [['flakes', 'app', 20], ['find', 'Flaky test: logs in']]);
+  // The same run again: nothing; a new one: added to the issue.
+  assert.deepEqual(await tr.track(h, { now: t0 + 2 * DAY }), []);
+  sightings = [run(1, 0, ['logs in']), run(2, 2, ['logs in'])];
+  assert.deepEqual((await tr.track(h, { now: t0 + 3 * DAY })).map((d) => d.op), ['comment']);
+  assert.match(issues['https://github.com/acme/app/issues/1'].comments[0], /Seen failing again:\n\n- 2026-12-03, CI · ubuntu/);
+  // Quiet: 14 days and 10 runs after the last failure, closed with what was seen.
+  runs = ci(12, 3);
+  assert.deepEqual((await tr.track(h, { now: t0 + 17 * DAY })).map((d) => d.op), ['close']);
+  assert.match(issues['https://github.com/acme/app/issues/1'].comments.at(-1), /No failure of this test in CI for 14 days, over 12 runs of CI: closed/);
+  // Failing again: reopened.
+  sightings = [...sightings, run(9, 18, ['logs in'])];
+  assert.deepEqual((await tr.track(h, { now: t0 + 19 * DAY })).map((d) => d.op), ['reopen']);
+  assert.equal(issues['https://github.com/acme/app/issues/1'].state, 'OPEN');
+  // You close it on GitHub: kept closed, and not reopened for a failure from before.
+  issues['https://github.com/acme/app/issues/1'].state = 'CLOSED';
+  assert.deepEqual(await tr.track(h, { now: t0 + 20 * DAY }), []);
+  assert.deepEqual(trackedView(h).map((t) => [t.test, t.state, t.closedBy, t.seen]), [['logs in', 'closed', 'you', 3]]);
+  // State lost (a new hunt), the issue filed before is found by its title and reopened, not filed twice.
+  const h2 = { name: 'flaky: app', project: 'app' };
+  sightings = [run(10, 21, ['logs in'])];
+  assert.deepEqual(await tr.track(h2, { now: t0 + 22 * DAY }), [{ op: 'open', test: 'logs in', url: 'https://github.com/acme/app/issues/1' }]);
+  assert.deepEqual([Object.keys(issues).length, issues['https://github.com/acme/app/issues/1'].state], [1, 'OPEN']);
+  // A step that fails is logged; the rest go on.
+  const logs = [];
+  const broken = new FlakyTracker({ git: { ...git, issue: async (p, op) => (op === 'create' ? Promise.reject(new Error('no access')) : null) }, log: (m) => logs.push(m) });
+  assert.deepEqual(await broken.track({ name: 'x', project: 'app' }, { now: t0 }), []);
+  assert.match(logs[0], /couldn't open the issue for logs in: no access/);
+
+  // On a flaky test hunt: off by default; turned on without starting a run; looked at hourly; never while on hold.
+  const store = { data: {}, save() {}, list: () => [], get: () => null };
+  const manager = { on() {}, off() {}, resolveProject: (k) => (k === 'app' ? { key: 'app', repo: 'https://github.com/acme/app.git' } : null) };
+  const hunts = new BugHunts({ manager, store, git });
+  calls.length = 0;
+  const off = await hunts.trackIssues({ project: 'app' });
+  assert.deepEqual([off.hunt.track, off.hunt.quietDays, off.done, calls.length, off.hunt.runs.length], [false, 14, [], 0, 0]);
+  assert.throws(() => hunts.settings({ project: 'app', mode: 'flaky', quietDays: 0 }), /whole number from 1 to 90/);
+  assert.equal(hunts.settings({ project: 'app', mode: 'bugs', track: true }).track, false);
+  sightings = [run(11, 0, ['pays'])];
+  runs = [];
+  const on = await hunts.trackIssues({ project: 'app', track: true, quietDays: 7 });
+  assert.deepEqual([on.hunt.track, on.hunt.quietDays, on.done.map((d) => d.test), on.hunt.tracked.map((t) => t.test)], [true, 7, ['pays'], ['pays']]);
+  assert.equal(hunts.hunts.length, 1);
+  calls.length = 0;
+  assert.deepEqual(await hunts.trackDue(new Date(Date.now() + 30 * 60_000)), []);
+  assert.equal(calls.length, 0);
+  sightings = [run(11, 0, ['pays']), run(12, 1, ['pays'])];
+  assert.deepEqual((await hunts.trackDue(new Date(Date.now() + 2 * 3_600_000))).map((d) => d.op), ['comment']);
+});
+
 test('bughunt: flaky tests: what CI saw failing, a steadier on its own branch, the fix out only when it is real', async () => {
   const { BugHunts, hunterPrompt, flakyPrompt, failingTests, normalizeFindings, flakyProblem, flakyPrBody, flakyCheckPrompt } = await import('../src/bughunt.js');
   // The tests a CI log shows failing, from gh run view --log-failed (job, step and time first), each once.

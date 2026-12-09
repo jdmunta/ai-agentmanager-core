@@ -36,7 +36,8 @@
 // retries and skips are not fixes. A test that is flaky because the code has a race is reported
 // as a bug. The fix goes out as a draft pull request only when only tests changed, the agent's
 // runs fail before and pass after, the test command passes several times in a row here, and the
-// judge finds the fix real.
+// judge finds the fix real. It can also keep a GitHub issue for each flaky test CI shows, opened,
+// reopened and closed by itself (flakytrack.js), when the hunt says so.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -44,6 +45,7 @@ import path from 'node:path';
 import { briefDir } from './brief.js';
 import { held } from './hold.js';
 import { isTest } from './logical.js';
+import { FlakyTracker, QUIET_DAYS, trackedView } from './flakytrack.js';
 
 export const FINDINGS_FILE = 'FINDINGS.json';
 export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_FILE);
@@ -691,6 +693,7 @@ export class BugHunts {
     this.read = read;
     this.readFix = rf;
     this.git = git;
+    this.tracker = new FlakyTracker({ git, log, save: () => store.save() });
     this.settling = new Set();
     this.manager = manager;
     this.store = store;
@@ -749,6 +752,10 @@ export class BugHunts {
     // A test writer or steadier works alone, on its own branch.
     const team = mode === 'bugs' && flag('team');
     const lenses = team ? teamLenses(input.lenses ?? prev.lenses) : prev.lenses ?? null;
+    // Flaky test issues on GitHub, kept by the app (flakytrack.js): only when asked, since it writes there.
+    const track = mode === 'flaky' && flag('track');
+    const quietDays = input.quietDays === undefined ? prev.quietDays ?? QUIET_DAYS : Number(input.quietDays);
+    if (!(Number.isInteger(quietDays) && quietDays >= 1 && quietDays <= 90)) throw err(400, 'Quiet days, before a flaky test issue is closed, is a whole number from 1 to 90');
     if (team && splitBudget(raw, lenses.length) < MIN_HUNTER_USD) throw err(400, `A team of ${lenses.length} needs a cost limit of at least $${MIN_HUNTER_USD * lenses.length} (each hunter gets an equal share)`);
     return {
       project,
@@ -766,6 +773,8 @@ export class BugHunts {
       named,
       team,
       lenses,
+      track,
+      quietDays,
     };
   }
 
@@ -1292,9 +1301,10 @@ export class BugHunts {
     }
   }
 
-  /** Nightly hunts: between 1 and 5 in the morning, once a day, one at a time. */
+  /** Nightly hunts: between 1 and 5 in the morning, once a day, one at a time. Flaky test issues, hourly. */
   async tick(at = new Date()) {
     await this.sweep();
+    await this.trackDue(at);
     const hour = at.getHours();
     if (hour < 1 || hour >= 5 || this.runningAgent() || held()) return null;
     const due = this.hunts.find((h) => h.schedule === 'nightly' && !(h.runs[0] && at.getTime() - Date.parse(h.runs[0].at) < 20 * 3_600_000));
@@ -1305,6 +1315,34 @@ export class BugHunts {
       this.log(`bughunt: ${due.name}: ${e.message}`);
       return null;
     }
+  }
+
+  /** The hunts keeping flaky test issues, each at most once an hour; none while on hold. */
+  async trackDue(at = new Date()) {
+    if (!this.git?.issue || held()) return [];
+    const out = [];
+    for (const h of this.hunts.filter((x) => x.mode === 'flaky' && x.track)) {
+      if (h.trackedAt && at.getTime() - Date.parse(h.trackedAt) < 3_600_000) continue;
+      out.push(...(await this.tracker.track(h, { now: at.getTime() }).catch((e) => (this.log(`flaky issues: ${h.name}: ${e.message}`), []))));
+    }
+    return out;
+  }
+
+  /**
+   * Keep (or stop keeping) a GitHub issue for each flaky test: the project's flaky test hunt (made
+   * the first time), with nothing started; on, it looks at CI at once. Issues already open stay.
+   */
+  async trackIssues(input = {}) {
+    const want = this.settings({ focus: 'module', ...input, mode: 'flaky' });
+    const same = this.hunts.find((x) => x.mode === 'flaky' && x.project === want.project && x.path === want.path);
+    const h = same ? this.mustHunt(this.update(same.id, { ...input, mode: 'flaky' }).id) : this.mustHunt(this.add({ focus: 'module', ...input, mode: 'flaky' }).id);
+    let done = [];
+    if (h.track) {
+      if (!this.git?.issue) throw err(400, 'Flaky test issues need GitHub');
+      if (held()) throw err(409, 'On hold: nothing is written to GitHub by itself until you release it');
+      done = await this.tracker.track(h);
+    }
+    return { hunt: this.view(h), done };
   }
 
   startTimer(ms = 10 * 60_000) {
@@ -1366,7 +1404,7 @@ export class BugHunts {
     };
     const running = last?.team ? last.status !== 'done' && (last.status === 'checking' || last.team.some((m) => live(m.agentId))) : Boolean(last && live(last.agentId));
     const open = this.findings.filter((f) => f.huntId === h.id && f.status === 'open').length;
-    return { ...h, covered: undefined, coveredCount: h.covered.length, open, running, last };
+    return { ...h, covered: undefined, coveredCount: h.covered.length, tracked: h.mode === 'flaky' ? trackedView(h) : undefined, open, running, last };
   }
 
   /** Findings, snoozed ones back once their time comes; the hunts; what's running. */

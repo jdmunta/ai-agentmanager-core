@@ -197,21 +197,57 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     },
     // GitHub Actions runs that passed on a later attempt (the newest few), with the tests their
     // first attempt failed: flaky, as far as CI can tell.
-    flakes: async (project) => {
+    flakes: async (project, { max = 5 } = {}) => {
       const p = manager.resolveProject(project);
       const slug = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p?.repo ?? '')?.[1];
       if (!slug || process.env.AGENTMGR_NO_GH) return [];
       const gh = (args) => git.run(ghBin(), [...args, '--repo', slug], { cwd: os.tmpdir(), timeout: 60_000 });
       const runs = JSON.parse((await gh(['run', 'list', '--limit', '100', '--json', 'databaseId,attempt,conclusion,headBranch,url,createdAt,workflowName'])) || '[]')
         .filter((r) => r.attempt > 1 && r.conclusion === 'success')
-        .slice(0, 5);
+        .slice(0, max);
       const out = [];
       for (const r of runs) {
         const log = await gh(['run', 'view', String(r.databaseId), '--attempt', '1', '--log-failed']).catch(() => '');
         const job = /^([^\t]+)\t/.exec(log)?.[1] ?? '';
-        out.push({ where: `${r.workflowName}${job ? ` · ${job}` : ''}`, what: `${r.headBranch}, passed on attempt ${r.attempt}`, tests: failingTests(log), url: r.url, at: r.createdAt, runId: r.databaseId });
+        out.push({ where: `${r.workflowName}${job ? ` · ${job}` : ''}`, what: `${r.headBranch}, passed on attempt ${r.attempt}`, tests: failingTests(log), url: r.url, at: r.createdAt, runId: r.databaseId, workflow: r.workflowName });
       }
       return out;
+    },
+    // The project's recent GitHub Actions runs (a quiet spell counts only if CI ran).
+    ciRuns: async (project) => {
+      const slug = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(manager.resolveProject(project)?.repo ?? '')?.[1];
+      if (!slug || process.env.AGENTMGR_NO_GH) return [];
+      const runs = JSON.parse((await git.run(ghBin(), ['run', 'list', '--repo', slug, '--limit', '200', '--json', 'createdAt,workflowName,status'], { cwd: os.tmpdir(), timeout: 60_000 })) || '[]');
+      return runs.filter((r) => r.status === 'completed').map((r) => ({ at: r.createdAt, workflow: r.workflowName }));
+    },
+    // A flaky test's issue (flakytrack.js): find one by its title, create, comment, close, reopen, or its state.
+    issue: async (project, op, { url, title, body } = {}) => {
+      const slug = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(manager.resolveProject(project)?.repo ?? '')?.[1];
+      if (!slug) throw new Error('The project has no GitHub repository');
+      if (process.env.AGENTMGR_NO_GH) throw new Error('GitHub is off (AGENTMGR_NO_GH)');
+      const gh = (args) => git.run(ghBin(), args, { cwd: os.tmpdir(), timeout: 60_000 });
+      const mine = (u) => {
+        if (!new RegExp(`^https://github\\.com/${slug.replace(/[.]/g, '\\.')}/issues/\\d+$`, 'i').test(u ?? '')) throw new Error(`Not an issue of ${slug}: ${u}`);
+        return u;
+      };
+      if (op === 'find') {
+        const list = JSON.parse((await gh(['issue', 'list', '-R', slug, '--state', 'all', '--limit', '20', '--search', `in:title "${title.replace(/"/g, '')}"`, '--json', 'url,title,state'])) || '[]');
+        return list.find((i) => i.title === title) ?? null;
+      }
+      if (op === 'create') {
+        const out = await gh(['issue', 'create', '-R', slug, '--title', title, '--body', body, '--label', 'flaky']).catch((e) =>
+          // A repository without a "flaky" label: filed without one.
+          /label/i.test(e.message) ? gh(['issue', 'create', '-R', slug, '--title', title, '--body', body]) : Promise.reject(e),
+        );
+        const made = /https:\/\/\S+\/issues\/\d+/.exec(out)?.[0];
+        if (!made) throw new Error('gh did not say where the issue is');
+        return made;
+      }
+      if (op === 'state') return (await gh(['issue', 'view', mine(url), '--json', 'state', '-q', '.state'])).trim();
+      if (op === 'comment') return gh(['issue', 'comment', mine(url), '--body', body]);
+      if (op === 'close') return gh(['issue', 'close', mine(url), '--comment', body]);
+      if (op === 'reopen') return gh(['issue', 'reopen', mine(url), '--comment', body]);
+      throw new Error(`No such issue step: ${op}`);
     },
   };
   /** A shell command in an agent's folder: { passed, output } (the last lines), killed after 15 minutes. */
@@ -2418,14 +2454,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     await hunts.sweep();
     return hunts.list();
   }));
-  api.post('/hunts', wrap((req) => hunts.add(req.body ?? {})));
-  api.put('/hunts/:id', wrap((req) => hunts.update(req.params.id, req.body ?? {})));
+  // Keeping flaky test issues writes to GitHub by itself: the person turns it on, not an agent.
+  const noAgentTrack = (req) => {
+    if (req.headers['x-agentmgr-agent'] && req.body?.track) throw fail(403, 'Keeping issues on GitHub is set by the person, not by an agent');
+  };
+  api.post('/hunts', wrap((req) => (noAgentTrack(req), hunts.add(req.body ?? {}))));
+  api.put('/hunts/:id', wrap((req) => (noAgentTrack(req), hunts.update(req.params.id, req.body ?? {}))));
   api.delete('/hunts/:id', wrap((req) => hunts.remove(req.params.id)));
   api.post('/hunts/:id/run', wrap((req) => hunts.start(req.params.id)));
   // Write tests now (Bugs → 🧪 Write tests, agentmgr write-tests): the project's test writing hunt, started.
   api.post('/hunts/tests', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Writing tests at a cost, and filing what they find, is asked by the person, not by an agent');
     return hunts.writeTests(req.body ?? {});
+  }));
+  // Flaky test issues kept on GitHub (flakytrack.js): turned on or off by the person, since it writes there.
+  api.post('/hunts/flaky/track', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Keeping issues on GitHub is set by the person, not by an agent');
+    return hunts.trackIssues(req.body ?? {});
   }));
   api.post('/hunts/flaky', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Steadying flaky tests at a cost, and filing what it finds, is asked by the person, not by an agent');

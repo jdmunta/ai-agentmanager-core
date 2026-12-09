@@ -722,8 +722,22 @@ export async function main(argv) {
     .option('--max-usd <n>', 'the cost limit for the run', '5')
     .option('-c, --test-command <command>', 'run the tests with this several times before the pull request (like "npm test")')
     .option('--file-bugs', 'file the races in the code it finds as GitHub issues, after the second check')
+    .option('--track', 'instead of a run: keep a GitHub issue for each test CI shows flaky, opened, reopened and closed by itself (looked at hourly)')
+    .option('--untrack', 'stop keeping those issues (the ones open stay as they are)')
+    .option('--quiet-days <n>', 'days without a failure (and at least 10 runs) before a flaky test issue is closed (default 14)')
+    .option('--issues', 'list the flaky test issues kept, and look at CI now when they are on')
     .action(async (project, folder, o) => {
       await daemon();
+      if (o.track || o.untrack || o.issues || o.quietDays) {
+        const body = { project: project.replace(/^@/, ''), path: folder ?? '', ...(o.track || o.untrack ? { track: Boolean(o.track) } : {}), ...(o.quietDays ? { quietDays: Number(o.quietDays) } : {}) };
+        const r = await api('POST', '/hunts/flaky/track', body);
+        const h = r.hunt;
+        console.log(h.track ? `${green('✓')} Keeping an issue for each flaky test of ${h.project} ${dim(`(closed after ${h.quietDays} quiet days and 10 runs; looked at hourly)`)}` : `Not keeping flaky test issues for ${h.project}${o.track === undefined ? dim(' (agentmgr flaky-tests <project> --track to start)') : ''}`);
+        for (const d of r.done) console.log(`  ${{ open: 'opened', comment: 'added to', reopen: 'reopened', close: 'closed' }[d.op]} ${d.test} ${dim(d.url)}`);
+        for (const t of h.tracked ?? []) console.log(`  ${t.state === 'open' ? yellow('open  ') : dim('closed')} ${t.test} ${dim(`seen ${t.seen}×, last ${String(t.lastAt ?? '').slice(0, 10)}${t.closedBy === 'you' ? ', closed by you' : ''} · ${t.url}`)}`);
+        if (!(h.tracked ?? []).length && h.track) console.log(dim('  No flaky test seen in CI yet.'));
+        return;
+      }
       const r = await api('POST', '/hunts/flaky', { project: project.replace(/^@/, ''), path: folder ?? '', named: o.tests ?? '', maxUsd: Number(o.maxUsd), testCommand: o.testCommand ?? '', fileIssues: Boolean(o.fileBugs) });
       const seen = r.hunt.flakes?.length ?? 0;
       console.log(`${green('✓')} ${r.agent.name} is steadying flaky tests ${dim(`(${seen ? `${seen} seen failing in CI` : 'none seen failing in CI'}${r.hunt.named ? ', and the ones you named' : ''}; up to $${r.hunt.maxUsd}; agentmgr attach ${r.agent.name} to watch). The fix comes as a draft pull request.`)}`);
