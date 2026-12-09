@@ -11535,6 +11535,16 @@ test('performance review beyond the code: design, communication, collaboration a
   assert.ok(md.indexOf('## Technical leadership') > md.indexOf('## Roadblocks') && md.indexOf('## Hiring') < md.indexOf('## Company values'));
   assert.match(sr.draftMarkdown(j, sr.cleanSettings({}), { accomplishments: 'x', values: [] }), /## Architecture and design\n\nNothing in the record/, 'a draft from before areas still shows them');
 
+  // Aiming for the top: what stands between the record and it, each with what closes it.
+  const gaps = sr.gapsOf(j);
+  assert.deepEqual(gaps.map((g) => g.gap.split(' ').slice(0, 3).join(' ')), ['No releases tagged', 'No outcome measured', '1 of 2'], 'goals were set; one date was late; GitHub showed reviews and discussions');
+  const scaled = sr.cleanSettings({ scale: 'Outstanding\nStrong\nMeets' });
+  assert.match(sr.plainMarkdown(j, scaled), /## To reach "Outstanding"\n\nWhat stands between this record and "Outstanding", and how to close it\. For you, not the form\.\n\n- \*\*No releases tagged in the period/);
+  assert.match(sr.draftPrompt(j, scaled), /Aim for the top: make the case for "Outstanding"/);
+  const aimed = sr.parseDraft(JSON.stringify({ accomplishments: 'x', gaps: [{ gap: 'No outcome measured', action: 'Measure checkout time after the next release' }, { gap: 'half' }] }), scaled, j);
+  assert.deepEqual(aimed.gaps, [{ gap: 'No outcome measured', action: 'Measure checkout time after the next release' }]);
+  assert.match(sr.draftMarkdown(j, scaled, aimed), /## To reach "Outstanding"[\s\S]*- \*\*No outcome measured\.\*\* Measure checkout time after the next release\.\n[\s\S]*## References/);
+
   // Releases: the tags you made, or on your commits, in the period; not someone else's.
   const dir = tmp();
   const git = (args, email = 'pat@acme.test') => execFileSync('git', args, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: 'P', GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: 'P', GIT_COMMITTER_EMAIL: email } });

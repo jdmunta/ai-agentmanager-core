@@ -773,6 +773,25 @@ function areaLines(kind, j, t) {
   ].filter(Boolean);
 }
 
+/**
+ * What stands between the record and the top rating, each with what would close it: what a top
+ * performer's record has that this one does not show. From the facts only, for you, not the form.
+ */
+export function gapsOf(j, t = totalsOf(j)) {
+  const read = j.github.some((g) => g.asked);
+  const out = [];
+  if (t.commits && !t.releases) out.push({ gap: 'No releases tagged in the period, so progress does not show as shipped', action: 'Tag each release, so what reached users and when is on the record' });
+  if (!t.goals) out.push({ gap: 'No goals recorded for the period', action: "Set the next period's goals with dates (Goals) and tie the work to them" });
+  if (!t.outcomes) out.push({ gap: 'No outcome measured after shipping: what the work changed for users or the business is not shown', action: 'Agree one outcome for the main product (usage, time saved, errors) and measure it after the next release (Outcome proof)' });
+  if (!t.dates) out.push({ gap: 'No committed dates', action: 'Commit to dates for the next release (Plan → Dates) and meet them' });
+  else if (t.datesOnTime < t.dates) out.push({ gap: `${t.dates - t.datesOnTime} of ${plural(t.dates, 'committed date')} not met on time`, action: 'Name the risk early and move the date before it passes, or cut scope' });
+  if (read && !t.reviewed) out.push({ gap: "No reviews of others' work", action: "Review teammates' pull requests each week: it shows leadership beyond your own delivery" });
+  if (t.broadCommits >= 10 && t.designCommits + t.designDecisions < t.broadCommits / 10) out.push({ gap: `Few design records for ${plural(t.broadCommits, 'change')} across many parts`, action: 'A short design record for each change that spans several parts, shared before building' });
+  if (t.prsDescribed >= 5 && t.prsWellDescribed < t.prsDescribed * 0.8) out.push({ gap: `${t.prsDescribed - t.prsWellDescribed} of ${plural(t.prsDescribed, 'pull request')} described in under 50 words`, action: 'Describe each change by what it does for users, so others can follow the progress' });
+  if (read && !t.issuesOpened && !t.discussed) out.push({ gap: "Little visible work with others on GitHub: no issues raised, no part in others' discussions", action: 'Raise the problems you see as issues and take part in the ones others raise' });
+  return out;
+}
+
 /** The review with the evidence only: each section from the facts, for you to write up. */
 export function plainMarkdown(j, s, { who = '' } = {}) {
   const t = totalsOf(j);
@@ -810,6 +829,7 @@ export function plainMarkdown(j, s, { who = '' } = {}) {
   if (t.designCommits || t.designDecisions) strong.push('Design written down before and while building');
   out.push(strong.length ? `- ${strong.join('\n- ')}` : '- (to write)', '');
   out.push(`## ${SECTIONS[4]}`, '', scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; the evidence is below.` : 'Add your rating scale in Your inputs; the evidence is below.', '');
+  out.push(...gapsMarkdown(gapsOf(j, t), scale));
   return `${out.join('\n')}\n${evidenceMarkdown(j, t)}\n`;
 }
 
@@ -875,6 +895,7 @@ export function draftPrompt(j, s, { who = '' } = {}) {
     '- Written for executives: the products and capabilities I delivered, who they serve and what they make possible for the business, in plain words a non-engineer follows. No code specifics in the text: no commit ids, file, module or function names, line counts, languages or libraries (unless choosing one was the business decision). Name a product by its product name, not its repository path.',
     '- The data stays in the references: every claim carries a reference marker like [1] in the text, and "references" lists, for each marker, what backs it: pull request URLs, short commit ids, release tags and the numbers from the facts. Numbers in the text only where an executive needs them (releases shipped, months, goals met); the rest go in the references.',
     '- Every claim comes from the facts. Do not invent numbers, people, customers, users or impact; where the facts do not show the business effect, describe what the product does and leave the effect unsaid.',
+    `- Aim for the top: make the case for ${scale[0] ? `"${scale[0]}"` : 'the top rating'}, leading with the strongest evidence, confident without inflating. Then in "gaps", what stands between this record and that level: each gap as what the facts show against what a top performer shows, with a concrete action that closes it (where possible one that can be done before the review). Honest: a gap the facts show is named, not hidden.`,
     '- Plain, specific, confident without inflating. No money amounts. Group the work by product or business theme; lead with the most significant: the problem solved and what it made possible.',
     '- Show the progress on what shipped: the releases and the capabilities that reached users, and how each product moved over the period ("shipped" in the facts). Tests and testing are not a theme, a strength or a development area: leave them out.',
     '- Beyond delivery, cover what a leader weighs: the product and architecture direction set (decisions and their trade-offs, plans reviewed), how the work was communicated, how the person worked with others, and the goals and dates it served.',
@@ -885,7 +906,7 @@ export function draftPrompt(j, s, { who = '' } = {}) {
     values.length ? '- For each company value, give one to three examples from the facts that show it; if the facts show none, say so plainly instead of stretching.' : '- No company values were given: leave "values" empty.',
     scale.length ? `- Suggest one rating from this scale, exactly as written: ${scale.map((x) => `"${x}"`).join(', ')}, with the reasons from the facts. If the facts are too thin to judge, say so in "why" and pick the level they support.` : '- No rating scale was given: leave "rating" null.',
     'Answer with JSON only:',
-    '{"accomplishments": "<Markdown: a ### heading per product or business theme, bullets on what it does for its users and the business, with [n] markers>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it, with [n]>", "areas": [{"area": "<name as given>", "text": "<Markdown bullets with [n]>"}], "values": [{"value": "<name as given>", "examples": "<Markdown with [n]>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "references": [{"n": 1, "cites": ["<a pull request URL, a short commit id, a release tag, or a number from the facts with what it counts>"]}], "rating": {"level": "<from the scale>", "why": "<Markdown>"}}  (rating: null when no scale was given)',
+    '{"accomplishments": "<Markdown: a ### heading per product or business theme, bullets on what it does for its users and the business, with [n] markers>", "roadblocks": "<Markdown bullets: the roadblock, then how I solved it, with [n]>", "areas": [{"area": "<name as given>", "text": "<Markdown bullets with [n]>"}], "values": [{"value": "<name as given>", "examples": "<Markdown with [n]>"}], "strengths": "<Markdown bullets>", "development": "<Markdown bullets>", "gaps": [{"gap": "<what the record lacks for the top level>", "action": "<what would close it>"}], "references": [{"n": 1, "cites": ["<a pull request URL, a short commit id, a release tag, or a number from the facts with what it counts>"]}], "rating": {"level": "<from the scale>", "why": "<Markdown>"}}  (rating: null when no scale was given)',
     areas.length ? `<review_areas>\n${areas.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</review_areas>` : '',
     values.length ? `<company_values>\n${values.map((v) => `- ${v.name}${v.about ? `: ${v.about}` : ''}`).join('\n')}\n</company_values>` : '',
     `<facts>\n${JSON.stringify(factsForModel(j))}\n</facts>`,
@@ -930,6 +951,7 @@ export function parseDraft(text, s, j = null) {
     development: String(r.development ?? '').trim(),
     rating: level ? { level, why: String(r.rating.why ?? '').trim() } : null,
     references: referencesOf(r.references, j),
+    gaps: (Array.isArray(r.gaps) ? r.gaps : []).map((g) => ({ gap: clip(g?.gap, 300), action: clip(g?.action, 300) })).filter((g) => g.gap && g.action).slice(0, 10),
   };
 }
 
@@ -948,7 +970,18 @@ export function draftMarkdown(j, s, d, { who = '', by = '' } = {}) {
   out.push(`## ${SECTIONS[4]}`, '');
   if (d.rating) out.push(`Suggested: **${d.rating.level}**${scale.length ? ` (of ${scale.join(' · ')})` : ''}. The rating is yours to choose.`, '', d.rating.why, '');
   else out.push(scale.length ? `Your scale: ${scale.join(' · ')}. Your choice; no level was suggested.` : 'Add your rating scale in Your inputs for a suggested level.', '');
+  out.push(...gapsMarkdown(d.gaps?.length ? d.gaps : gapsOf(j), scale));
   return `${out.join('\n').trimEnd()}\n\n${evidenceMarkdown(j, totalsOf(j), { references: d.references ?? [] })}\n`;
+}
+
+/** The gaps to the top rating, as a section of its own (for you; not for the form). */
+function gapsMarkdown(gaps, scale) {
+  const top = scale[0] ? `"${scale[0]}"` : 'the top rating';
+  const out = [`## To reach ${top}`, '', `What stands between this record and ${top}, and how to close it. For you, not the form.`, ''];
+  if (!gaps.length) out.push('Nothing in the record falls short of it; check the draft against your own sense of the year.', '');
+  for (const g of gaps) out.push(`- **${g.gap}.** ${g.action}.`.replace(/\.\./g, '.'));
+  if (gaps.length) out.push('');
+  return out;
 }
 
 /** A reference's cite as Markdown: a pull request or issue link as "owner/repo#12", a commit id as code. */
