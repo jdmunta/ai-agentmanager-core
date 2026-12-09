@@ -7136,6 +7136,181 @@ test('review rounds: settings, a critic\'s reply made safe, findings merged acro
   assert.deepEqual(pre.change({ enabled: 'on', rounds: 5, critics: 1, openPr: false }), { enabled: true, rounds: 5, critics: 1, openPr: false });
 });
 
+test('releases: versions, notes, files, checks, and a release from plan to the registry', async () => {
+  const R = await import('../src/releases.js');
+  const { run } = await import('../src/git.js');
+  // Versions.
+  assert.deepEqual([R.semverOf('v1.2.3'), R.semverOf('1.2.3'), R.semverOf('1.2.3-rc.1'), R.semverOf('x')], [[1, 2, 3], [1, 2, 3], null, null]);
+  assert.deepEqual(['major', 'minor', 'patch'].map((b) => R.nextVersion('1.4.9', b)), ['2.0.0', '1.5.0', '1.4.10']);
+  assert.deepEqual([R.nextVersion('0.3.1', 'major'), R.nextVersion(null, 'minor'), R.nextVersion(null, 'major')], ['0.4.0', '0.1.0', '1.0.0']);
+  assert.deepEqual([R.guessBump(['fix: x', 'feat!: drop node 18']), R.guessBump(['Add CSV export']), R.guessBump(['Fix the login timeout'])], ['major', 'minor', 'patch']);
+  assert.deepEqual(R.prNumbers(['Merge pull request #12 from a/b', 'Fix it (#13)', 'Plain commit', 'Merge pull request #12 from a/c']), [12, 13]);
+  // The changelog: on top of the entries, after a title, or new.
+  assert.equal(R.changelogWith('# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- old\n', '1.1.0', '2026-12-09', '- new\n'), '# Changelog\n\n## 1.1.0 (2026-12-09)\n\n- new\n\n## 1.0.0 (2026-01-01)\n\n- old\n');
+  assert.equal(R.changelogWith('# Changes\n\nNothing yet.\n', '0.1.0', '2026-12-09', '- a'), '# Changes\n\n## 0.1.0 (2026-12-09)\n\n- a\n\nNothing yet.\n');
+  assert.equal(R.changelogWith('', '0.1.0', '2026-12-09', '- a'), '# Changelog\n\n## 0.1.0 (2026-12-09)\n\n- a\n');
+  // Version files, kept as they were around the version.
+  assert.equal(R.withVersion('package.json', '{\n    "name": "x",\n    "version": "1.0.0"\n}\n', '1.1.0'), '{\n    "name": "x",\n    "version": "1.1.0"\n}\n');
+  assert.equal(JSON.parse(R.withVersion('package-lock.json', JSON.stringify({ version: '1.0.0', packages: { '': { version: '1.0.0' }, 'node_modules/a': { version: '1.0.0' } } }), '2.0.0')).packages['node_modules/a'].version, '1.0.0', "a dependency's version is not the project's");
+  assert.equal(R.withVersion('Cargo.toml', '[dependencies]\nversion = "9"\n[package]\nname = "x"\nversion = "0.1.0"\n', '0.2.0'), '[dependencies]\nversion = "9"\n[package]\nname = "x"\nversion = "0.2.0"\n');
+  assert.equal(R.withVersion('pyproject.toml', '[tool.poetry]\nversion = "1.0.0"\n', '1.0.1'), '[tool.poetry]\nversion = "1.0.1"\n');
+  assert.equal(R.withVersion('package.json', '{"name":"x"}', '1.0.0'), null);
+  assert.equal(R.withVersion('Cargo.toml', '[workspace]\nmembers = []\n', '1.0.0'), null);
+  // Checks: only the latest run of each counts, so a run cancelled by a newer one is no failure.
+  const ck = (name, conclusion, startedAt, run = 1) => ({ name, workflowName: 'CI', status: 'COMPLETED', conclusion, startedAt, detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/9` });
+  assert.deepEqual(R.checksOf([ck('mac', 'CANCELLED', '2026-12-09T10:00:00Z', 1), ck('mac', 'SUCCESS', '2026-12-09T10:01:00Z', 2), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)]), { state: 'passed', failed: [], running: 0, total: 2 });
+  assert.deepEqual(R.checksOf([ck('mac', 'CANCELLED', '2026-12-09T10:01:00Z', 2), { name: 'linux', workflowName: 'CI', status: 'IN_PROGRESS' }]).state, 'running');
+  assert.deepEqual(R.checksOf([ck('mac', 'FAILURE', '2026-12-09T10:01:00Z', 7)]).failed, [{ name: 'mac', result: 'FAILURE', run: '7' }]);
+  assert.equal(R.checksOf([]).state, 'none');
+  // The model's notes, made safe.
+  assert.deepEqual(R.parseNotes({ bump: 'minor', notes: ['**CSV.** Export to CSV', '- **Fix.** x', ''], title: 't' }), { bump: 'minor', notes: '- **CSV.** Export to CSV\n- **Fix.** x', title: 't' });
+  assert.equal(R.parseNotes({ bump: 'huge', notes: ['a'] }).bump, null);
+  assert.equal(R.parseNotes({ notes: [] }), null);
+  assert.match(R.notesPrompt({ project: 'shop', prev: 'v1.0.0', prs: [{ number: 3, title: 'Add CSV export', body: 'Exports orders', labels: ['feature'] }], commits: ['Fix typo'] }), /after v1\.0\.0[\s\S]*#3 Add CSV export \[feature\]\nExports orders[\s\S]*<other_commits>\nFix typo/);
+  assert.deepEqual(R.releaseSettings({ releases: { shop: { publish: 'npm publish', labels: ['full-ci'], mergeMethod: 'nope', maxReruns: 9 } } }, 'shop'), { publish: 'npm publish', labels: ['full-ci'], mergeMethod: 'merge', tagPrefix: 'v', changelog: 'CHANGELOG.md', maxReruns: 5 });
+
+  // A whole release, on a real repository with a bare origin; gh and npm stand in.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-rel-'));
+  const g = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
+  g(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  g(tmp, 'clone', '-q', path.join(tmp, 'origin.git'), 'shop');
+  const dir = path.join(tmp, 'shop');
+  fs.writeFileSync(path.join(dir, 'package.json'), '{\n  "name": "shop-x",\n  "version": "1.0.0"\n}\n');
+  fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- First\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'First');
+  g(dir, 'tag', 'v1.0.0');
+  fs.writeFileSync(path.join(dir, 'a.js'), 'export const a = 1;\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'Merge pull request #3 from me/csv', '-m', 'Add CSV export');
+  g(dir, 'push', '-q', 'origin', 'main', '--tags');
+  g(dir, 'remote', 'set-head', 'origin', 'main');
+  const calls = [];
+  const gh = { pr: { state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [] }, merged: null };
+  const exec = async (cmd, args, opts) => {
+    if (cmd === 'git') return run('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], opts);
+    calls.push([cmd === '/bin/sh' ? 'sh' : 'gh', ...args]);
+    if (cmd === '/bin/sh') return 'published';
+    const [a, b] = args;
+    if (a === 'pr' && b === 'list' && args.includes('--head')) return '[]';
+    if (a === 'pr' && b === 'list') return JSON.stringify([{ number: 3, title: 'Add CSV export', body: 'Orders as CSV', url: 'https://github.com/o/shop/pull/3', labels: [{ name: 'feature' }] }, { number: 99, title: 'Older', url: 'u' }]);
+    if (a === 'pr' && b === 'create') return 'https://github.com/o/shop/pull/4\n';
+    if (a === 'pr' && b === 'view') return JSON.stringify({ ...gh.pr, mergeCommit: gh.merged ? { oid: gh.merged } : null });
+    if (a === 'pr' && b === 'merge') {
+      // GitHub merges the release branch into main.
+      g(dir, 'fetch', '-q', 'origin');
+      g(dir, 'checkout', '-q', 'main');
+      g(dir, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #4 from o/release-1.1.0', 'origin/release-1.1.0');
+      g(dir, 'push', '-q', 'origin', 'main');
+      gh.merged = g(dir, 'rev-parse', 'HEAD');
+      gh.pr.state = 'MERGED';
+      return '';
+    }
+    if (a === 'run' && b === 'rerun') return '';
+    if (a === 'release' && b === 'view') throw new Error('release not found');
+    if (a === 'release' && b === 'create') return 'https://github.com/o/shop/releases/tag/v1.1.0\n';
+    throw new Error(`unexpected gh ${args.join(' ')}`);
+  };
+  const saved = process.env.AGENTMGR_NO_GH;
+  delete process.env.AGENTMGR_NO_GH;
+  let t = Date.parse('2026-12-09T10:00:00Z');
+  let npm = { latest: '1.0.0' };
+  const store = { data: {}, save() {} };
+  const config = { releases: { shop: { publish: 'npm publish', labels: ['full-ci'] } } };
+  const rel = new R.Releases({
+    store,
+    config,
+    projects: () => [{ key: 'shop', shortcut: 'shop', name: 'Shop', dir }],
+    dirOf: (p) => p.dir,
+    write: async (prompt) => ((rel.asked = prompt), { text: '{"bump":"minor","notes":["**CSV export.** Orders as a CSV file."]}', by: 'Claude Code' }),
+    exec,
+    registry: async () => npm,
+    now: () => t,
+    dir: path.join(tmp, 'releases'),
+    log: () => {},
+  });
+  try {
+    // Without GitHub: the pull request's title from its merge commit; nothing can be started.
+    process.env.AGENTMGR_NO_GH = '1';
+    let v = await rel.plan('shop');
+    assert.deepEqual([v.release.prs, v.release.commits], [[{ number: 3, title: 'Add CSV export', url: null, labels: [] }], 0]);
+    assert.throws(() => rel.start('shop'), /needs gh/);
+    delete process.env.AGENTMGR_NO_GH;
+    rel.save('shop', null);
+    v = await rel.plan('shop');
+    assert.match(rel.asked, /#3 Add CSV export \[feature\]/, 'the merged pull request since the tag, not older ones');
+    assert.doesNotMatch(rel.asked, /Older/);
+    assert.deepEqual([v.release.state, v.release.version, v.release.prev, v.release.prevTag, v.release.bump, v.release.notes, v.release.prs.map((x) => x.number), v.release.by], ['planned', '1.1.0', '1.0.0', 'v1.0.0', 'minor', '- **CSV export.** Orders as a CSV file.', [3], 'Claude Code']);
+    assert.throws(() => rel.edit('shop', { version: '1.0.0' }), /after 1\.0\.0/);
+    assert.throws(() => rel.edit('shop', { notes: ' ' }), /empty/);
+    await assert.rejects(rel.plan('nope'), /No project/);
+    store.data.releases.shop.state = 'failed';
+    await assert.rejects(rel.plan('shop'), /cancel it first/);
+    store.data.releases.shop.state = 'planned';
+    // Start: the pull request with the version and the changelog, from a worktree of its own.
+    rel.start('shop');
+    for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
+    let r = store.data.releases.shop;
+    assert.equal(r.state, 'checks', r.error);
+    assert.deepEqual(r.files, ['package.json', 'CHANGELOG.md']);
+    const create = calls.find((c) => c[1] === 'pr' && c[2] === 'create');
+    assert.deepEqual(create.slice(create.indexOf('--label')), ['--label', 'full-ci']);
+    assert.equal(g(dir, 'status', '--porcelain'), '', 'your folder is not touched');
+    assert.equal(g(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+    const branchPkg = g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'show', 'release-1.1.0:package.json');
+    assert.match(branchPkg, /"version": "1\.1\.0"/);
+    assert.match(g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'show', 'release-1.1.0:CHANGELOG.md'), /^# Changelog\n\n## 1\.1\.0 \(2026-12-09\)\n\n- \*\*CSV export\.\*\* Orders as a CSV file\.\n\n## 1\.0\.0/);
+    // Checks: none yet, then one cancelled by a newer run (no failure), then one failing: run again, twice, then it waits for you.
+    await rel.advance('shop');
+    assert.equal(store.data.releases.shop.state, 'checks');
+    gh.pr.statusCheckRollup = [ck('mac', 'CANCELLED', '2026-12-09T10:00:00Z', 1), ck('mac', 'FAILURE', '2026-12-09T10:01:00Z', 2), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)];
+    await rel.advance('shop');
+    await rel.advance('shop');
+    assert.equal(calls.filter((c) => c[2] === 'rerun').length, 1, 'a run just started again is given time to begin');
+    t += 4 * 60_000;
+    await rel.advance('shop');
+    t += 4 * 60_000;
+    await rel.advance('shop');
+    r = store.data.releases.shop;
+    assert.deepEqual([r.state, r.reruns, calls.filter((c) => c[2] === 'rerun').map((c) => c[3])], ['waiting', { 2: 2 }, ['2', '2']]);
+    assert.match(r.error, /Still failing after 2 retries: mac/);
+    assert.equal(rel.todayItems()[0].kind, 'release');
+    // Retry, and it passes: merged, tagged on the merge commit, released, published at the tag.
+    gh.pr.statusCheckRollup = [ck('mac', 'SUCCESS', '2026-12-09T10:05:00Z', 3), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)];
+    rel.retry('shop');
+    for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
+    r = store.data.releases.shop;
+    assert.equal(r.state, 'verifying', r.error);
+    assert.equal(g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'rev-parse', 'v1.1.0'), gh.merged, 'the tag is on the merge commit');
+    assert.equal(r.releaseUrl, 'https://github.com/o/shop/releases/tag/v1.1.0');
+    assert.deepEqual(calls.find((c) => c[0] === 'sh'), ['sh', '-c', 'npm publish']);
+    assert.ok(calls.findIndex((c) => c[2] === 'merge') < calls.findIndex((c) => c[0] === 'sh'), 'published after the merge');
+    assert.deepEqual(calls.find((c) => c[2] === 'merge').slice(3), ['https://github.com/o/shop/pull/4', '--merge', '--delete-branch']);
+    // npm waits for your second factor: it says so in Today, then it is the latest.
+    t += 5 * 60_000;
+    await rel.advance('shop');
+    assert.equal(store.data.releases.shop.state, 'verifying');
+    assert.match(rel.todayItems()[0].title, /Shop 1\.1\.0: published; approve it on npm/);
+    npm = { latest: '1.1.0' };
+    await rel.advance('shop');
+    r = store.data.releases.shop;
+    assert.deepEqual([r.state, r.worktree, fs.existsSync(path.join(tmp, 'releases', 'shop-1.1.0'))], ['done', null, false]);
+    assert.deepEqual(store.data.releasesDone.shop.version, '1.1.0');
+    assert.deepEqual(rel.todayItems(), []);
+    // Nothing new since: nothing to plan.
+    g(dir, 'pull', '-q');
+    await assert.rejects(rel.plan('shop'), /Nothing was merged into main since v1\.1\.0/);
+    // Settings: checked.
+    assert.throws(() => rel.change('shop', { mergeMethod: 'yolo' }), /Merge method/);
+    assert.throws(() => rel.change('shop', { changelog: '../x.md' }), /a file in the repository/);
+    assert.deepEqual(rel.change('shop', { labels: 'full-ci, slow', publish: '' }).settings.labels, ['full-ci', 'slow']);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTMGR_NO_GH;
+    else process.env.AGENTMGR_NO_GH = saved;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('review rounds: more than one use case in one change is a warning, with how to split it', async () => {
   const { normalizeCritique, scopeOf, scopeNote, criticPrompt, prNote, PreReview } = await import('../src/prereview.js');
   const { stackPrompt } = await import('../src/stack.js');

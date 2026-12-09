@@ -2807,3 +2807,15 @@ body.held .toast { bottom: 76px; }
 .today-steps { margin: 4px 0 2px; color: var(--muted); }
 .today-steps summary { cursor: pointer; }
 .today-steps ol { margin: 4px 0 0; padding-left: 20px; }
+
+/* Releases, in Plan */
+.rel { border: 1px solid var(--border, #333); border-radius: 8px; padding: 10px 12px; margin: 10px 0; overflow-wrap: anywhere; }
+.rel .rel-plan textarea { width: 100%; box-sizing: border-box; font: 13px/1.45 ui-monospace, monospace; }
+.rel-steps { list-style: none; padding: 0; margin: 8px 0; }
+.rel-steps li { display: flex; gap: 8px; padding: 2px 0; }
+.rel-steps li.passed .icon { color: var(--ok, #3fb950); }
+.rel-steps li.failed .icon { color: var(--bad, #f85149); }
+.rel-steps li.pending .icon { color: var(--warn, #d29922); }
+.rel-log { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
+.rel-settings form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 6px; }
+.rel-settings label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }

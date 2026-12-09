@@ -636,6 +636,17 @@ test('ready worktrees: .worktreeinclude files, node_modules cloned, the setup co
   assert.equal((await set({ setup: 'a\nb' })).status, 400, 'one line');
   const asAgentHdr = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
   assert.equal((await call('POST', '/restart', {}, asAgentHdr)).status, 403, "an agent can't restart Agent Manager");
+  // Releases: listed per project, yours to set, plan and start; an agent can only read them.
+  const rels = await call('GET', '/releases');
+  assert.ok(rels.body.steps.length === 6 && rels.body.projects.some((p) => p.shortcut === 'rdy' && p.release === null && p.settings.mergeMethod === 'merge'));
+  for (const [m, url, body] of [['PUT', '/releases/rdy/settings', { publish: 'rm -rf /' }], ['POST', '/releases/rdy/plan', {}], ['POST', '/releases/rdy/start', {}], ['DELETE', '/releases/rdy']]) assert.equal((await call(m, url, body, asAgentHdr)).status, 403, `an agent can't ${m} ${url}`);
+  assert.equal((await call('PUT', '/releases/rdy/settings', { mergeMethod: 'yolo' })).status, 400);
+  const relSet = await call('PUT', '/releases/rdy/settings', { publish: 'npm publish', labels: 'full-ci' });
+  assert.deepEqual([relSet.status, relSet.body.settings.publish, relSet.body.settings.labels], [200, 'npm publish', ['full-ci']]);
+  assert.deepEqual((await call('GET', '/releases/rdy')).body.settings.labels, ['full-ci']);
+  assert.equal((await call('POST', '/releases/rdy/start', {})).status, 409, 'nothing planned to start');
+  assert.ok((await call('POST', '/releases/rdy/plan', {})).status >= 400, 'no origin to release to');
+  assert.equal((await call('GET', '/releases/nosuch')).status, 404);
   assert.equal((await call('POST', '/engines/claude/update', {}, asAgentHdr)).status, 403, "an agent can't update an engine");
   assert.equal((await call('POST', '/engines/nosuch/update', {})).status, 404);
   const versions = await call('GET', '/engines/versions');

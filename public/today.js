@@ -66,6 +66,7 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
     if (it.kind === 'pr-ready') return [btn('open-reviews', 'Open review', 'Pick what to post (Enter)', true), link(it.url, 'PR')].join(' ');
     if (it.kind === 'rule') return btn('inbox', 'Inbox', 'Decide in the inbox (Enter)', true);
     if (it.kind === 'milestone') return btn('plan', 'Checklist', 'What is open for this date, and its reminders (Enter)', true);
+    if (it.kind === 'release') return btn('release', 'Releases', 'The release, in Plan → Releases (Enter)');
     if (it.kind === 'growth') return [btn('done', 'Done', 'You did it: off the list (d)'), btn('snooze', 'In a week', 'Remind me again in a week (z)'), btn('growth', 'Gaps', 'The gaps to the next level, in your performance review (Enter)')].join(' ');
     if (it.kind === 'eval') return [btn('gaps', 'Close the gaps', 'Send what is pending to the agent, to bring it to 100% (a)', true), btn('eval', 'Eval', 'What was run and verified, and what is pending (Enter)'), btn('done', 'Seen', 'Off the list until its confidence changes (d)'), btn('open', 'Open', "Open the agent's session")].join(' ');
     if (it.kind === 'bench') return [btn('fix', 'Ask to fix', 'Ask the agent to make it as fast as before, or say why it can\'t be (a)', true), btn('done', "It's fine", 'The slowdown is expected: off the list (d)'), btn('open', 'Open', "Open the agent's session (Enter)")].join(' ');
@@ -284,6 +285,10 @@ export function initToday({ api, $, esc, ago, openAgent, showInbox, openActions,
       if (what === 'plan' || (what === 'enter' && it.kind === 'milestone')) {
         dialog.close();
         return openPlan?.('dates');
+      }
+      if (what === 'release' || (what === 'enter' && it.kind === 'release')) {
+        dialog.close();
+        return openPlan?.('releases');
       }
       if (what === 'growth' || (what === 'enter' && it.kind === 'growth')) {
         dialog.close();

@@ -99,6 +99,7 @@ import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
 import { System } from './system.js';
 import { Advisor } from './advisor.js';
+import { Releases } from './releases.js';
 import { Runbooks } from './runbooks.js';
 import { reaStatus } from './rea.js';
 import { EngineUsage, codexWindows } from './usage.js';
@@ -649,6 +650,19 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     dirOf: (p) => p.dir ?? (p.repo && git.isRemoteUrl(p.repo) ? repoCacheDir(p.repo) : p.repo ?? null),
     onChange: () => pushPlan(),
   });
+  // A project's next version: notes drafted from what merged, then on your approval its pull request, checks, merge, tag, GitHub release and publish (releases.js).
+  const releases = new Releases({
+    store,
+    config,
+    projects: () => manager.listProjects(),
+    dirOf: (p) => p.dir ?? (p.repo && git.isRemoteUrl(p.repo) ? repoCacheDir(p.repo) : p.repo ?? null),
+    write: async (prompt) => {
+      const w = manager.writerFor({});
+      return { text: await manager.oneShot(null, prompt, { ...w, timeoutMs: 300_000 }), by: [w.engine.label, w.model].filter(Boolean).join(' · ') };
+    },
+    onChange: () => pushPlan(),
+  });
+  setInterval(() => releases.tick().catch((e) => console.log(`[agentmgr] releases: ${e.message}`)), 60_000).unref();
   const debt = new Debt({
     store,
     config,
@@ -2280,6 +2294,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     skills.store.save();
     return manager.decideProposal(a.id, 'dismissed');
   }));
+  // Releases are the person's: an agent can read them, not plan, start or change one.
+  const yourRelease = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Releases are started by the person, not by an agent');
+  };
+  api.get('/releases', wrap(() => releases.list()));
+  api.get('/releases/:project', wrap((req) => releases.view(releases.project(req.params.project).key)));
+  api.put('/releases/:project/settings', wrap((req) => {
+    yourRelease(req);
+    const v = releases.change(req.params.project, req.body ?? {});
+    saveConfig({ releases: config.releases });
+    return v;
+  }));
+  api.post('/releases/:project/plan', wrap((req) => (yourRelease(req), releases.plan(req.params.project, req.body ?? {}))));
+  api.put('/releases/:project', wrap((req) => (yourRelease(req), releases.edit(req.params.project, req.body ?? {}))));
+  api.post('/releases/:project/start', wrap((req) => (yourRelease(req), releases.start(req.params.project))));
+  api.post('/releases/:project/retry', wrap((req) => (yourRelease(req), releases.retry(req.params.project))));
+  api.delete('/releases/:project', wrap((req) => (yourRelease(req), releases.cancel(req.params.project))));
   api.get('/runbooks', wrap(() => runbooks.list()));
   api.post('/runbooks', wrap((req) => runbooks.create(req.body ?? {})));
   api.get('/runbooks/:id', (req, res) => {
@@ -2439,7 +2470,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       got('reviews', () => reviews.rows()),
     ]);
     const findings = hunts.list().findings.filter((x) => x.status === 'open' || x.status === 'pr');
-    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), growth: selfReview.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
+    const items = todayItems({ inbox, issues, actions, reviews: prs, findings, slower: benches.slower(), milestones: milestones.todayItems(), growth: selfReview.todayItems(), releases: releases.todayItems(), unsure: evals.unsure().map((a) => ({ id: a.id, name: a.name, issue: manager.issueKey(a), confidence: a.eval.confidence, pending: a.eval.pending, at: a.eval.at })) });
     // The day around your meetings: what needs you, placed in the free time (calendar.js).
     const day = await calendar
       .day({ items, agents: store.list().filter((a) => !NO_REPO.has(a.kind)).map((a) => ({ id: a.id, name: a.name, status: a.status, issue: manager.issueKey(a), prs: Object.values(a.prs ?? {}), project: projectOf(a).name })) })
