@@ -41,6 +41,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Skills.** **Skills…** in the menu (or `agentmgr skills`) lists the Agent Skills Claude Code has here, yours and each project's, with which agents used them. Add more from a git repository (`anthropics/skills`, or any https address): you see what it offers first, with each skill's scripts flagged, then pick. A skill added here remembers its repository and commit, so **Check** says when a newer version is there and **Update** brings it; one you edited says so.
 - **Board.** **Board** in the top bar (or `B`, `#board`): every agent as a card in the column for where its work stands: starting, working, needs you, waiting, in review, done, closed. Cards move by themselves; drag one onto **Closed** to close its session, or from Closed onto **Waiting** to resume it.
 - **Lanes.** Every agent gets a range of ports and a name ending no other agent has, in its environment and its instructions, so dev servers and test databases of agents working side by side don't collide. **OS** shows what each open session listens on (`agentmgr lanes`).
+- **Releases.** Plan → **Releases** (or `agentmgr release <project> --plan`) drafts the next version's notes and number from what merged since the last release. **Start** is your one approval: the release pull request with the version and the changelog, its checks (cancelled or flaky ones run again), merge, tag, GitHub release and your publish command, then npm read until it is the latest. See [Releases](#releases-from-what-merged-to-the-registry).
 - **Review rounds before a pull request.** When an agent says it is done, critics on other models of the engine it runs on read its changes in the background and report what is wrong or missing. Their findings go to the agent's session, it fixes them, and they look again: until they approve or the rounds run out. Approved changes are committed, pushed and opened as a pull request that says what was found and fixed, so the bugs are met here and not by the pull request's reviewers. A change that bundles more than one use case is flagged, with how to split it. See [Review rounds](#review-rounds-before-a-pull-request).
 - **Local models.** Models served on this computer by Ollama, LM Studio, llama.cpp or MLX are found by themselves, and an agent can run on one, with the Codex CLI, OpenCode or Claude Code as the harness: no plan, no limits, nothing leaves the machine (`agentmgr models`).
 - **Lean output.** A switch in **Usage** (off by default; `agentmgr usage --lean on`): long command output (test runs, installs, builds) is trimmed before the agent reads it, so a plan's limits last longer. Colours and progress redraws go, runs of near-identical lines are folded, and of a long middle only the lines that look like errors or warnings stay; the start and end are kept, and the whole output is saved to a file the agent can read. Claude Code only, for sessions started after you switch it on. Usage shows how much was trimmed.
@@ -248,6 +249,7 @@ agentmgr screen                               # this computer's screen in the pa
 agentmgr awake [off|working|always]           # keep this computer from going to sleep by itself: always, or while an agent works
 agentmgr models                               # models served on this computer (Ollama, LM Studio, llama.cpp, MLX), for --engine local
 agentmgr usage                                # each engine's plan limits: used, left, resets (--now, --lean on, --warn 80, --hold 95, --default codex)
+agentmgr release <project> --plan             # the next release: notes and version from what merged (--start, --retry, --cancel; --publish "npm publish" --labels full-ci)
 agentmgr runbook --ticket REL-42              # a support runbook from a release ticket (or --epic KEY, or --since 2026-10-01 -p <project>; -o file.md)
 agentmgr decide                               # what waits for your decision, with its recommendation (--do <n>, --handled, --standing, --autonomy p=level, --priority, --risk)
 agentmgr os                                   # this computer and its load: processor, memory, disks, what each open session takes (--json)
@@ -1062,6 +1064,21 @@ What you approved is what merges:
 - **Not every check passed.** Sometimes GitHub would merge a pull request even though not every check passed: a check that isn't required failed or is still running. Nothing merges it by itself, whether that's the train, autopilot or Merge on the Eval. The train waits up to 30 minutes, then hands it to you; you can still merge it yourself.
 
 From a terminal: `agentmgr land` lists them, `agentmgr land update|fix|merge <agent>` (`--auto` for auto-merge). With `agentmgr changes`, `comment`, `commit` and `pr` you can review and open the pull request too. Plugins can refuse a merge (`agent.merge`).
+
+### Releases: from what merged to the registry
+
+Plan → **Releases** has a row per project. **Plan a release** (or `agentmgr release <project> --plan`) reads what was merged into the default branch since the last version tag: the pull requests from their merge and squash commits, and the other commits. A model drafts the notes, one bullet per change a user would notice, and says how big a step it is: major when something users rely on changes, minor when anything is new, else patch. The version follows from the last tag or the version in the project's files, whichever is later. Change the version or the notes, or pick the step yourself (`--bump minor`, `--version 2.0.0`).
+
+**Start** (`--start`) is your approval for the rest, done by the app with git and gh, never by an agent:
+
+1. **The release pull request.** In a worktree of its own (your folders and branches are not touched), the version is set in `package.json` and its lock, `Cargo.toml` or `pyproject.toml`, and the notes go on top of `CHANGELOG.md`. It is committed on `release-<version>`, pushed and opened with your labels (e.g. one that turns on the full CI).
+2. **Its checks.** Only the latest run of each check counts, so one cancelled because a newer run started (a label added) is no failure. A failed or cancelled run is run again, twice at most. Still failing, or a conflict with the branch: it waits for you, in Today, and **Retry** carries on.
+3. **Merged**, with your merge method, and the branch deleted.
+4. **Tagged** on the merge commit (`v<version>`), the tag pushed, and a GitHub release made with the notes.
+5. **Published** with your command, at the tag (`agentmgr release <project> --publish "npm publish"`). With none set, it stops at the GitHub release.
+6. **On the registry.** For an npm package, the registry is read until the new version is the latest. While npm waits for your second factor, Today says so.
+
+**Cancel** before the merge closes the pull request; after it, nothing is undone. Nothing goes on by itself while on hold. Settings per project, in the row or the CLI: the publish command, labels, merge method (`merge` by default), tag prefix (`v`) and changelog file. Agents can read releases but not plan, start or change one (`/api/releases` refuses their calls).
 
 ### Stacks: a big change as small pull requests
 

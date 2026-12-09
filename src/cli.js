@@ -1719,6 +1719,57 @@ export async function main(argv) {
     });
 
   program
+    .command('release [project]')
+    .description("A project's next version: notes drafted from what merged since the last release, then on your approval the release pull request, its checks, merge, tag, GitHub release and publish")
+    .option('--plan', 'draft the notes and the version from what merged since the last release')
+    .option('--bump <step>', 'with --plan: major, minor or patch (default: from the notes)')
+    .option('--version <x.y.z>', 'the version (with --plan, or to change a planned one)')
+    .option('--notes <file>', 'the notes from a file, for a planned release')
+    .option('--start', 'your approval: open the pull request, merge when the checks pass, tag, release and publish')
+    .option('--retry', 'run the step that failed, or the checks, again')
+    .option('--cancel', 'stop; before the merge, its pull request is closed')
+    .option('--publish <command>', 'set the publish command, e.g. "npm publish" ("" for none)')
+    .option('--labels <list>', 'set the labels on the release pull request, comma separated (e.g. full-ci)')
+    .option('--merge-method <m>', 'set how it is merged: merge, squash or rebase')
+    .option('--json', 'as JSON')
+    .action(async (project, opts) => {
+      await daemon();
+      if (!project) {
+        const v = await api('GET', '/releases');
+        if (opts.json) return console.log(JSON.stringify(v, null, 2));
+        for (const p of v.projects) console.log(`${bold(p.name)}  ${p.release ? `${p.release.version} ${p.release.state}` : dim(p.last ? `last ${p.last.version}` : 'no release here yet')}`);
+        return;
+      }
+      const at = `/releases/${encodeURIComponent(project)}`;
+      const set = {};
+      if (opts.publish !== undefined) set.publish = opts.publish;
+      if (opts.labels !== undefined) set.labels = opts.labels;
+      if (opts.mergeMethod !== undefined) set.mergeMethod = opts.mergeMethod;
+      let v = Object.keys(set).length ? await api('PUT', `${at}/settings`, set) : null;
+      if (opts.plan) {
+        process.stderr.write(dim('Reading what merged and drafting the notes…\n'));
+        v = await api('POST', `${at}/plan`, { bump: opts.bump, version: opts.version });
+      } else if (opts.version || opts.notes) v = await api('PUT', at, { version: opts.version, notes: opts.notes ? fs.readFileSync(opts.notes, 'utf8') : undefined });
+      if (opts.start) v = await api('POST', `${at}/start`);
+      else if (opts.retry) v = await api('POST', `${at}/retry`);
+      else if (opts.cancel) v = await api('DELETE', at);
+      v ??= await api('GET', at);
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      const r = v.release;
+      const s = v.settings;
+      console.log(`${bold(v.name)}  ${dim(`publish: ${s.publish || 'none'} · merge: ${s.mergeMethod}${s.labels.length ? ` · labels: ${s.labels.join(', ')}` : ''}`)}`);
+      if (!r) return console.log(dim(v.last ? `Last release ${v.last.version}. agentmgr release ${project} --plan` : `No release under way. agentmgr release ${project} --plan`));
+      const color = r.state === 'done' ? green : ['failed', 'waiting'].includes(r.state) ? red : yellow;
+      console.log(`${bold(r.version)} ${color(r.state)}${r.prev ? dim(` after ${r.prev}`) : ''}${r.pr ? `  ${r.pr.url}` : ''}${r.releaseUrl ? `  ${r.releaseUrl}` : ''}`);
+      if (r.error) console.log(red(`  ${r.error}`));
+      if (r.state === 'planned') {
+        console.log(`\n${r.notes}\n`);
+        console.log(dim(`Change it with --version or --notes <file>; start with: agentmgr release ${project} --start`));
+      }
+      for (const l of (r.log ?? []).slice(-8)) console.log(dim(`  ${l.at.slice(11, 16)} ${l.text}`));
+    });
+
+  program
     .command('runbook [id]')
     .description('Runbooks for the support team, written from a release ticket, an epic, or the code changes of a time frame')
     .option('--ticket <key>', 'from a release ticket: it, what it links to, its sub-tasks and its fix versions')

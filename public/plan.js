@@ -1,4 +1,6 @@
 // Plan: looking ahead, in three tabs.
+//   Releases   a project's next version: notes drafted from what merged, then on your approval
+//              the pull request, checks, merge, tag, GitHub release and publish
 //   Dates      a project's commitments (code complete, release candidate, GA): how far each is,
 //              whether it is at risk, what is still open for it, and the reminders planned
 //   Decisions  what was decided on each project and why, gathered from plan reviews, your answers
@@ -12,9 +14,11 @@
 
 import { expandButton, expandable } from './expand.js';
 import { initRunbooks } from './runbooks.js';
+import { initReleases } from './releases.js';
 
 const TABS = [
   ['dates', 'Dates'],
+  ['releases', 'Releases'],
   ['decisions', 'Decisions'],
   ['debt', 'Debt'],
   ['feedback', 'Feedback'],
@@ -41,6 +45,7 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
   async function load({ quiet = false } = {}) {
     const t = tab;
     if (t === 'runbooks') return runbooks.load();
+    if (t === 'releases') return releases.load();
     try {
       data[t] = await api('GET', route());
     } catch (e) {
@@ -63,6 +68,16 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
   const runbooks = initRunbooks({ api, esc, ago, toast, projects, md, redraw: (force) => {
       // News from the daemon doesn't take what you are typing; your own click always draws.
       if (tab !== 'runbooks' || !dialog.open || (!force && typing())) return;
+      const top = body.querySelector('.plan-scroll')?.scrollTop ?? 0;
+      draw();
+      const sc = body.querySelector('.plan-scroll');
+      if (sc) sc.scrollTop = top;
+    },
+  });
+
+  // Releases: a project's next version, planned and then seen through on your approval (releases.js).
+  const releases = initReleases({ api, esc, ago, toast, redraw: (force) => {
+      if (tab !== 'releases' || !dialog.open || (!force && typing())) return;
       const top = body.querySelector('.plan-scroll')?.scrollTop ?? 0;
       draw();
       const sc = body.querySelector('.plan-scroll');
@@ -276,7 +291,7 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
         ${expandButton(dialog)}
         <button class="small head-close" data-plan="close" title="Close (Esc)">Close</button>
       </div>
-      <div class="issues-scroll plan-scroll">${tab === 'dates' ? datesHtml() : tab === 'decisions' ? decisionsHtml() : tab === 'runbooks' ? runbooks.html() : tab === 'feedback' ? feedbackHtml() : tab === 'trend' ? trendHtml() : debtHtml()}</div>`;
+      <div class="issues-scroll plan-scroll">${tab === 'dates' ? datesHtml() : tab === 'decisions' ? decisionsHtml() : tab === 'runbooks' ? runbooks.html() : tab === 'releases' ? releases.html() : tab === 'feedback' ? feedbackHtml() : tab === 'trend' ? trendHtml() : debtHtml()}</div>`;
   }
   // A change from the daemon doesn't take what you are typing: it is drawn when you are done.
   function render() {
@@ -313,6 +328,7 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
 
   body.addEventListener('submit', (e) => {
     if (tab === 'runbooks' && runbooks.submit(e)) return;
+    if (tab === 'releases' && releases.submit(e)) return;
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
     if (e.target.matches('[data-plan-dates]')) {
@@ -367,6 +383,7 @@ export function initPlan({ api, $, esc, ago, toast, projects = () => [], openTab
     const t = e.target.closest('[data-plan-tab]');
     if (t) return show(t.dataset.planTab);
     if (tab === 'runbooks' && runbooks.click(e)) return;
+    if (tab === 'releases' && releases.click(e)) return;
     const ds = (name) => e.target.closest(`[data-plan-${name}]`)?.dataset;
     const split = (v) => v.split('|');
     if (ds('task')) {
