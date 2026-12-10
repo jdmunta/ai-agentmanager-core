@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.124.0 (2026-12-10)
+
+- **Only the tests a change touches.** A test file counts when it reaches a changed file through imports (JavaScript and TypeScript, Python, Go), names its path, or is named after it. The test command (npm, pnpm, yarn or bun test through the package's script, `node --test`, Jest, Vitest, Mocha, pytest, `go test`) is narrowed to those files. Everything runs when the change reaches everything (manifests, lock files, config, CI) or no test is seen reaching it, and docs alone run nothing. A runner of a project's own takes `"testPick": { "commands": { "<project>": "… {files}" } }`.
+  - **Review rounds:** the fix message gives the agent the narrowed command while it fixes, and asks for the whole suite once before it says it's done.
+  - **Night watch:** a merged change's recorded test command runs only the tests that reach its files.
+  - **Flaky-test hunts:** the whole suite runs once, then the repeat runs are only the tests the fix changed.
+  - **By hand:** `agentmgr tests-for` shows them, and `--run` runs them.
+- **Checks as video.** `agentmgr look --video` records the page loading and each step as a WebM, made by Chrome itself. It plays in Proof, is linked from the pull request comment, and is kept from cloud runs.
+- **Checks with a feature flag on, then off.** `agentmgr look --flag beta` takes the same look twice, forcing the flag on and then off: in the address, a cookie, localStorage or a request header (`--flag-via`). The two are shown side by side, with what differs between them.
+- **Agents and you.** A weekly report of the pull requests merged by agents, by you with an AI assistant and by you by hand, with others' you reviewed and how long each kind took to merge. It's at the foot of Value, or `agentmgr productivity`, and has no money figures.
+- **Snippets.** Text you keep adding to requests (where to deploy, where the code lives, how to add an AI assistant) is saved once and added to the end of new agents' requests under its name. Tick snippets in New agents, or set one to go in by itself for every agent you start or for some projects. From the command line: `agentmgr snippets`, and `agentmgr add … --with <name>`.
+
 ## 1.123.0 (2026-12-09)
 
 - **Big tasks across several repositories.** One big task can now span up to 5 repositories, such as a library and the app that uses it, with each task changing one of them. Each repository gets its own shared branch, check, integrator and pull request, and the pull requests link to each other; add them with `--also lib="npm test"` or **More repositories** in the dialog.
