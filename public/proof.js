@@ -44,7 +44,7 @@ export function proofRows(a, esc) {
   // Its pages, looked at in a real browser (look.js): screenshots the app took.
   const lk = a.looks;
   const looked = lk
-    ? `<p class="proof-row"><b>In a browser</b> <span class="hint">${lk.count} screenshot${lk.count === 1 ? '' : 's'} of ${lk.pages} page${lk.pages === 1 ? '' : 's'}${lk.pairs ? `, ${lk.pairs} before and after` : ''}</span> <span class="tag ${lk.errors ? 'proof-bad' : 'proof-ok'}" title="The latest screenshot of each page: console errors, failed requests or a step that failed">${lk.errors ? `${lk.errors} with errors` : 'no errors'}</span>${doc?.entries || b ? '' : ' <button class="small" data-act="proof-open">Open</button>'}</p>`
+    ? `<p class="proof-row"><b>In a browser</b> <span class="hint">${lk.count} screenshot${lk.count === 1 ? '' : 's'} of ${lk.pages} page${lk.pages === 1 ? '' : 's'}${lk.pairs ? `, ${lk.pairs} before and after` : ''}${lk.videos ? `, ${lk.videos} as video` : ''}${lk.flags?.length ? `, ${esc(lk.flags.join(', '))} on and off` : ''}</span> <span class="tag ${lk.errors ? 'proof-bad' : 'proof-ok'}" title="The latest screenshot of each page: console errors, failed requests or a step that failed">${lk.errors ? `${lk.errors} with errors` : 'no errors'}</span>${doc?.entries || b ? '' : ' <button class="small" data-act="proof-open">Open</button>'}</p>`
     : '';
   return notDone + riskRows(a, esc, finished) + proof + looked + tested;
 }
@@ -73,21 +73,25 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   function looksHtml() {
     const v = looks;
     if (!v?.list.length) return '';
+    // A page's shots: before and after, or with a feature flag forced on and off.
     const pages = new Map();
     for (const l of v.list) {
-      const k = l.label || l.url;
-      pages.set(k, { ...(pages.get(k) ?? {}), [l.before ? 'before' : 'after']: l });
+      const k = l.flag ? String(l.label || l.url).replace(` · ${l.flag.name} ${l.flag.state}`, '') : l.label || l.url;
+      pages.set(k, { ...(pages.get(k) ?? {}), [l.flag ? `flag_${l.flag.state}` : l.before ? 'before' : 'after']: l });
     }
-    const img = (l, word) => `<figure><a href="/api/agents/${esc(id)}/looks/${esc(l.file)}" target="_blank" rel="noopener"><img src="/api/agents/${esc(id)}/looks/${esc(l.file)}" alt="${esc(word)}: ${esc(l.title || l.url)}" loading="lazy"></a><figcaption>${esc(word)} · ${esc(ago(l.at))}${l.phone ? ' · phone' : ''}${l.cloud ? ' · in the cloud' : ''}</figcaption></figure>`;
-    const page = ([label, { before, after }]) => {
-      const last = after ?? before;
-      const bad = last.errors.length || last.failed.length || last.stepError || (last.status ?? 200) >= 400;
+    const src = (f) => `/api/agents/${esc(id)}/looks/${esc(f)}`;
+    const img = (l, word) => `<figure>${l.video ? `<video src="${src(l.video)}" poster="${src(l.file)}" controls muted playsinline preload="none" aria-label="${esc(word)}: a video of ${esc(l.title || l.url)}"></video>` : `<a href="${src(l.file)}" target="_blank" rel="noopener"><img src="${src(l.file)}" alt="${esc(word)}: ${esc(l.title || l.url)}" loading="lazy"></a>`}<figcaption>${esc(word)} · ${esc(ago(l.at))}${l.phone ? ' · phone' : ''}${l.cloud ? ' · in the cloud' : ''}${l.video ? ` · <a href="${src(l.video)}" target="_blank" rel="noopener">video</a>` : ''}</figcaption></figure>`;
+    const problems = (l) => [...l.errors.map((e) => `[${e.type}] ${e.text}`), ...l.failed.map((f) => `${f.status} ${f.url}`), ...(l.stepError ? [l.stepError] : [])];
+    const page = ([label, { before, after, flag_on: on, flag_off: off }]) => {
+      const shots = [before && [before, 'Before'], after && [after, before ? 'After' : 'Now'], on && [on, `${on.flag.name} on`], off && [off, `${off.flag.name} off`]].filter(Boolean);
+      const last = after ?? on ?? off ?? before;
+      // What it shows now: the latest (not a before that the change fixed), and both sides of a flag.
+      const now = shots.filter(([l]) => l !== before || !after);
+      const bad = now.some(([l]) => problems(l).length || (l.status ?? 200) >= 400);
       return `<li>
-        <div class="proof-title">${esc(label)} <span class="tag ${bad ? 'proof-bad' : 'proof-ok'}">${bad ? 'Errors' : 'No errors'}</span> <span class="hint">${esc(last.title || '')} · ${esc(last.device ? `${last.device === 'ios' ? 'iOS Simulator' : 'Android'}${last.asked ? ` · ${last.asked}` : ''}` : (() => { try { return new URL(last.url).pathname; } catch { return last.url; } })())}${last.status ? ` · HTTP ${last.status}` : ''}</span></div>
-        <div class="look-pair">${before ? img(before, 'Before') : ''}${after ? img(after, before ? 'After' : 'Now') : ''}</div>
-        ${last.stepError ? `<p class="hint proof-warn">${esc(last.stepError)}</p>` : ''}
-        ${last.errors.length ? `<pre class="proof-out bad">${esc(last.errors.map((e) => `[${e.type}] ${e.text}`).join('\n'))}</pre>` : ''}
-        ${last.failed.length ? `<pre class="proof-out bad">${esc(last.failed.map((f) => `${f.status} ${f.url}`).join('\n'))}</pre>` : ''}
+        <div class="proof-title">${esc(label)} <span class="tag ${bad ? 'proof-bad' : 'proof-ok'}">${bad ? 'Errors' : 'No errors'}</span> <span class="hint">${esc(last.title || '')} · ${esc(last.device ? `${last.device === 'ios' ? 'iOS Simulator' : 'Android'}${last.asked ? ` · ${last.asked}` : ''}` : (() => { try { return new URL(last.url).pathname; } catch { return last.url; } })())}${last.status ? ` · HTTP ${last.status}` : ''}${on || off ? ` · flag forced by ${esc((on ?? off).flag.via)}` : ''}</span></div>
+        <div class="look-pair">${shots.map(([l, word]) => img(l, word)).join('')}</div>
+        ${now.map(([l, word]) => (problems(l).length ? `<pre class="proof-out bad">${now.length > 1 ? `${esc(word)}:\n` : ''}${esc(problems(l).join('\n'))}</pre>` : '')).join('')}
       </li>`;
     };
     return `<h3 class="breaks-head look-head">In a browser</h3>

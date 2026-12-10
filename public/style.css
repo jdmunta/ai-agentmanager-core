@@ -2218,6 +2218,8 @@ table.os-table .num { text-align: right; font-variant-numeric: tabular-nums; whi
 table.value-items td.mine { color: var(--accent); font-weight: 600; }
 table.value-items tr.excluded td { opacity: 0.5; text-decoration: line-through; }
 table.value-items tr.excluded td:last-child { text-decoration: none; opacity: 1; }
+.value-sub { font-size: 14px; margin: 16px 0 4px; }
+table.value-prod td:not(:first-child), table.value-prod th:not(:first-child) { text-align: right; }
 table.value-items tr.value-edit td { background: var(--panel-2); }
 .value-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
 .value-fields input::placeholder { color: var(--muted); opacity: 0.8; }
@@ -2634,7 +2636,7 @@ body.held .toast { bottom: 76px; }
 /* In a browser (Proof): each page's before and after, side by side; one under the other on a phone. */
 .look-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin: 6px 0; }
 .look-pair figure { margin: 0; min-width: 0; }
-.look-pair img { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; display: block; background: #fff; }
+.look-pair img, .look-pair video { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; display: block; background: #fff; }
 .look-pair figcaption { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 /* Secrets (vault.js): the list and the add row; the value box in an agent's ask. */
@@ -2842,3 +2844,12 @@ body.held .toast { bottom: 76px; }
 .ops-urls { margin: 10px 0; }
 .ops-urls textarea { width: 100%; box-sizing: border-box; font: 12.5px/1.4 ui-monospace, monospace; }
 .ops-health { list-style: none; padding: 0; margin: 4px 0; font-size: 12.5px; }
+
+/* Snippets in New agent: saved text ticked onto each request */
+.snippet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 8px; font-size: 13px; }
+.snippet-row > span:first-child { color: var(--muted); }
+.snippet-chip { margin: 0; }
+#snippets-dialog { max-width: 640px; width: calc(100vw - 32px); }
+.snippet-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; }
+.snippet-list li { border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.snippet-text { white-space: pre-wrap; font-size: 12px; color: var(--muted); max-height: 6em; overflow: auto; margin: 4px 0; overflow-wrap: anywhere; }

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { ensureHome, HOST, loadConfig, paths, PORT, saveConfig } from './config.js';
+import { ensureHome, expandHome, HOST, loadConfig, paths, PORT, saveConfig } from './config.js';
 import { AgentManager, MACHINE, NO_REPO, projectOf, repoCacheDir, shellNumber } from './manager.js';
 import { Backlog } from './backlog.js';
 import { Races } from './races.js';
@@ -68,6 +68,7 @@ import { Quality } from './quality.js';
 import { recordMarkdown } from './record.js';
 import { Weekly } from './weekly.js';
 import { SelfReview } from './selfreview.js';
+import { Productivity } from './productivity.js';
 import { Search } from './search.js';
 import { queueMarkdown, readQueue } from './readfirst.js';
 import { blameMarkdown } from './blame.js';
@@ -85,6 +86,7 @@ import { Standards } from './standards.js';
 import { checkRunner, sandboxStatus, patchSandbox } from './sandbox.js';
 import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
+import { forProject, Snippets } from './snippets.js';
 import { Vault } from './vault.js';
 import { Shares } from './share.js';
 import { PageNotes } from './pagenotes.js';
@@ -356,6 +358,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const autonomy = new Autonomy({ manager, store, config, review, landing, backlog });
   manager.proof = new Proof({ manager, store, run: checkRunner('proof', { config }), log: (m) => console.log(`[agentmgr] ${m}`) });
   manager.looks = new Looks({ manager, config, log: (m) => console.log(`[agentmgr] ${m}`) });
+  manager.snippets = new Snippets();
   manager.vault = new Vault({ log: (m) => console.log(`[agentmgr] ${m}`) });
   // Notes left on an agent's shared page (pagenotes.js): they wait in the inbox until you send or dismiss them.
   const pageNotes = new PageNotes({ manager, log: (m) => console.log(`[agentmgr] ${m}`) });
@@ -549,6 +552,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const weekly = new Weekly({ manager, store, worklog, value, quality, who: me, config });
   // A self review for a year, a half or a quarter (selfreview.js): your commits in every repository,
   // GitHub, the app's record and other computers' exported facts, in a review form's sections. A draft.
+  const productivity = new Productivity({ store });
   const selfReview = new SelfReview({ manager, store, worklog, quality, config, who: me, gitEmail: identity().then((i) => i.git?.email ?? null, () => null), log: (m) => console.log(`[agentmgr] ${m}`) });
   // Search every agent's work (search.js): transcripts are read once, a minute after starting, so the first search is quick.
   const search = new Search({ agents: () => store.list() });
@@ -984,7 +988,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
         for (const a of created) manager.patch(a.id, { guess });
         created = created.map((a) => manager.view(store.get(a.id) ?? a));
       }
-      if (!extra.startedBy) repeats.record(created.map((a) => ({ text: a.intent, projectKey: projectOf(store.get(a.id) ?? a).key })));
+      // Your words only, not the snippets added to them (they would make every ask look alike).
+      if (!extra.startedBy) repeats.record(created.map((a, i) => ({ text: list[i] ?? a.intent, projectKey: projectOf(store.get(a.id) ?? a).key })));
       if (extra.startedBy) {
         for (const a of created) notifier.send('assistant', a, `was started by the assistant: ${a.intent.replace(/\s+/g, ' ').slice(0, 160)}`);
       }
@@ -1141,8 +1146,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const by = req.headers['x-agentmgr-agent'];
     const a = manager.mustGet(req.params.id);
     if (by && by !== a.id) throw fail(403, "An agent looks at its own pages, not another agent's");
-    const { url, steps, label, before, phone, full, device } = req.body ?? {};
-    return manager.looks.look(a.id, { url, steps, label, before, phone, full, device });
+    const { url, steps, label, before, phone, full, device, video, flag, flagVia } = req.body ?? {};
+    return manager.looks.look(a.id, { url, steps, label, before, phone, full, device, video, flag, flagVia });
   }));
   api.get('/agents/:id/looks', wrap((req) => {
     const a = manager.mustGet(req.params.id);
@@ -1150,7 +1155,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.get('/agents/:id/looks/:file', (req, res) => {
     try {
-      res.type('image/png').sendFile(manager.looks.file(manager.mustGet(req.params.id).id, req.params.file));
+      res.type(req.params.file.endsWith('.webm') ? 'video/webm' : 'image/png').sendFile(manager.looks.file(manager.mustGet(req.params.id).id, req.params.file));
     } catch (e) {
       res.status(e.status ?? 500).json({ error: e.message });
     }
@@ -1221,7 +1226,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/cloud/update/:project', wrap((req) => (yoursOnly(req, 'Updating the cloud workflow'), cloud.update(req.params.project))));
   api.get('/cloud/runs/:id/looks/:file', (req, res) => {
     try {
-      res.type('image/png').sendFile(cloud.lookFile(req.params.id, req.params.file));
+      res.type(req.params.file.endsWith('.webm') ? 'video/webm' : 'image/png').sendFile(cloud.lookFile(req.params.id, req.params.file));
     } catch (e) {
       res.status(e.status ?? 500).json({ error: e.message });
     }
@@ -1278,6 +1283,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/autonomy/ack', wrap((req) => (yourLevel(req), autonomy.ack(req.params.id, String(req.body?.entry ?? '')))));
   api.post('/agents/:id/autonomy/correct', wrap((req) => (yourLevel(req), autonomy.correct(req.params.id, String(req.body?.entry ?? ''), req.body?.text))));
   // Ground rules: the person's own rules for every session (groundrules.js). Agents can read them, not change them.
+  // Snippets (snippets.js): saved text added to new agents' requests. With ?project, ?repo or ?dir,
+  // each says whether it goes in by itself for that project (New agent ticks those).
+  api.get('/snippets', wrap((req) => {
+    const { project, repo, dir } = req.query;
+    const entry = project ? manager.resolveProject(project) : null;
+    const info = entry ? { key: entry.key, name: entry.name, shortcut: entry.shortcut } : project || repo || dir ? manager.projectInfo({ kind: 'task', project: project || null, repo: repo || null, requestedDir: dir ? expandHome(String(dir)) : null }) : null;
+    return { list: manager.snippets.list().map((x) => ({ ...x, on: info ? forProject(x, info) : x.when === 'always' })), project: info?.name ?? null };
+  }));
+  const yoursSnippets = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Snippets are set by the person, not by an agent');
+  };
+  api.post('/snippets', wrap((req) => (yoursSnippets(req), manager.snippets.save(req.body ?? {}))));
+  api.put('/snippets/:id', wrap((req) => (yoursSnippets(req), manager.snippets.save(req.body ?? {}, req.params.id))));
+  api.delete('/snippets/:id', wrap((req) => (yoursSnippets(req), manager.snippets.remove(req.params.id))));
   api.get('/ground-rules', wrap(() => manager.groundRules.view()));
   api.put('/ground-rules', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Ground rules are set by the person, not by an agent');
@@ -2473,6 +2492,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return news.view();
   }));
   api.post('/news/seen', wrap(() => news.seen()));
+  // Agents and you (productivity.js): merged work by the agents, and by you with an AI assistant or by hand.
+  api.get('/productivity', wrap((req) => productivity.view({ weeks: req.query.weeks, refresh: req.query.refresh === '1' })));
   api.get('/value/report', wrap((req) => value.report(String(req.query.kind ?? 'week'), { current: req.query.current === '1' })));
   api.post('/value/report', wrap((req) => value.sendReport(String(req.body?.kind ?? 'week'), { current: req.body?.current === true })));
   api.get('/value/value.csv', (req, res) => {

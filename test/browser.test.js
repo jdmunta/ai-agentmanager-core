@@ -1808,6 +1808,14 @@ test('Value: the pull requests merged next to the value, by day, week, month, qu
   assert.equal(await js(`document.querySelector('#value-body .value-bar.on .lbl').textContent`), String(new Date().getFullYear()));
   await js(`document.querySelector('#value-body [data-value-period="week"]').click()`);
   await until(`document.querySelector('#value-body [data-value-period="week"].active')`, 'back to weeks');
+  // Agents and you: asked for, eight weeks, saying why yours aren't counted (GitHub is off here). No money in it.
+  await js(`document.querySelector('#value-body [data-value="prod"]').click()`);
+  await until(`document.querySelectorAll('#value-body table.value-prod tbody tr').length === 8`, 'Agents and you, eight weeks');
+  const prod = await js(`document.querySelector('#value-body table.value-prod').closest('#value-body').textContent.replace(/\\s+/g, ' ')`);
+  assert.match(prod, /Agents and you 0 merged in 8 weeks: 0 by agents here, 0 by you with an AI assistant[^.]*, 0 by hand\./);
+  assert.match(prod, /Your own pull requests aren't counted: GitHub is off here \(AGENTMGR_NO_GH\)/);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#value-body table.value-prod th')].map((th) => th.textContent)`), ['Week', 'Agents', 'No PR', 'You with AI', 'By hand', "Agents' share", 'You reviewed']);
+  assert.doesNotMatch(await js(`document.querySelector('#value-body table.value-prod').textContent`), /\$/);
   await js(`document.querySelector('#value-dialog').close()`);
 });
 
@@ -2440,6 +2448,16 @@ test('Without you and ground rules: the level on a new agent and on one that run
       assert.ok(await js(`[...${pd}.querySelectorAll('.look-pair img')].every((i) => i.getBoundingClientRect().right <= 390)`), 'the screenshots fit a phone');
       await width(1600);
       await js(`${pd}.querySelector('[data-proof="close"]').click()`);
+      // With a flag forced on, then off, recorded as video: side by side, each playable.
+      const flagged = await api('POST', `/agents/${a.id}/look`, { url, label: 'cart', flag: 'new-cart', video: true });
+      assert.deepEqual([flagged.passes.map((x) => x.flag.state), flagged.passes.map((x) => /\.webm$/.test(x.video ?? '')), flagged.differs], [['on', 'off'], [true, true], []]);
+      await until(`/In a browser 4 screenshots of 1 page, 1 before and after, 2 as video, new-cart on and off/.test(document.querySelector('.results')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'videos and the flag beside the results');
+      await js(`document.querySelector('.results [data-act="proof-open"]').click()`);
+      await until(`${pd}.open && ${pd}.querySelectorAll('.look-pair video').length === 2`, 'the flag pair, as videos');
+      assert.match(await js(`${pd}.querySelector('.look-list > li').textContent.replace(/\\s+/g, ' ')`), /cart No errors .*flag forced by query ?Before · .* ?After · .* ?new-cart on · .* · video ?new-cart off · /, 'one page: its before and after, and the flag on and off');
+      const res = await fetch(`${base}${await js(`${pd}.querySelector('.look-pair video').getAttribute('src')`)}`, { headers: { 'x-agentmgr': '1' } });
+      assert.deepEqual([res.status, res.headers.get('content-type'), Buffer.from(await res.arrayBuffer()).subarray(0, 4).toString('hex')], [200, 'video/webm', '1a45dfa3']);
+      await js(`${pd}.querySelector('[data-proof="close"]').click()`);
     } finally {
       page.close();
     }
@@ -2542,6 +2560,38 @@ test('Drop to start: a ticket, requirements and a design dropped on the page ope
   assert.match(await js(`document.querySelector('#new-dialog button[type=submit]').textContent`), /^Create 2 agents$/);
   await js(`(() => { ${form}.intents.value = ''; document.querySelector('#new-dialog').close(); })()`);
   assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Snippets in New agents: saved text ticked onto each request, those for every agent already ticked; added and changed in Manage', { skip }, async () => {
+  const dir = path.join(home, 'snip-folder');
+  fs.mkdirSync(dir, { recursive: true });
+  const form = `document.querySelector('#new-form')`;
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`/Save it as a snippet/.test(document.querySelector('#new-snippets').textContent)`, 'none yet: an offer to save one');
+  // Added in Manage: a name, its text, and when it goes in by itself.
+  await js(`document.querySelector('#new-snippets [data-snip="manage"]').click()`);
+  const box = `document.querySelector('#snippets-dialog')`;
+  await until(`${box}.open && ${box}.querySelector('input[name="snippetName"]')`, 'the editor, on a new one');
+  await js(`(() => { const f = ${box}.querySelector('form'); f.snippetName.value = 'Code home'; f.text.value = 'Keep the code in github.com/acme.'; f.when.value = 'always'; f.when.dispatchEvent(new Event('change', { bubbles: true })); f.requestSubmit(); })()`);
+  await until(`${box}.querySelectorAll('.snippet-list li').length === 1`, 'saved, in the list');
+  await js(`${box}.querySelector('[data-snip="new"]').click()`);
+  await js(`(() => { const f = ${box}.querySelector('form'); f.snippetName.value = 'Deploy'; f.text.value = 'Deploy to Railway.'; f.requestSubmit(); })()`);
+  await until(`${box}.querySelectorAll('.snippet-list li').length === 2`, 'two');
+  assert.deepEqual(await js(`[...${box}.querySelectorAll('.snippet-list li')].map((li) => [li.querySelector('b').textContent, li.querySelector('.hint').textContent, li.querySelector('.snippet-text').textContent])`), [['Code home', 'every new agent', 'Keep the code in github.com/acme.'], ['Deploy', 'when ticked', 'Deploy to Railway.']]);
+  await width(390);
+  assert.ok(await js(`${box}.getBoundingClientRect().right <= 390`), 'the editor fits a phone');
+  await width(1600);
+  await js(`${box}.querySelector('[data-snip="close"]').click()`);
+  // In the form: every agent's ticked, the other not; ticked as you like, it goes on the request.
+  await until(`document.querySelectorAll('#new-snippets input[data-snippet]').length === 2`, 'two ticks in the form');
+  assert.deepEqual(await js(`[...document.querySelectorAll('#new-snippets label')].map((l) => [l.textContent.trim(), l.querySelector('input').checked])`), [['Code home', true], ['Deploy', false]]);
+  await js(`(() => { ${form}.intents.value = 'Add a status page'; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.start.checked = false; document.querySelectorAll('#new-snippets input[data-snippet]')[1].click(); })()`);
+  await js(`${form}.requestSubmit()`);
+  await until(`!document.querySelector('#new-dialog').open`, 'created');
+  const a = (await api('GET', '/agents')).find((x) => x.intent.startsWith('Add a status page'));
+  assert.equal(a.intent, 'Add a status page\n\n## Code home\n\nKeep the code in github.com/acme.\n\n## Deploy\n\nDeploy to Railway.');
+  await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+  for (const s of (await api('GET', '/snippets')).list) await fetch(`${base}/api/snippets/${s.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
 });
 
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {

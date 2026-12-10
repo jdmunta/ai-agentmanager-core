@@ -335,7 +335,7 @@ export class Cloud {
 
   /**
    * The screenshots a run took (`agentmgr look --out` on the runner), copied from its artifact:
-   * only PNGs named as look names them, with their entries' fields checked (the runner wrote them).
+   * only PNGs (and their WebM videos) named as look names them, with their entries' fields checked (the runner wrote them).
    */
   keepLooks(id, from) {
     let list = [];
@@ -353,7 +353,11 @@ export class Cloud {
       if (!file || !/^[\w.-]+\.png$/.test(file) || !fs.existsSync(path.join(from, file))) continue;
       fs.mkdirSync(dir, { recursive: true });
       fs.copyFileSync(path.join(from, file), path.join(dir, file));
-      kept.push({ n: kept.length + 1, at: str(e.at, 40), url: str(e.url, 300), asked: str(e.asked, 300), label: str(e.label, 80), before: e.before === true, phone: e.phone === true, device: null, title: str(e.title, 200), status: typeof e.status === 'number' ? e.status : null, errors: issues(e.errors), failed: issues(e.failed), stepError: str(e.stepError, 300), steps: Number(e.steps) || 0, file, ms: Number(e.ms) || 0, cloud: id });
+      const video = str(e.video, 120);
+      const hasVideo = Boolean(video && /^[\w.-]+\.webm$/.test(video) && fs.existsSync(path.join(from, video)));
+      if (hasVideo) fs.copyFileSync(path.join(from, video), path.join(dir, video));
+      const flag = e.flag && typeof e.flag === 'object' ? { name: str(e.flag.name, 80), state: e.flag.state === 'on' ? 'on' : 'off', value: str(e.flag.value, 100), via: str(e.flag.via, 20) } : null;
+      kept.push({ n: kept.length + 1, at: str(e.at, 40), url: str(e.url, 300), asked: str(e.asked, 300), label: str(e.label, 120), before: e.before === true, ...(hasVideo ? { video } : {}), ...(flag?.name ? { flag } : {}), phone: e.phone === true, device: null, title: str(e.title, 200), status: typeof e.status === 'number' ? e.status : null, errors: issues(e.errors), failed: issues(e.failed), stepError: str(e.stepError, 300), steps: Number(e.steps) || 0, file, ms: Number(e.ms) || 0, cloud: id });
     }
     return kept;
   }
@@ -361,7 +365,7 @@ export class Cloud {
   /** A run's screenshot file here, or a 404. */
   lookFile(id, name) {
     const r = this.data.runs.find((x) => x.id === id);
-    if (!r || !/^[\w.-]+\.png$/.test(name) || !(r.looks ?? []).some((l) => l.file === name)) throw err(404, 'No such screenshot');
+    if (!r || !/^[\w.-]+\.(png|webm)$/.test(name) || !(r.looks ?? []).some((l) => l.file === name || l.video === name)) throw err(404, 'No such screenshot');
     return path.join(this.looksDir(id), name);
   }
 

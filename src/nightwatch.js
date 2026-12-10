@@ -4,12 +4,16 @@
 // main, in a checkout of its own (the agent's folder is left alone), and each is compared with
 // what was recorded. A proof that no longer holds names the commits since its merge that changed
 // the same files: where to look first. Off until you turn it on (it runs agents' commands on this
-// computer); run by hand any time. A command that changes things is never run (proof.js).
+// computer); run by hand any time. A command that changes things is never run (proof.js). A test
+// command runs only the tests that reach the files the work changed, when they can be told apart
+// (testpick.js).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as git from './git.js';
+import { testCommandOf } from './eval.js';
 import { changesThings, compareRun, parseProof, proofPath } from './proof.js';
+import { pickSettings, templateFor, testsFor } from './testpick.js';
 
 export const NIGHT_DEFAULTS = { enabled: false, hour: 3, days: 14, maxAgents: 12 };
 const MAX_COMMANDS = 6;
@@ -88,6 +92,16 @@ export class NightWatch {
     return this.running;
   }
 
+  /** Its tests only: those that reach the files the work changed, when the command can be narrowed. */
+  async narrow(command, dir, it, agent) {
+    const s = pickSettings(this.config);
+    const files = it.facts?.files ?? [];
+    if (!s.enabled || !files.length) return null;
+    const own = agent && testCommandOf(this.manager, agent) === command;
+    const r = await testsFor(dir, { changed: files, command, template: own ? templateFor(s, this.manager.projectInfo(agent)) : null });
+    return r.narrowed ? r : null;
+  }
+
   /** One merged piece of work against the latest main. */
   async watch(it) {
     const agent = this.store.get(it.agentId);
@@ -117,9 +131,10 @@ export class NightWatch {
           continue;
         }
         ran++;
-        this.log(`night watch: ${it.title ?? it.url}: ${e.command}`);
-        const r = await this.run(e.command, { cwd: dest, timeoutMs: 180_000 });
-        results.push({ title: e.title, command: e.command, code: r.code, tail: String(r.tail ?? '').split('\n').slice(-8).join('\n').slice(-800), ...compareRun(e, r) });
+        const only = await this.narrow(e.command, dest, it, agent).catch(() => null);
+        this.log(`night watch: ${it.title ?? it.url}: ${only?.command ?? e.command}`);
+        const r = await this.run(only?.command ?? e.command, { cwd: dest, timeoutMs: 180_000 });
+        results.push({ title: e.title, command: e.command, ...(only ? { ran: only.command, tests: only.tests.length, total: only.total } : {}), code: r.code, tail: String(r.tail ?? '').split('\n').slice(-8).join('\n').slice(-800), ...compareRun(e, r) });
       }
       const status = verdictOf(results);
       // Where to look first: the commits since its merge that changed the files it changed.
@@ -147,7 +162,7 @@ export function nightMarkdown(v) {
   for (const r of v.runs) {
     out.push(`## ${r.status === 'broken' ? 'No longer holds' : r.status === 'holds' ? 'Holds' : 'Not checked'}: ${r.number ? `#${r.number} ` : ''}${r.title ?? r.url}`, '');
     if (r.why) out.push(r.why, '');
-    for (const x of r.results ?? []) out.push(`- ${x.status === 'differs' ? 'Differs' : x.status === 'same' ? 'Same' : 'Skipped'}: ${x.title} \`${x.command}\`${x.status === 'differs' ? ` (exit ${x.code})` : ''}`);
+    for (const x of r.results ?? []) out.push(`- ${x.status === 'differs' ? 'Differs' : x.status === 'same' ? 'Same' : 'Skipped'}: ${x.title} \`${x.command}\`${x.ran ? ` (only the ${x.tests} of ${x.total} test files that reach its files)` : ''}${x.status === 'differs' ? ` (exit ${x.code})` : ''}`);
     if (r.suspects?.length) out.push('', 'Changed the same files since it merged:', ...r.suspects.map((s) => `- ${s.sha} ${s.subject}`));
     out.push('');
   }

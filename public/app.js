@@ -11,6 +11,7 @@ import { initDictate } from '/dictate.js';
 import { initReady } from '/ready.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
+import { initSnippets } from '/snippets.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
 import { openCopy, pasteInto } from '/termclip.js';
@@ -5038,6 +5039,7 @@ $('#recent-bar').addEventListener('click', (e) => {
 
 const dialog = $('#new-dialog');
 const newFiles = attachBox({ slot: $('#new-attach'), form: $('#new-form'), paste: $('#new-form').intents, esc, toast });
+const newSnippets = initSnippets({ api, $, esc, toast });
 function renderProjectOptions() {
   $('#project-options').innerHTML = projectsState
     .map((p) => `<option value="${esc(p.shortcut)}">${esc(p.name)}${p.repo ? ` · ${esc(p.repo)}` : p.dir ? ` · ${esc(p.dir)}` : ''}</option>`)
@@ -5057,6 +5059,7 @@ function openNewDialog(mode = 'now') {
   restoreIntentSplit();
   loadIsolation();
   syncWhen();
+  newSnippets.open();
   dialog.showModal();
   dialog.querySelector('textarea').focus();
 }
@@ -5067,6 +5070,8 @@ function syncWhen() {
   dialog.querySelector('.team-only').hidden = when !== 'team';
   // A race or a team always works on the whole text.
   dialog.querySelector('.intent-split').hidden = when === 'race' || when === 'team';
+  // Snippets go on agents' requests, not a race's or a team's.
+  $('#new-snippets').hidden = when === 'race' || when === 'team';
   syncIntentPlaceholder();
   syncIntentCount();
 }
@@ -5280,6 +5285,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       start: Boolean(f.get('start')),
       skills: f.get('skills') || undefined,
       mcp: f.get('mcp') || undefined,
+      snippets: newSnippets.chosen(),
       guess: f.get('guessFinish') || f.get('guessHours') || f.get('guessReview') ? { finish: f.get('guessFinish') || undefined, hours: f.get('guessHours') || undefined, review: f.get('guessReview') || undefined } : undefined,
       ...containerChoice(e.target),
     });

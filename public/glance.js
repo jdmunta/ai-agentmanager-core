@@ -169,7 +169,7 @@ export function nightHtml(v, esc, ago) {
     ${v.runs.length ? `<ul class="gl-list">${v.runs.map((r) => `<li class="gl-item ${r.status === 'broken' ? 'gl-fix' : r.status === 'holds' ? 'gl-working' : ''}"${r.agentId ? ` data-gl-agent="${esc(r.agentId)}" tabindex="0"` : ''}>
         <div class="gl-head"><b>${st[r.status] ?? esc(r.status)}</b> <span class="hint">${r.number ? `#${r.number} ` : ''}${esc(r.title ?? r.url)}</span></div>
         ${r.why ? `<div class="gl-why hint">${esc(r.why)}</div>` : ''}
-        ${(r.results ?? []).filter((x) => x.status === 'differs').map((x) => `<div class="gl-why">${esc(x.title)} <code>${esc(x.command)}</code> exit ${x.code}</div>`).join('')}
+        ${(r.results ?? []).filter((x) => x.status === 'differs').map((x) => `<div class="gl-why">${esc(x.title)} <code>${esc(x.command)}</code>${x.ran ? ` (its ${x.tests} of ${x.total} test files)` : ''} exit ${x.code}</div>`).join('')}
         ${r.suspects?.length ? `<div class="gl-more hint">Changed the same files since: ${r.suspects.slice(0, 3).map((x) => esc(`${x.sha} ${x.subject}`)).join(' · ')}</div>` : ''}
       </li>`).join('')}</ul>` : ''}`;
 }

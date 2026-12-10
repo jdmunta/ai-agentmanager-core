@@ -23,6 +23,8 @@ export function initValue({ api, $, esc, toast, openAgent }) {
   let selected = null; // a period key; null is the current one
   let editing = null; // an agent id
   let again = null;
+  let prod = null; // Agents and you (productivity.js), loaded when asked: it asks GitHub
+  let prodBusy = false;
   try {
     period = localStorage.getItem(SAVED) || 'week';
   } catch {}
@@ -187,7 +189,23 @@ export function initValue({ api, $, esc, toast, openAgent }) {
             <thead><tr><th>Delivered</th><th>Work</th><th>Category</th><th>Hours saved</th><th>Value</th><th>Revenue</th><th>Strategic</th><th>You · AI</th><th></th></tr></thead>
             <tbody>${items.map(itemRow).join('')}</tbody></table></div>`
         : `<p class="hint issues-empty">${data.items.length ? `Nothing delivered in ${esc(p.label)}.` : 'Nothing delivered yet. Work counts once an agent\'s pull request merges, or it finishes without one.'}</p>`}
+      ${prodHtml()}
       ${settingsHtml()}`;
+  }
+
+  /** Agents and you: merged work by the agents, by you with an AI assistant and by hand, week by week. No money. */
+  function prodHtml() {
+    const hrs = (h) => (h == null ? '—' : h < 48 ? `${h} h` : `${Math.round(h / 24)} d`);
+    const head = `<h3 class="value-sub">Agents and you</h3>`;
+    if (!prod) return `${head}<p class="hint">Pull requests merged each week by the agents here, by you with an AI assistant, and by you by hand, with the ones you reviewed. Yours are read from GitHub. <button class="small" data-value="prod" ${prodBusy ? 'disabled' : ''}>${prodBusy ? 'Asking GitHub…' : 'Show'}</button></p>`;
+    const t = prod.totals;
+    return `${head}
+      <p class="hint">${t.merged} merged in ${prod.weeks.length} weeks: <b>${t.agents}</b> by agents here${t.agentShare == null ? '' : ` (${t.agentShare}%)`}, <b>${t.withAi}</b> by you with an AI assistant (its description says so), <b>${t.byHand}</b> by hand. Opened to merged, the middle one: agents ${hrs(t.hoursToMerge.agents)}, with AI ${hrs(t.hoursToMerge.withAi)}, by hand ${hrs(t.hoursToMerge.byHand)}. <button class="small" data-value="prod" ${prodBusy ? 'disabled' : ''} title="Ask GitHub again">${prodBusy ? 'Asking GitHub…' : 'Refresh'}</button> <button class="small" data-value="prod-copy" title="Copy as Markdown">Copy</button></p>
+      ${prod.github.ok ? '' : `<p class="hint proof-warn">Your own pull requests aren't counted: ${esc(prod.github.error)}</p>`}
+      <div class="issues-scroll"><table class="issues value-prod">
+        <thead><tr><th>Week</th><th>Agents</th><th title="Agents' tasks finished with no pull request">No PR</th><th>You with AI</th><th>By hand</th><th>Agents' share</th><th title="Others' pull requests you reviewed">You reviewed</th></tr></thead>
+        <tbody>${prod.weeks.map((r) => `<tr><td>${esc(r.label)}${r.current ? ' <span class="hint">so far</span>' : ''}</td><td>${r.agents}</td><td>${r.finished}</td><td>${r.withAi}</td><td>${r.byHand}</td><td>${r.agentShare == null ? '—' : `${r.agentShare}%`}</td><td>${r.reviewed}</td></tr>`).join('')}</tbody>
+      </table></div>`;
   }
 
   body.addEventListener('click', async (e) => {
@@ -235,6 +253,26 @@ export function initValue({ api, $, esc, toast, openAgent }) {
     }
     const b = e.target.closest('[data-value]')?.dataset.value;
     if (b === 'close') return dialog.close();
+    if (b === 'prod') {
+      prodBusy = true;
+      render();
+      try {
+        prod = await api('GET', `/productivity${prod ? '?refresh=1' : ''}`);
+      } catch (err) {
+        toast?.(err.message, 6000);
+      }
+      prodBusy = false;
+      return render();
+    }
+    if (b === 'prod-copy' && prod) {
+      try {
+        await navigator.clipboard.writeText(prod.markdown);
+        toast?.('Copied');
+      } catch {
+        toast?.("Couldn't copy here", 4000);
+      }
+      return;
+    }
     if (b === 'csv') {
       const res = await fetch('/api/value/value.csv', { headers: { 'x-agentmgr': '1' } });
       if (!res.ok) return toast?.((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`, 4000);
