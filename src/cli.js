@@ -344,6 +344,8 @@ export async function main(argv) {
     .option('--benchmarks', 'micro benchmarks of the changed code, before and after')
     .option('--skill <path>', "a skill for it only: a SKILL.md, a skill's folder or a folder of skills someone shared; repeat for more", collect)
     .option('--mcp <config>', 'MCP servers for it only: a JSON file like .mcp.json, or its JSON (Claude Code); repeat for more', collect)
+    .option('--with <snippet>', 'add a saved snippet to each request (see agentmgr snippets); repeat for more. Without it, those set for the project go in', collect)
+    .option('--no-snippets', 'add no snippets, not even those set for the project')
     .option('--no-start', 'create without launching')
     .option('-a, --attach', 'attach to the agent after launch (single intent only)')
     .action(async (intents, opts, cmd) => {
@@ -376,9 +378,10 @@ export async function main(argv) {
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
         benchmarks: opts.benchmarks || undefined,
+        snippets: opts.snippets === false ? [] : opts.with?.length ? opts.with : undefined,
         ...extrasOf(opts),
       });
-      for (const a of created) console.log(`${green('+')} ${bold(a.name)} ${dim(a.id)}  session ${cyan(a.sessionId)}`);
+      for (const a of created) console.log(`${green('+')} ${bold(a.name)} ${dim(a.id)}  session ${cyan(a.sessionId)}${a.snippets?.length ? dim(`  with ${a.snippets.join(', ')}`) : ''}`);
       console.log(dim(`Workspace setup and launch continue in the background. "agentmgr ls" shows status.`));
       if (created.some((a) => a.autonomy && !['auto', 'bypassPermissions'].includes(a.permissionMode ?? ''))) {
         console.log(dim('Without you: it still stops at each permission prompt, which is never answered for you ("agentmgr inbox"). With -p auto, Claude Code approves what it judges safe.'));
@@ -2350,6 +2353,27 @@ export async function main(argv) {
       if (r.bar && !r.bar.ok) process.exitCode = 1;
     });
 
+  program
+    .command('productivity')
+    .description("Agents and you: pull requests merged each week by the agents here, by you with an AI assistant and by you by hand, the ones you reviewed, and how long each kind took to merge")
+    .option('-w, --weeks <n>', 'how many weeks back (1 to 26)', '8')
+    .option('--refresh', 'ask GitHub again now (otherwise at most every 15 minutes)')
+    .option('--markdown', 'as Markdown, for a doc or a review')
+    .option('--json', 'print JSON')
+    .action(async (o) => {
+      await daemon();
+      const v = await api('GET', `/productivity?weeks=${encodeURIComponent(o.weeks)}${o.refresh ? '&refresh=1' : ''}`);
+      if (o.json) return console.log(JSON.stringify(v, null, 2));
+      if (o.markdown) return console.log(v.markdown);
+      const hrs = (h) => (h == null ? '—' : h < 48 ? `${h} h` : `${Math.round(h / 24)} d`);
+      console.log(dim(`${'Week'.padEnd(22)} ${'Agents'.padStart(6)} ${'No PR'.padStart(6)} ${'You+AI'.padStart(6)} ${'By hand'.padStart(7)} ${'Share'.padStart(6)} ${'Reviewed'.padStart(8)}`));
+      for (const r of v.weeks) console.log(`${r.label.padEnd(22)} ${String(r.agents).padStart(6)} ${String(r.finished).padStart(6)} ${String(r.withAi).padStart(6)} ${String(r.byHand).padStart(7)} ${(r.agentShare == null ? '—' : `${r.agentShare}%`).padStart(6)} ${String(r.reviewed).padStart(8)}${r.current ? dim('  (so far)') : ''}`);
+      const t = v.totals;
+      console.log(`\n${bold(`${t.merged} merged`)}: ${t.agents} by agents${t.agentShare == null ? '' : ` (${t.agentShare}%)`}, ${t.withAi} by you with AI, ${t.byHand} by hand; ${t.finished} tasks finished with no pull request; ${t.reviewed} reviewed`);
+      console.log(dim(`Opened to merged, the middle one: agents ${hrs(t.hoursToMerge.agents)}, you with AI ${hrs(t.hoursToMerge.withAi)}, by hand ${hrs(t.hoursToMerge.byHand)}`));
+      if (!v.github.ok) console.log(yellow(`Your own pull requests aren't counted: ${v.github.error}`));
+    });
+
   const valueCmd = program.command('value').description('What the delivered work is worth (AI estimates you can correct), and the pull requests merged, by day, week, month, quarter and year, with reports for management');
   const money = (n, cur = 'USD') => (n == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n));
   valueCmd
@@ -2756,6 +2780,91 @@ export async function main(argv) {
       console.log(`${green('✓')} ${name} removed`);
     });
 
+  const snip = program.command('snippets').description('Text you keep adding to requests (where to deploy, where the code lives, how to add an AI assistant), saved once and added to new agents\' requests');
+  snip
+    .command('list', { isDefault: true })
+    .description('The snippets, and when each goes in by itself')
+    .option('--project <name>', 'say which go in by themselves for this project')
+    .action(async (o) => {
+      await daemon();
+      const r = await api('GET', `/snippets${o.project ? `?project=${encodeURIComponent(o.project)}` : ''}`);
+      if (!r.list.length) return console.log(dim('No snippets yet. Add one: agentmgr snippets add Deploy --text "Deploy to …"'));
+      for (const x of r.list) {
+        console.log(`${x.on ? green('✓') : ' '} ${bold(x.name)}  ${dim(x.when === 'always' ? 'every new agent' : x.when === 'projects' ? `for ${x.projects.join(', ')}` : 'when named (--with)')}  ${dim(x.id)}`);
+        console.log(`    ${x.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+      }
+    });
+  snip
+    .command('add')
+    .description('Save a snippet, or change the one with this name')
+    .argument('<name>', 'its name, which heads it in the request (like Deploy)')
+    .option('-t, --text <text>', 'its text')
+    .option('-f, --file <path>', 'its text from a file ("-" for stdin)')
+    .option('--always', 'add it to every new agent')
+    .option('--projects <names>', 'add it to the agents of these projects (shortcuts or names, comma-separated)')
+    .option('--pick', 'only when named with --with or ticked (the default)')
+    .action(async (name, o) => {
+      const text = o.file ? (o.file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(o.file, 'utf8')) : o.text;
+      await daemon();
+      const had = (await api('GET', '/snippets')).list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const when = o.always ? 'always' : o.projects ? 'projects' : o.pick ? 'pick' : undefined;
+      const body = { name, text, when, projects: o.projects };
+      const s = had ? await api('PUT', `/snippets/${had.id}`, body) : await api('POST', '/snippets', { ...body, when: when ?? 'pick' });
+      console.log(`${green('✓')} ${bold(s.name)} ${had ? 'changed' : 'saved'}  ${dim(s.when === 'always' ? 'every new agent' : s.when === 'projects' ? `for ${s.projects.join(', ')}` : 'when named: agentmgr add "…" --with ' + JSON.stringify(s.name))}`);
+    });
+  snip
+    .command('rm')
+    .description('Remove a snippet')
+    .argument('<name>', 'its name or id')
+    .action(async (name) => {
+      await daemon();
+      const had = (await api('GET', '/snippets')).list.find((x) => x.id === name || x.name.toLowerCase() === name.toLowerCase());
+      if (!had) throw new Error(`No snippet named ${name}`);
+      await api('DELETE', `/snippets/${had.id}`);
+      console.log(`${green('✓')} ${had.name} removed`);
+    });
+
+  program
+    .command('tests-for')
+    .description('The tests a change touches (they import what changed, directly or not, or name it) and the command that runs only those')
+    .argument('[dir]', 'the repository or worktree (default: here)')
+    .option('-b, --base <ref>', 'what the change is against (default: where this branch left origin\'s default branch)')
+    .option('-f, --files <files>', 'the changed files instead, comma-separated, from the top of the repository')
+    .option('-c, --command <command>', 'the whole test command (default: found in the folder, like npm test)')
+    .option('-t, --template <command>', 'how to run some test files, with {files} where they go (like "node --test {files}")')
+    .option('--run', 'run it')
+    .option('--json', 'as JSON')
+    .action(async (dir, o) => {
+      const { loadConfig } = await import('./config.js');
+      const { detectTestCommand } = await import('./eval.js');
+      const { pickLine, pickSettings, templateFor, testsFor } = await import('./testpick.js');
+      const { run } = await import('./git.js');
+      const cwd = path.resolve(dir ?? '.');
+      const top = (await run('git', ['rev-parse', '--show-toplevel'], { cwd }).catch(() => { throw new Error(`${cwd} is not in a git repository`); })).trim();
+      let base = o.base ?? null;
+      if (!base && !o.files) {
+        for (const ref of ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']) {
+          base = (await run('git', ['merge-base', 'HEAD', ref], { cwd: top }).catch(() => '')).trim() || null;
+          if (base) break;
+        }
+        base ??= 'HEAD';
+      }
+      const command = o.command ?? detectTestCommand({ exists: (n) => fs.existsSync(path.join(top, n)), read: (n) => fs.readFileSync(path.join(top, n), 'utf8') });
+      const template = o.template ?? templateFor(pickSettings(loadConfig()), { name: path.basename(top) });
+      const r = await testsFor(top, { base, changed: o.files ? o.files.split(',').map((f) => f.trim()).filter(Boolean) : null, command, template });
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      console.log(`${r.changed.length} changed file${r.changed.length === 1 ? '' : 's'}${base ? dim(` since ${base.slice(0, 12)}`) : ''}; ${r.total} test file${r.total === 1 ? '' : 's'} here`);
+      if (r.tests.length && !r.all) for (const t of r.tests.slice(0, 50)) console.log(`  ${t}`);
+      if (r.unreached?.length && !r.all) console.log(dim(`No test seen reaching: ${r.unreached.join(', ')}`));
+      console.log(r.narrowed ? `${green('✓')} ${pickLine(r)}` : `${yellow('!')} ${r.why ?? 'the whole suite'}`);
+      if (!r.command) return console.log(dim('Nothing to run.'));
+      console.log(`Run: ${r.command}`);
+      if (!o.run) return;
+      const { spawn } = await import('node:child_process');
+      const code = await new Promise((resolve) => spawn(process.env.SHELL || '/bin/sh', ['-c', r.command], { cwd: top, stdio: 'inherit' }).on('close', resolve));
+      process.exitCode = code ?? 1;
+    });
+
   program
     .command('look')
     .description('Open one of your pages in a headless Chrome, follow some steps and save a screenshot (agents check their own UI with it)')
@@ -2767,19 +2876,24 @@ export async function main(argv) {
     .option('--full', 'the whole page, not just the first screen')
     .option('--ios', 'the iOS Simulator that is running, instead of a web page')
     .option('--android', 'the Android emulator or phone that is connected, instead of a web page')
+    .option('--video', 'also record a video of the page loading and each step (WebM)')
+    .option('--flag <name>', 'look twice, with this feature flag forced on and then off: a name, or name=<on value>/<off value>')
+    .option('--flag-via <how>', 'how the flag is set: query (?name=value, the default), cookie, storage (localStorage) or header', 'query')
     .option('-a, --agent <agent>', 'which agent (default: the agent this runs in)')
     .option('--out <dir>', 'keep it in this folder instead, with no Agent Manager running (a cloud run, CI)')
     .action(async (url, o) => {
       const device = o.ios ? 'ios' : o.android ? 'android' : null;
       if (!url && !device) throw new Error('Give the address to look at, like http://localhost:3000/');
-      const asked = { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full), device };
+      const asked = { url, steps: o.step, label: o.label, before: Boolean(o.before), phone: Boolean(o.phone), full: Boolean(o.full), device, video: Boolean(o.video), flag: o.flag ?? null, flagVia: o.flagVia };
       let r;
       if (o.out) {
         // On its own: Chrome from browserBin or the usual places; no sandbox where the system forbids it (Ubuntu 24.04 runners).
-        const { lookInto } = await import('./look.js');
+        const { lookInto, flagDiff } = await import('./look.js');
         const config = { browserBin: process.env.AGENTMGR_BROWSER_BIN || undefined, browserNoSandbox: process.env.AGENTMGR_BROWSER_NO_SANDBOX === '1' };
-        const t = await lookInto(path.resolve(o.out), asked, { config });
-        r = { ...t.entry, path: t.path, text: t.text };
+        const dir = path.resolve(o.out);
+        const t = await lookInto(dir, asked, { config });
+        const one = (m) => ({ ...m.entry, path: m.path, ...(m.entry.video ? { videoPath: path.join(dir, m.entry.video) } : {}), text: m.text });
+        r = { ...one(t), ...(t.made.length > 1 ? { passes: t.made.map(one), differs: flagDiff(t.made[0].entry, t.made[1].entry) } : {}) };
       } else {
         await daemon();
         const ref = o.agent ?? process.env.AGENTMGR_AGENT_ID;
@@ -2787,17 +2901,24 @@ export async function main(argv) {
         const a = await resolveAgent(ref);
         r = await api('POST', `/agents/${a.id}/look`, asked);
       }
-      const bad = (r.status ?? 200) >= 400 || r.errors.length || r.failed.length || r.stepError;
-      console.log(`${bad ? yellow('!') : green('✓')} ${r.title || '(no title)'}  ${dim(`${r.url}${device ? '' : ` · HTTP ${r.status ?? '?'}`} · ${(r.ms / 1000).toFixed(1)} s`)}`);
-      if (r.stepError) console.log(yellow(`Step failed: ${r.stepError}`));
-      console.log(r.errors.length ? yellow(`${device ? 'Errors logged' : 'Console errors'} (${r.errors.length}):`) : dim(`${device ? 'Errors logged' : 'Console errors'}: none`));
-      for (const e of r.errors.slice(0, 10)) console.log(`  [${e.type}] ${e.text}`);
-      if (r.failed.length) {
-        console.log(yellow(`Failed requests (${r.failed.length}):`));
-        for (const f of r.failed.slice(0, 10)) console.log(`  ${f.status} ${f.url}`);
+      for (const [i, x] of (r.passes ?? [r]).entries()) {
+        if (i) console.log('');
+        if (x.flag) console.log(`${x.flag.name} ${x.flag.state} ${dim(`(${x.flag.via}: ${x.flag.value})`)}`);
+        const bad = (x.status ?? 200) >= 400 || x.errors.length || x.failed.length || x.stepError;
+        console.log(`${bad ? yellow('!') : green('✓')} ${x.title || '(no title)'}  ${dim(`${x.url}${device ? '' : ` · HTTP ${x.status ?? '?'}`} · ${(x.ms / 1000).toFixed(1)} s`)}`);
+        if (x.stepError) console.log(yellow(`Step failed: ${x.stepError}`));
+        console.log(x.errors.length ? yellow(`${device ? 'Errors logged' : 'Console errors'} (${x.errors.length}):`) : dim(`${device ? 'Errors logged' : 'Console errors'}: none`));
+        for (const e of x.errors.slice(0, 10)) console.log(`  [${e.type}] ${e.text}`);
+        if (x.failed.length) {
+          console.log(yellow(`Failed requests (${x.failed.length}):`));
+          for (const f of x.failed.slice(0, 10)) console.log(`  ${f.status} ${f.url}`);
+        }
+        if (x.text) console.log(`${dim('Text:')} ${x.text.replace(/\s+/g, ' ').slice(0, 400)}`);
+        console.log(`Screenshot: ${x.path}  ${dim('(open it to see the page)')}`);
+        if (x.videoPath) console.log(`Video: ${x.videoPath}`);
+        else if (x.videoError) console.log(yellow(`No video: ${x.videoError}`));
       }
-      if (r.text) console.log(`${dim('Text:')} ${r.text.replace(/\s+/g, ' ').slice(0, 400)}`);
-      console.log(`Screenshot: ${r.path}  ${dim('(open it to see the page)')}`);
+      if (r.passes) console.log(`\n${r.differs.length ? yellow(`On and off differ: ${r.differs.join('; ')}`) : dim('On and off: the same status, title and problems (compare the screenshots)')}`);
     });
 
   program

@@ -36,6 +36,8 @@ export const lookPrompt = () =>
   'wait-for:<selector>, wait:<ms>), saves a screenshot and prints the page title and status, its console errors and failed requests, and ' +
   "the screenshot's path: open that image and look at it. Add --phone for a phone-sized screen and --full for the whole page. " +
   'Before you change a page, take one with --before and a label, then the same label after, so the person sees before and after. ' +
+  'Add --video to record the page loading and each step, for a change in how something moves or responds. When your change is behind a feature flag, add ' +
+  '--flag <name> (and --flag-via cookie, storage or header when the app reads it from there, not from the address) to look with it forced on and then off: both must work. ' +
   'Fix console errors and failed requests your change caused, and look again. Only local addresses can be opened. The screenshots are kept by ' +
   'Agent Manager outside the repository: do not commit them or write them yourself.';
 
@@ -66,6 +68,112 @@ export function parseStep(s) {
   if (kind === 'wait') return { kind, ms: Math.min(Math.max(Number(rest) || 0, 0), STEP_TIMEOUT_MS) };
   if (kind === 'key') return { kind, key: rest.trim() };
   return { kind, selector: rest.trim() };
+}
+
+// A video of a look: the frames Chrome paints while it loads and follows the steps, played back
+// on a canvas in a page of the same Chrome and recorded there as WebM (MediaRecorder), so nothing
+// else needs installing. Long waits are shortened; the whole is at most a minute.
+const MAX_FRAMES = 600;
+const MAX_GAP_MS = 1500;
+const MAX_VIDEO_MS = 60_000;
+const VIDEO_TAIL_MS = 800;
+
+/** Runs in the player page: the frames in window.__f, at `times` (ms), recorded; → base64 WebM. */
+function playFrames(times, tail) {
+  const load = (d) => new Promise((resolve, reject) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = () => reject(new Error('A frame did not decode'));
+    i.src = `data:image/jpeg;base64,${d}`;
+  });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  return (async () => {
+    const imgs = [];
+    for (const d of window.__f) imgs.push(await load(d));
+    const c = document.createElement('canvas');
+    c.width = imgs[0].naturalWidth;
+    c.height = imgs[0].naturalHeight;
+    document.body.append(c);
+    const g = c.getContext('2d');
+    g.drawImage(imgs[0], 0, 0);
+    const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(c.captureStream(25), { mimeType: type, videoBitsPerSecond: 2_500_000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((r) => (rec.onstop = r));
+    rec.start(200);
+    const t0 = performance.now();
+    for (let k = 0; k < imgs.length; k++) {
+      await wait(Math.max(0, times[k] - (performance.now() - t0)));
+      g.drawImage(imgs[k], 0, 0);
+    }
+    // The last picture held: drawn again, as a canvas only gives a frame when drawn on.
+    for (let left = tail; left > 0; left -= 200) {
+      await wait(200);
+      g.drawImage(imgs.at(-1), 0, 0);
+    }
+    rec.stop();
+    await stopped;
+    const url = await new Promise((r) => {
+      const f = new FileReader();
+      f.onload = () => r(f.result);
+      f.readAsDataURL(new Blob(chunks, { type: 'video/webm' }));
+    });
+    return String(url).split(',')[1] ?? '';
+  })();
+}
+
+/** The frames as a WebM: { data } (a Buffer). */
+async function encodeVideo(cdp, frames) {
+  if (!frames.length) throw new Error('Chrome painted no frames');
+  const times = [];
+  let at = 0;
+  for (const [i, f] of frames.entries()) {
+    at += i ? Math.min(Math.max(0, f.t - frames[i - 1].t), MAX_GAP_MS) : 0;
+    if (at > MAX_VIDEO_MS) break;
+    times.push(at);
+  }
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  try {
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    const send = (m, p) => cdp.send(m, p, sessionId);
+    await send('Runtime.evaluate', { expression: 'window.__f = []' });
+    for (const f of frames.slice(0, times.length)) await send('Runtime.evaluate', { expression: `window.__f.push(${JSON.stringify(f.data)})` });
+    const r = await send('Runtime.evaluate', { expression: `(${playFrames.toString()})(${JSON.stringify(times)}, ${VIDEO_TAIL_MS})`, awaitPromise: true, returnByValue: true, timeout: MAX_VIDEO_MS + 30_000 });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'The video could not be made');
+    const data = Buffer.from(r.result?.value ?? '', 'base64');
+    if (data.length < 100) throw new Error('The video came out empty');
+    return { data };
+  } finally {
+    await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+  }
+}
+
+// A feature flag forced for a look: in the address (?name=value), a cookie, the page's
+// localStorage (set before its own scripts run) or a request header.
+export const FLAG_VIA = ['query', 'cookie', 'storage', 'header'];
+
+/** "new-checkout", "new-checkout=on/off" → { name, on, off }. */
+export function parseFlag(raw, via = 'query') {
+  const m = String(raw ?? '').trim().match(/^([\w.:-]{1,80})(?:=([^/]{0,100})\/(.{0,100}))?$/);
+  if (!m) throw err(400, `A flag is a name, or name=<on value>/<off value> (like new-checkout or theme=dark/light), not "${String(raw).slice(0, 60)}"`);
+  if (!FLAG_VIA.includes(via)) throw err(400, `A flag is set by ${FLAG_VIA.join(', ')}, not ${via}`);
+  return { name: m[1], on: m[2] ?? 'true', off: m[3] ?? 'false', via };
+}
+
+/** Set the flag ({ name, value, via }) before the page opens; → the address to open. */
+async function forceFlag(send, url, flag) {
+  if (!flag) return url;
+  const { name, value, via } = flag;
+  if (via === 'query') {
+    const u = new URL(url);
+    u.searchParams.set(name, value);
+    return u.href;
+  }
+  if (via === 'cookie') await send('Network.setCookie', { name, value, url });
+  else if (via === 'storage') await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem(${JSON.stringify(name)}, ${JSON.stringify(value)}); } catch {}` });
+  else if (via === 'header') await send('Network.setExtraHTTPHeaders', { headers: { [name]: value } });
+  return url;
 }
 
 const KEYS = { Enter: [13, '\r'], Tab: [9, '\t'], Escape: [27, ''], Backspace: [8, ''], ArrowDown: [40, ''], ArrowUp: [38, ''], ArrowLeft: [37, ''], ArrowRight: [39, ''], Space: [32, ' '] };
@@ -109,8 +217,9 @@ async function launch(config) {
  * Open `url`, follow `steps`, take a screenshot. { png, title, url, status, errors, failed, text,
  * stepError, ms }. Errors of the page are reported, not thrown; a page that doesn't load throws.
  */
-export async function lookAt({ url, steps = [], phone = false, full = false, config = {} }) {
+export async function lookAt({ url, steps = [], phone = false, full = false, video = false, flag = null, config = {} }) {
   const started = Date.now();
+  const frames = [];
   const { cdp, close } = await launch(config);
   const errors = [];
   const failed = [];
@@ -135,12 +244,19 @@ export async function lookAt({ url, steps = [], phone = false, full = false, con
         if (p.response.status >= 400) failed.push({ url: p.response.url.slice(0, 300), status: p.response.status });
       } else if (msg.method === 'Network.loadingFailed' && !p.canceled) failed.push({ url: String(requests.get(p.requestId) ?? '').slice(0, 300), status: p.errorText });
       else if (msg.method === 'Page.loadEventFired') loaded();
+      else if (msg.method === 'Page.screencastFrame') {
+        send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
+        if (frames.length < MAX_FRAMES) frames.push({ data: p.data, t: (p.metadata?.timestamp ?? Date.now() / 1000) * 1000 });
+      }
     });
     await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Network.enable'), send('Log.enable')]);
     const vp = VIEWPORTS[phone ? 'phone' : 'desktop'];
     await send('Emulation.setDeviceMetricsOverride', vp);
     if (phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true }).catch(() => {});
-    const nav = await send('Page.navigate', { url });
+    const at = await forceFlag(send, url, flag);
+    // A video from the start: the page loading, then each step.
+    if (video) await send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: vp.width, maxHeight: vp.height, everyNthFrame: 1 });
+    const nav = await send('Page.navigate', { url: at });
     if (nav.errorText) throw err(502, `${url} didn't open: ${nav.errorText} (is the app running?)`);
     await Promise.race([loadedOnce, sleep(LOAD_TIMEOUT_MS)]);
     await sleep(600); // what the page does just after it loads
@@ -177,11 +293,17 @@ export async function lookAt({ url, steps = [], phone = false, full = false, con
       }
       await sleep(350);
     }
+    let webm = null;
+    if (video) {
+      await sleep(VIDEO_TAIL_MS);
+      await send('Page.stopScreencast').catch(() => {});
+      webm = await encodeVideo(cdp, frames).catch((e) => ({ error: e.message }));
+    }
     const page = (await evaluate(`({ title: document.title, url: location.href, text: (document.body?.innerText ?? '').replace(/\\n{3,}/g, '\\n\\n').slice(0, ${TEXT_CHARS}), height: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) })`)) ?? {};
     const shot = full
       ? await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: vp.width, height: Math.min(Math.max(page.height ?? vp.height, vp.height), 6000), scale: 1 } })
       : await send('Page.captureScreenshot', { format: 'png' });
-    return { png: Buffer.from(shot.data, 'base64'), title: page.title ?? '', url: page.url ?? url, status, errors: errors.slice(0, 30), failed: failed.slice(0, 30), text: page.text ?? '', stepError, ms: Date.now() - started };
+    return { png: Buffer.from(shot.data, 'base64'), ...(webm?.data ? { webm: webm.data } : webm?.error ? { videoError: webm.error } : {}), title: page.title ?? '', url: page.url ?? url, status, errors: errors.slice(0, 30), failed: failed.slice(0, 30), text: page.text ?? '', stepError, ms: Date.now() - started };
   } finally {
     close();
   }
@@ -249,20 +371,25 @@ const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 /** The agent record's summary of its looks, for the list, Proof and the scorecard. */
 export function lookSummary(list) {
   if (!list.length) return null;
+  // By page: its before and after, and a flag's on and off, under the label it was given.
   const labels = new Map();
   for (const l of list) {
-    const k = l.label || l.url;
-    const row = labels.get(k) ?? { label: k, before: null, after: null };
-    row[l.before ? 'before' : 'after'] = l.n;
+    const k = l.flag ? String(l.label || l.url).replace(` · ${l.flag.name} ${l.flag.state}`, '') : l.label || l.url;
+    const row = labels.get(k) ?? { label: k, before: null, after: null, flags: {} };
+    if (l.flag) row.flags[`${l.flag.name} ${l.flag.state}`] = l.n;
+    else row[l.before ? 'before' : 'after'] = l.n;
     labels.set(k, row);
   }
   const pairs = [...labels.values()].filter((p) => p.before && p.after).length;
-  const latest = [...labels.values()].map((p) => list.find((l) => l.n === (p.after ?? p.before))).filter(Boolean);
+  const latest = [...labels.values()].flatMap((p) => [p.after ?? (Object.keys(p.flags).length ? null : p.before), ...Object.values(p.flags)]).map((n) => list.find((l) => l.n === n)).filter(Boolean);
   return {
     count: list.length,
     pages: labels.size,
     pairs,
     errors: latest.filter((l) => l.errors.length || l.failed.length || l.stepError || (l.status ?? 200) >= 400).length,
+    videos: list.filter((l) => l.video).length,
+    // Flags looked at both on and off.
+    flags: [...new Set(list.filter((l) => l.flag?.state === 'on' && list.some((o) => o.flag?.name === l.flag.name && o.flag.state === 'off')).map((l) => l.flag.name))],
     at: list.at(-1).at,
   };
 }
@@ -270,7 +397,7 @@ export function lookSummary(list) {
 /** For the scorecard: what the app saw, not the agent's word. */
 export function lookFacts(s) {
   if (!s) return [];
-  return [`the agent looked at its pages in a real browser (screenshots taken by the app): ${s.count} screenshot${s.count === 1 ? '' : 's'} of ${s.pages} page${s.pages === 1 ? '' : 's'}, ${s.pairs} with a before and after; ${s.errors ? `${s.errors} of the latest still show console errors, failed requests or a step that failed` : 'the latest show no console errors or failed requests'}`];
+  return [`the agent looked at its pages in a real browser (screenshots taken by the app): ${s.count} screenshot${s.count === 1 ? '' : 's'} of ${s.pages} page${s.pages === 1 ? '' : 's'}, ${s.pairs} with a before and after; ${s.errors ? `${s.errors} of the latest still show console errors, failed requests or a step that failed` : 'the latest show no console errors or failed requests'}${s.videos ? `; ${s.videos} recorded as video` : ''}${s.flags?.length ? `; with the feature flag${s.flags.length === 1 ? '' : 's'} ${s.flags.join(', ')} forced on and then off` : ''}`];
 }
 
 /** Where a look was taken: a page's path, or the device and app. */
@@ -280,16 +407,22 @@ export const where = (l) => (l.device ? `${l.device === 'ios' ? 'iOS Simulator' 
 export function looksMarkdown(list, urlOf) {
   const byLabel = new Map();
   for (const l of list) {
-    const k = l.label || l.url;
-    byLabel.set(k, { ...(byLabel.get(k) ?? {}), [l.before ? 'before' : 'after']: l });
+    const k = l.flag ? String(l.label || l.url).replace(` · ${l.flag.name} ${l.flag.state}`, '') : l.label || l.url;
+    byLabel.set(k, { ...(byLabel.get(k) ?? {}), [l.flag ? `flag_${l.flag.state}` : l.before ? 'before' : 'after']: l });
   }
   const out = ['### Checked in a browser', '', '_Screenshots taken by AI Agent Manager in a headless Chrome, as the agent checked its change._', ''];
-  for (const [label, { before, after }] of byLabel) {
-    const last = after ?? before;
+  const video = (l) => (l.video ? `<br>[▶ Video](${urlOf(l.video)})` : '');
+  for (const [label, { before, after, flag_on: on, flag_off: off }] of byLabel) {
+    const last = after ?? on ?? off ?? before;
     const notes = [last.status ? `HTTP ${last.status}` : null, last.phone && !last.device ? 'phone size' : null, last.errors.length ? `${last.errors.length} console error${last.errors.length === 1 ? '' : 's'}` : 'no console errors', last.failed.length ? `${last.failed.length} failed request${last.failed.length === 1 ? '' : 's'}` : null, last.stepError].filter(Boolean).join(' · ');
     out.push(`**${label}** · \`${where(last)}\` · ${notes}`, '');
-    if (before && after) out.push('| Before | After |', '| --- | --- |', `| <img src="${urlOf(before.file)}" width="400"> | <img src="${urlOf(after.file)}" width="400"> |`, '');
-    else out.push(`<img src="${urlOf(last.file)}" width="600">`, '');
+    if (on && off) {
+      const d = flagDiff(on, off);
+      out.push(`| \`${on.flag.name}\` on | \`${off.flag.name}\` off |`, '| --- | --- |', `| <img src="${urlOf(on.file)}" width="400">${video(on)} | <img src="${urlOf(off.file)}" width="400">${video(off)} |`, '', d.length ? `On and off differ: ${d.join('; ')}.` : 'On and off: the same status, title and problems.', '');
+    }
+    if (before && after) out.push('| Before | After |', '| --- | --- |', `| <img src="${urlOf(before.file)}" width="400">${video(before)} | <img src="${urlOf(after.file)}" width="400">${video(after)} |`, '');
+    else if (before || after) out.push(`<img src="${urlOf((after ?? before).file)}" width="600">${video(after ?? before)}`, '');
+    else if (!(on && off)) out.push(`<img src="${urlOf(last.file)}" width="600">${video(last)}`, '');
   }
   return out.join('\n');
 }
@@ -309,23 +442,44 @@ export function looksIn(dir) {
  * MAX_LOOKS). Used for an agent's looks here, and on its own (`agentmgr look --out`) where there is
  * no Agent Manager, as on a cloud run's runner. → { entry, list, path, text }
  */
-export async function lookInto(dir, { url, steps = [], label = '', before = false, phone = false, full = false, device = null } = {}, { take = lookAt, takeDevice = deviceLook, config = {} } = {}) {
+export async function lookInto(dir, { url, steps = [], label = '', before = false, phone = false, full = false, device = null, video = false, flag = null, flagVia = 'query' } = {}, { take = lookAt, takeDevice = deviceLook, config = {} } = {}) {
   if (device && !['ios', 'android'].includes(device)) throw err(400, 'The device is ios or android');
+  if (device && (video || flag)) throw err(400, 'A video and a forced flag are for web pages, not a simulator or phone');
   const href = device ? String(url ?? '').trim().slice(0, 300) : localUrl(url);
   const parsed = (Array.isArray(steps) ? steps : [steps]).filter(Boolean).map(parseStep);
   if (parsed.length > MAX_STEPS) throw err(400, `At most ${MAX_STEPS} steps`);
-  const r = device ? await takeDevice({ device, target: href, steps: parsed, config }) : await take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), config });
+  const f = flag ? parseFlag(flag, flagVia || 'query') : null;
+  // With a flag: the same look twice, the flag forced on, then off.
+  const passes = f ? [{ state: 'on', value: f.on }, { state: 'off', value: f.off }] : [null];
   fs.mkdirSync(dir, { recursive: true });
-  const list = looksIn(dir);
-  const n = (list.at(-1)?.n ?? 0) + 1;
-  const name = slug(label) || (device ? device : slug(new URL(href).pathname)) || 'page';
-  const file = `${n}-${name}${before ? '-before' : ''}${phone ? '-phone' : ''}${device ? `-${device}` : ''}.png`;
-  fs.writeFileSync(path.join(dir, file), r.png);
-  const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: String(label || '').slice(0, 80) || null, before: Boolean(before), phone: Boolean(phone || device), device: device || null, title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file, ms: r.ms };
-  const kept = [...list, entry];
-  for (const old of kept.splice(0, Math.max(0, kept.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
-  fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(kept, null, 1));
-  return { entry, list: kept, path: path.join(dir, file), text: r.text };
+  let list = looksIn(dir);
+  const made = [];
+  for (const pass of passes) {
+    const r = device ? await takeDevice({ device, target: href, steps: parsed, config }) : await take({ url: href, steps: parsed, phone: Boolean(phone), full: Boolean(full), video: Boolean(video), flag: pass && { name: f.name, value: pass.value, via: f.via }, config });
+    const n = (list.at(-1)?.n ?? 0) + 1;
+    const name = slug(label) || (device ? device : slug(new URL(href).pathname)) || 'page';
+    const stem = `${n}-${name}${pass ? `-${slug(f.name)}-${pass.state}` : ''}${before ? '-before' : ''}${phone ? '-phone' : ''}${device ? `-${device}` : ''}`;
+    fs.writeFileSync(path.join(dir, `${stem}.png`), r.png);
+    if (r.webm) fs.writeFileSync(path.join(dir, `${stem}.webm`), r.webm);
+    const base = String(label || '').slice(0, 80) || null;
+    const entry = { n, at: new Date().toISOString(), url: r.url, asked: href, label: pass ? `${base ?? where({ url: r.url })} · ${f.name} ${pass.state}` : base, before: Boolean(before), phone: Boolean(phone || device), device: device || null, title: r.title, status: r.status, errors: r.errors, failed: r.failed, stepError: r.stepError, steps: parsed.length, file: `${stem}.png`, ...(r.webm ? { video: `${stem}.webm` } : {}), ...(r.videoError ? { videoError: r.videoError } : {}), ...(pass ? { flag: { name: f.name, state: pass.state, value: pass.value, via: f.via } } : {}), ms: r.ms };
+    list = [...list, entry];
+    for (const old of list.splice(0, Math.max(0, list.length - MAX_LOOKS))) for (const x of [old.file, old.video]) if (x) fs.rmSync(path.join(dir, x), { force: true });
+    fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(list, null, 1));
+    made.push({ entry, path: path.join(dir, entry.file), text: r.text });
+  }
+  const last = made.at(-1);
+  return { ...last, list, made };
+}
+
+/** On and off side by side: what differs between them a person would notice first. */
+export function flagDiff(on, off) {
+  const issues = (l) => l.errors.length + l.failed.length + (l.stepError ? 1 : 0) + ((l.status ?? 200) >= 400 ? 1 : 0);
+  const out = [];
+  if ((on.status ?? null) !== (off.status ?? null)) out.push(`HTTP ${on.status ?? '?'} on, ${off.status ?? '?'} off`);
+  if (issues(on) !== issues(off)) out.push(`${issues(on)} problem${issues(on) === 1 ? '' : 's'} on, ${issues(off)} off`);
+  if (on.title !== off.title) out.push('the title differs');
+  return out;
 }
 
 export class Looks {
@@ -347,7 +501,7 @@ export class Looks {
   }
 
   file(agentId, name) {
-    if (!/^[\w.-]+\.png$/.test(name)) throw err(400, 'Not a screenshot');
+    if (!/^[\w.-]+\.(png|webm)$/.test(name)) throw err(400, 'Not a screenshot or video');
     const p = path.join(this.dir(agentId), name);
     if (!fs.existsSync(p)) throw err(404, 'No such screenshot');
     return p;
@@ -365,16 +519,20 @@ export class Looks {
       n++;
       const file = `${n}-${e.file.replace(/^\d+-/, '')}`;
       fs.copyFileSync(path.join(from, e.file), path.join(dir, file));
-      list.push({ ...e, n, file });
+      const video = /^[\w.-]+\.webm$/.test(e.video ?? '') && fs.existsSync(path.join(from, e.video)) ? `${n}-${e.video.replace(/^\d+-/, '')}` : null;
+      if (video) fs.copyFileSync(path.join(from, e.video), path.join(dir, video));
+      const { video: _, ...rest } = e;
+      list.push({ ...rest, n, file, ...(video ? { video } : {}) });
     }
-    for (const old of list.splice(0, Math.max(0, list.length - MAX_LOOKS))) fs.rmSync(path.join(dir, old.file), { force: true });
+    for (const old of list.splice(0, Math.max(0, list.length - MAX_LOOKS))) for (const x of [old.file, old.video]) if (x) fs.rmSync(path.join(dir, x), { force: true });
     fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(list, null, 1));
     this.manager.patch(agent.id, { looks: lookSummary(list) });
     return list;
   }
 
   /**
-   * The person's Add to the pull request: the latest screenshot of each page (and its before)
+   * The person's Add to the pull request: the latest screenshot of each page (and its before, its
+   * flag on and off, and their videos)
    * pushed to a ref of their own (refs/agentmgr/looks/…, not a branch: nothing to merge or delete),
    * then one comment on the agent's open pull request showing them from that commit.
    */
@@ -384,7 +542,7 @@ export class Looks {
     if (!pr) throw err(409, 'This agent has no open pull request on GitHub to add them to');
     const list = this.list(agent.id);
     const byLabel = new Map();
-    for (const l of list) byLabel.set(`${l.label || l.url}|${l.before}`, l);
+    for (const l of list) byLabel.set(`${l.label || l.url}|${l.before}|${l.flag?.state ?? ''}`, l);
     const chosen = [...byLabel.values()].sort((a, b) => a.n - b.n);
     if (!chosen.length) throw err(409, 'No screenshots yet');
     const cwd = agent.workdir;
@@ -392,9 +550,9 @@ export class Looks {
     // A tree of just the screenshots, made in an index of its own (the agent's is left alone).
     const env = { GIT_INDEX_FILE: path.join(dir, '.pr-index') };
     fs.rmSync(env.GIT_INDEX_FILE, { force: true });
-    for (const l of chosen) {
-      const blob = (await run('git', ['hash-object', '-w', path.join(dir, l.file)], { cwd })).trim();
-      await run('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${l.file}`], { cwd, env });
+    for (const file of chosen.flatMap((l) => [l.file, l.video].filter((f) => f && fs.existsSync(path.join(dir, f))))) {
+      const blob = (await run('git', ['hash-object', '-w', path.join(dir, file)], { cwd })).trim();
+      await run('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`], { cwd, env });
     }
     const tree = (await run('git', ['write-tree'], { cwd, env })).trim();
     fs.rmSync(env.GIT_INDEX_FILE, { force: true });
@@ -410,14 +568,16 @@ export class Looks {
   }
 
   /** Take one: { url, steps: ["click:…"], label, before, phone, full }. */
-  async look(agentId, { url, steps = [], label = '', before = false, phone = false, full = false, device = null } = {}) {
+  async look(agentId, { url, steps = [], label = '', before = false, phone = false, full = false, device = null, video = false, flag = null, flagVia = 'query' } = {}) {
     const agent = this.manager.mustGet(agentId);
     if (this.busy.has(agent.id)) throw err(409, 'Already looking at a page for this agent; wait for it');
     this.busy.add(agent.id);
     try {
-      const r = await lookInto(this.dir(agent.id), { url, steps, label, before, phone, full, device }, { take: this.take, takeDevice: this.takeDevice, config: this.config });
+      const r = await lookInto(this.dir(agent.id), { url, steps, label, before, phone, full, device, video, flag, flagVia }, { take: this.take, takeDevice: this.takeDevice, config: this.config });
       this.manager.patch(agent.id, { looks: lookSummary(r.list) });
-      return { ...r.entry, path: r.path, text: r.text };
+      const dirOf = this.dir(agent.id);
+      const one = (m) => ({ ...m.entry, path: m.path, ...(m.entry.video ? { videoPath: path.join(dirOf, m.entry.video) } : {}), text: m.text });
+      return { ...one(r), ...(r.made.length > 1 ? { passes: r.made.map(one), differs: flagDiff(r.made[0].entry, r.made[1].entry) } : {}) };
     } finally {
       this.busy.delete(agent.id);
     }

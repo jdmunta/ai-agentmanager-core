@@ -26,6 +26,10 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Backlog.** Queue asks as work orders. Agents pick them up one by one, up to N in parallel per project, until each is done. You accept or reopen each one.
 - **Skills and MCP servers for one agent.** Give an agent skills someone shared (a SKILL.md, a skill's folder or a folder of them) and MCP servers (a JSON config) when it starts, or while it works.
 - **Big tasks.** One large piece of work, in one repository or across a few, planned into a graph of tasks with what each owns and provides, done by many agents at once, contracts first, on hub machines and cloud runs too when this computer is full. Each part lands on one shared branch after its check, conflicts go back to the agent that made them, stuck parts are split, and an integrator checks the whole against the request. It opens as one pull request per repository, or as a stack of small ones.
+- **Only the tests a change touches.** Review rounds, the night watch and flaky-test hunts run the test files that reach what changed (through imports, paths and names), not the whole suite, where that is safe; `agentmgr tests-for` shows and runs them.
+- **Checks as video, and with a flag on and off.** `agentmgr look --video` records an agent's check of its page, and `--flag` looks at it with a feature flag forced on and then off.
+- **Agents and you.** One weekly report of the pull requests merged by agents, by you with an AI assistant and by you by hand, and the ones you reviewed.
+- **Snippets.** Text you keep adding to requests (where to deploy, where the code lives, how to add an AI assistant), saved once and ticked onto new agents' requests, by itself for every agent or some projects.
 - **Updates for the people who asked.** When an agent finishes or opens a pull request, a short Slack message, a short email and the details they point to are written for you to read, change and send.
 - **Alerts, in Slack and on the phone.** A Slack message, a notification on the phone, or both, when an agent needs input, finishes a backlog item, or fails.
 - **Priority.** Mark agents P0–P3. P0 and P1 are highlighted, and lists sort by priority.
@@ -570,6 +574,16 @@ In config.json: `"autonomy": { "level": "ask", "models": ["fable", "opus", "sonn
 
 **Limits.** It needs the AI judge on (it reads the screen and finds stuck agents) and Decide on (for questions and plans). An answer is a model's reading of what you decided before, and can be wrong: that is why each one is shown to you. The level does not change the permission mode, so in the default mode an agent stops at each permission prompt (running a command, reading outside the project) and waits for you. New agent says so and offers Permission mode **Auto**, where Claude Code approves what it judges safe; `agentmgr add --autonomy run -p auto` does the same. Each answer, nudge and judgment is a model call on your own plan.
 
+## Snippets: text you keep adding to requests
+
+Some things go into request after request: where to deploy, where the code is kept, how to add an AI assistant, which design system to use. Save them once as snippets.
+
+- **In New agents.** Under the request, each snippet is a tick box. Ticked, its text goes at the end of each request under its name (`## Deploy`), so the agent and you see it as part of what was asked. **Manage** adds, changes and removes them.
+- **Ticked by themselves.** A snippet goes in only when you tick it, or for every new agent, or for the agents of some projects (shortcuts or names). Those come ticked when you open New agents or pick the project, and you can untick them.
+- **From the command line.** `agentmgr snippets add Deploy --text "Deploy to Railway with its CLI" --projects shop` (or `--always`, or `--file deploy.md`), `agentmgr snippets` lists them, and `agentmgr snippets rm Deploy` removes one. `agentmgr add "…" --with Deploy` adds one by name; without `--with`, those set for the project go in, and `--no-snippets` adds none.
+- **Kept** in `~/.agentmanager/snippets.json`, at most 50 of up to 4,000 characters each. Only you set them: an agent's own calls to change them are refused.
+- **Not the same as** [ground rules](#ground-rules-your-own-rules-for-every-agent), which are short rules given to every agent with its instructions, or [playbooks](#playbooks), which save a whole request to run again.
+
 ## Ground rules: your own rules for every agent
 
 **Settings → Ground rules** (or `agentmgr ground-rules`) holds your own rules for how agents work: one per line, for every agent, in every repository and on every engine. "Ask before adding a dependency." "Never force-push or rewrite history." "Say what you did not do."
@@ -613,11 +627,13 @@ For a change you'd see in a browser, "it works" is also the agent's word unless 
 
 - **How.** The agent starts its app (on its own ports when it has a [lane](#lanes-each-agents-own-ports)) and runs `agentmgr look <url>`. The daemon opens the page in a headless Chrome of its own and follows the steps given, in order: `--step click:<selector>`, `type:<selector>=<text>`, `key:Enter`, `wait-for:<selector>` and `wait:<ms>`. Then it saves a screenshot. It answers with the page's title and HTTP status, its console errors and exceptions, the requests that failed, a step that couldn't be done, the start of its text, and the screenshot's path, which the agent opens to see the page. `--phone` uses a phone-sized screen, and `--full` captures the whole page.
 - **Before and after.** Agents are asked to take one with `--before` and a label before changing a page, then the same label after.
+- **As a video.** `--video` also records the page loading and each step, as a WebM. Chrome encodes it itself, so nothing else is installed. Long waits are shortened, and a video is at most a minute. It plays in **Open**, and the pull request comment links to it.
+- **With a feature flag on, then off.** `--flag new-checkout` takes the same look twice: once with the flag forced on, once forced off. Both must work. The flag goes in the address (`?new-checkout=true`) by default. `--flag-via cookie`, `storage` (the page's localStorage, set before its scripts run) or `header` put it where the app reads it, and `--flag theme=dark/light` gives the on and off values. The two are shown side by side, with what differs between them (the status, the title, errors).
 - **Where you see it.**
   - The agent's Results show an **In a browser** row: how many screenshots, how many before-and-after pairs, and whether the latest of each page still has errors.
   - **Open** shows each page's before and after side by side, with the errors.
   - The review scorecard is told what the screenshots showed, as the app's own finding rather than the agent's word.
-- **On the pull request, when you ask.** **Add them to the pull request** puts the screenshots in a ref of their own in the repository (`refs/agentmgr/looks/…`, not a branch: nothing to merge or delete). It then comments on the agent's pull request with before and after side by side, linked from that commit. Nothing is posted unless you press it, and an agent's own call is refused.
+- **On the pull request, when you ask.** **Add them to the pull request** puts the screenshots (and their videos) in a ref of their own in the repository (`refs/agentmgr/looks/…`, not a branch: nothing to merge or delete). It then comments on the agent's pull request with before and after side by side, linked from that commit. Nothing is posted unless you press it, and an agent's own call is refused.
 - **Phone apps.** With Xcode's iOS Simulator or Android's `adb` on this computer, `agentmgr look --ios <bundle id or deep link>` and `agentmgr look --android <package or deep link>` open the app in the simulator or emulator that is running, save a screenshot and print the errors the system logged; agents changing an iOS or Android app are asked to use them, with `--before` and `--label` as for pages.
 - **Limits.** Only local addresses can be opened (`localhost`, `127.0.0.1`), and an agent can only look at its own pages. Screenshots are kept with the brief, outside the repository (the last 40). It needs Chrome, Chromium, Brave or Edge on this computer; without one, agents aren't asked. Agents in a container aren't asked either, because this computer's Chrome can't reach their ports. `"look": false` in `config.json` stops asking agents.
 
@@ -1895,6 +1911,21 @@ An agent asked to fix login that starts rewriting payments is not stuck; it is w
 
 Accepting a lesson in a repository's standards gives it to every later agent there. Bug echo also checks the agents already at work: a model reads each one's diff against the lesson, and one that repeats the mistake shows in Glance with where, to **Tell it** or mark **Not the same**. Off with `"echo": { "enabled": false }` in config.json.
 
+## Only the tests a change touches
+
+On a big suite, running every test after each small fix is slow. Agent Manager works out which test files a change reaches and runs only those where it is safe to:
+
+- **How it picks.** A test reaches a changed file when it is the file, imports it (directly or through other files), names it by its path (a test that starts `bin/cli.js`), or is named after it (`CartTest.java` for `Cart.java`). Imports are followed for JavaScript and TypeScript, Python and Go; other languages go by name. No model is asked.
+- **When the whole suite runs anyway.** A change to package manifests or lock files, test or build configuration, `conftest.py`, CI files or a `.env` reaches everything, so every test runs. So does a changed file that no test is seen reaching, since an import built at run time can't be seen. A change to docs only runs nothing.
+- **The command.** `npm`, `pnpm`, `yarn` or `bun test` (through the package's test script), `node --test`, Jest, Vitest, Mocha, pytest and `go test` are narrowed to the picked files. A script with several steps, or a runner of the project's own, isn't narrowed. For those, give the command in `config.json`: `"testPick": { "commands": { "<project>": "node test/run.js {files}" } }`.
+- **Where it's used.**
+  - **Review rounds:** while the agent fixes findings, it is given the command for the tests its change touches, and asked to run the whole suite once before it says it's done.
+  - **Night watch:** a merged change's recorded test command runs only the tests that reach the files it changed.
+  - **Flaky-test hunts:** the whole suite runs once, then the repeated runs are only the tests the fix changed.
+  - The whole suite still runs before a pull request wherever it ran before.
+- **By hand.** `agentmgr tests-for [dir]` lists the tests your branch's change touches (`--base <ref>`, or `--files a,b`) and the command, and `--run` runs it.
+- **Off:** `"testPick": { "enabled": false }`.
+
 ## Night watch
 
 Does merged work still hold? For work merged in the last 14 days, the agent's recorded proof commands are run again against the latest main, in a checkout of their own. One that no longer gives the recorded result shows in Glance, with the commits since its merge that changed the same files. Off until you turn it on: **Night watch** at the foot of Glance (on or off, the hour, **Run now**, and what it found), or `agentmgr night-watch --on` (every night at 3, `--hour` to change) and `--run` to run it now. Commands that change things are never run.
@@ -2113,6 +2144,17 @@ agentmgr value edit OPS-7 --revenue 15000 --summary "Ends login timeouts for our
 agentmgr value report --kind quarter --current   # this quarter so far, as Markdown
 agentmgr value set --rate 140 --reports weekly,monthly,quarterly --at 08:30 --drive on
 ```
+
+## Agents and you
+
+One report of the work that merged, week by week, by the agents and by you: **Agents and you** at the foot of **Value** (**Show**, since it asks GitHub), or `agentmgr productivity` (`--weeks 12`, `--markdown` for a doc or a review).
+
+- **Three kinds of pull request.**
+  - **Agents:** opened by an agent on this computer. An agent's task finished with no pull request is counted next to them.
+  - **You with an AI assistant:** yours, whose description says an AI tool made it (a "Generated with Claude Code" line, a Co-Authored-By of Claude, Copilot, Codex…).
+  - **By hand:** the rest of yours.
+- **Also:** the agents' share of what merged, others' pull requests you reviewed, and how long each kind took from being opened to merging (the middle one).
+- **Where it comes from.** Yours are the pull requests you opened that merged, read from GitHub through `gh` as you, at most every 15 minutes (**Refresh** asks again). Agents on another computer count as yours, with AI or by hand. No model is called, and there are no money figures; **Value** has those.
 
 ## Quality: what happened after the merge
 

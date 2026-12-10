@@ -7146,6 +7146,7 @@ test('review rounds: settings, a critic\'s reply made safe, findings merged acro
   assert.deepEqual([agent.preReview.status, agent.preReview.round, agent.preReview.max, told.length], ['stalled', 1, 1, 1]);
   // Another round: what is open goes to the agent, and there is one more round to pass.
   pre2.again(agent.id);
+  for (let i = 0; i < 200 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 5)); // the tests it touches are looked up first
   assert.deepEqual([agent.preReview.status, agent.preReview.max, told.length], ['fixing', 2, 2]);
   assert.equal(pre2.stop(agent.id).preReview.status, 'stopped');
 
@@ -10252,7 +10253,7 @@ test('look: local addresses only, steps parsed, summary and scorecard fact, pull
 
   const l = (n, o) => ({ n, at: `2026-11-30T0${n}:00:00Z`, url: 'http://localhost:3000/s', label: 'settings', before: false, phone: false, title: 'S', status: 200, errors: [], failed: [], stepError: null, file: `${n}.png`, ...o });
   const list = [l(1, { before: true }), l(2, { errors: [{ type: 'console', text: 'boom' }] }), l(3), l(4, { label: 'home', url: 'http://localhost:3000/', status: 500 })];
-  assert.deepEqual(lookSummary(list), { count: 4, pages: 2, pairs: 1, errors: 1, at: list[3].at }, 'the latest of each page counts: settings is fixed, home is a 500');
+  assert.deepEqual(lookSummary(list), { count: 4, pages: 2, pairs: 1, errors: 1, videos: 0, flags: [], at: list[3].at }, 'the latest of each page counts: settings is fixed, home is a 500');
   assert.equal(lookSummary([]), null);
   assert.match(lookFacts(lookSummary(list))[0], /4 screenshots of 2 pages, 1 with a before and after; 1 of the latest still show/);
   assert.deepEqual(lookFacts(null), []);
@@ -10267,6 +10268,7 @@ test('look: a real headless Chrome opens a local page, follows the steps, and re
   const server = http.createServer((q, r) => {
     if (q.url === '/missing.js') return (r.statusCode = 404), r.end();
     r.setHeader('content-type', 'text/html');
+    if (q.url.startsWith('/flag')) return r.end('<title>Flag</title><input id="name"><button id="save" onclick="document.body.insertAdjacentHTML(\'beforeend\', \'<p class=toast>Saved</p>\')">Save</button><p id="f"></p><script>document.getElementById("f").textContent = "beta=" + (new URLSearchParams(location.search).get("beta") ?? localStorage.getItem("beta"))</script>');
     r.end(`<title>Settings</title><input id="name"><button id="save" onclick="document.body.insertAdjacentHTML('beforeend', '<p class=toast>Saved ' + document.querySelector('#name').value + '</p>')">Save</button><script src="/missing.js"></script><script>console.error('broken thing')</script>`);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -10280,6 +10282,12 @@ test('look: a real headless Chrome opens a local page, follows the steps, and re
     assert.ok(r.errors.some((e) => /broken thing/.test(e.text)), 'console.error reported');
     assert.ok(r.failed.some((f) => f.status === 404 && /missing\.js/.test(f.url)), 'the 404 reported');
     assert.equal(r.png.subarray(1, 4).toString(), 'PNG');
+    // A video of it, made in the same Chrome; a feature flag forced in localStorage before the page's scripts ran.
+    const v = await lookAt({ url: `${url}flag`, steps: ['type:#name=Ada', 'click:#save', 'wait-for:.toast'].map(parseStep), video: true, flag: { name: 'beta', value: 'on', via: 'storage' } });
+    assert.equal(v.webm?.subarray(0, 4).toString('hex'), '1a45dfa3', `a WebM (${v.videoError ?? 'no error'})`);
+    assert.match(v.text, /beta=on/);
+    const q = await lookAt({ url: `${url}flag`, flag: { name: 'beta', value: 'off', via: 'query' } });
+    assert.deepEqual([q.url, /beta=off/.test(q.text), q.webm], [`${url}flag?beta=off`, true, undefined]);
     const miss = await lookAt({ url, steps: [parseStep('click:#nope')], phone: true });
     assert.match(miss.stepError, /step 1 \(click #nope\): nothing visible matches #nope/);
     await assert.rejects(lookAt({ url: 'http://127.0.0.1:1/' }), /didn't open/);
@@ -10302,7 +10310,7 @@ test('look: kept with the brief, summarised on the agent; added to the pull requ
   const a = await looks.look('ag1', { url: 'http://localhost:3000/s', label: 'Settings page', steps: ['click:#x'] });
   assert.deepEqual([b.file, a.file, a.text], ['1-settings-page-before.png', '2-settings-page.png', 'steps 1']);
   assert.ok(fs.existsSync(a.path));
-  assert.deepEqual(agent.looks, { count: 2, pages: 1, pairs: 1, errors: 0, at: a.at });
+  assert.deepEqual(agent.looks, { count: 2, pages: 1, pairs: 1, errors: 0, videos: 0, flags: [], at: a.at });
   assert.throws(() => looks.file('ag1', '../brief.md'), /Not a screenshot/);
   // A cloud run's, after its own: numbered on, files copied, the summary counting them.
   const from = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-from-'));
@@ -13140,4 +13148,251 @@ test('skills shared by others: a SKILL.md, a skill folder or a folder of them; M
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('only the tests a change touches: followed through imports, paths and names; the command narrowed, or the whole suite and why', async () => {
+  const { pickFrom, narrowCommand, testsFor, isTest, usesOf, templateFor, pickSettings, pickLine } = await import('../src/testpick.js');
+  const { fixMessage } = await import('../src/prereview.js');
+  // Which files are tests: named ones; or, where nothing is named, what sits in test/ (not its helpers).
+  assert.equal(isTest('src/a.test.js'), true);
+  assert.equal(isTest('test/helpers.js'), false);
+  assert.equal(isTest('test/cart.js', false), true);
+  assert.equal(isTest('test/fixtures/x.js', false), false);
+  assert.equal(isTest('pkg/tests/test_cart.py'), true);
+  assert.equal(isTest('src/CartTest.java'), true);
+  assert.deepEqual(usesOf('a.js', "import x from './b.js';\nimport {\n  y,\n} from '../c';\nconst z = require('./d');\nawait import('./e.mjs');\nimport 'node:fs';"), ['./b.js', '../c', './d', './e.mjs', 'node:fs', 'path:./b.js', 'path:./e.mjs']);
+
+  const files = {
+    'package.json': '{}',
+    'src/money.js': "export const cents = (n) => n;",
+    'src/cart.ts': "import { cents } from './money.js';",
+    'src/unused.js': 'export const nothing = 1;',
+    'src/cli.js': "import './cart';",
+    'bin/run.js': "import '../src/cli.js';",
+    'test/helpers.js': "export const h = 1;",
+    'test/cart.test.js': "import '../src/cart';\nimport { h } from './helpers.js';",
+    'test/e2e.test.js': "spawn('node', [path.join(root, 'bin', 'run.js')]);",
+    'test/other.test.js': "import '../src/unused.js';",
+    'README.md': '# hi',
+    'py/shop/__init__.py': '',
+    'py/shop/price.py': 'def total(): pass',
+    'py/tests/test_price.py': 'from shop.price import total',
+    'go.mod': 'module example.com/m',
+    'tax/tax.go': 'package tax',
+    'tax/tax_test.go': 'package tax',
+    'api/api.go': 'package api\nimport (\n  "example.com/m/tax"\n  "fmt"\n)',
+    'api/api_test.go': 'package api',
+    'java/Cart.java': 'class Cart {}',
+    'java/CartTest.java': 'class CartTest {}',
+  };
+  const list = Object.keys(files);
+  const pick = (changed) => pickFrom(list, changed, (f) => files[f] ?? null);
+  // Through imports, two steps away; through a path a test names (bin/run.js starts the CLI).
+  assert.deepEqual(pick(['src/money.js']).tests, ['test/cart.test.js', 'test/e2e.test.js']);
+  assert.deepEqual(pick(['src/unused.js']).tests, ['test/other.test.js']);
+  assert.deepEqual(pick(['test/helpers.js']).tests, ['test/cart.test.js'], 'a helper: the tests that use it');
+  assert.deepEqual(pick(['test/other.test.js']).tests, ['test/other.test.js'], 'a changed test runs');
+  // Python modules from a source folder, Go packages through the module path, Java by name.
+  assert.deepEqual(pick(['py/shop/price.py']).tests, ['py/tests/test_price.py']);
+  assert.deepEqual(pick(['tax/tax.go']).tests, ['api/api_test.go', 'tax/tax_test.go']);
+  assert.deepEqual(pick(['java/Cart.java']).tests, ['java/CartTest.java']);
+  // Everything, and why; nothing for docs; the whole suite when no test reaches the change.
+  assert.deepEqual([pick(['package.json']).all, pick(['package.json']).why], [true, 'package.json changed, which every test depends on']);
+  assert.equal(pick(['src/money.js', '.github/workflows/ci.yml']).all, true);
+  assert.deepEqual([pick(['README.md']).tests, pick(['README.md']).why], [[], 'Only docs changed']);
+  const css = pick(['public/style.css']);
+  assert.deepEqual([css.tests, css.why, css.unreached], [[], 'No test reaches what changed', ['public/style.css']], 'a style is not a doc: nothing seen using it');
+
+  // The command for just those.
+  const pkg = (test) => () => ({ scripts: { test } });
+  assert.equal(narrowCommand('npm test', ['a.test.js', 'b c.test.js'], { readJson: pkg('jest --ci') }), "npm test -- a.test.js 'b c.test.js'");
+  assert.equal(narrowCommand('pnpm test', ['a.test.js'], { readJson: pkg('vitest run') }), 'pnpm test a.test.js');
+  assert.equal(narrowCommand('npm test', ['test/a.test.js'], { readJson: pkg('node --test --test-concurrency=1 test/') }), 'node --test --test-concurrency=1 test/a.test.js');
+  assert.equal(narrowCommand('npm test', ['test/a.test.js'], { readJson: pkg('NODE_ENV=test jest test/unit') }), 'NODE_ENV=test npx jest test/a.test.js', 'its own paths left out, the runner found through npx');
+  assert.equal(narrowCommand('npm test', ['a.js'], { readJson: pkg('node test/run.js') }), null, 'a runner of its own');
+  assert.equal(narrowCommand('npm test', ['a.js'], { readJson: pkg('lint && jest') }), null);
+  assert.equal(narrowCommand('CI=1 npx vitest run --reporter=dot src', ['src/a.test.ts']), 'CI=1 npx vitest run --reporter=dot src/a.test.ts');
+  assert.equal(narrowCommand('python3 -m pytest -q -k cart tests/', ['tests/test_a.py']), 'python3 -m pytest -q -k cart tests/test_a.py');
+  assert.equal(narrowCommand('go test -race ./...', ['tax/tax_test.go', 'api/api_test.go', 'tax/x_test.go']), 'go test -race ./tax ./api');
+  assert.equal(narrowCommand('make test', ['a']), null);
+  assert.equal(narrowCommand('npm test', ['test/a.js'], { template: 'node test/run.js {files}' }), 'node test/run.js test/a.js');
+  assert.equal(templateFor(pickSettings({ testPick: { commands: { shop: 'pytest {files}' } } }), { key: 'github.com/o/shop', name: 'shop' }), 'pytest {files}');
+  assert.equal(pickSettings({ testPick: { enabled: false } }).enabled, false);
+
+  // In a repository: what changed since the base, and the command.
+  const repo = tmp();
+  const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { cwd: repo }).toString().trim();
+  g('init', '-q', '-b', 'main');
+  for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', scripts: { test: 'node --test test/' } }), 'src/money.js': files['src/money.js'], 'src/unused.js': files['src/unused.js'], 'test/money.test.js': "import test from 'node:test';\nimport '../src/money.js';\ntest('money', () => {});", 'test/unused.test.js': "import '../src/unused.js';" })) {
+    fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+    fs.writeFileSync(path.join(repo, f), text);
+  }
+  g('add', '.');
+  g('commit', '-qm', 'start');
+  const base = g('rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(repo, 'src/money.js'), '\n// rounding');
+  const r = await testsFor(repo, { base, command: 'npm test' });
+  assert.deepEqual([r.changed, r.tests, r.total, r.narrowed, r.command], [['src/money.js'], ['test/money.test.js'], 2, true, 'node --test test/money.test.js']);
+  assert.equal(pickLine(r), '1 of 2 test files, those that reach the 1 changed file');
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  assert.match(execFileSync('sh', ['-c', r.command], { cwd: repo, env }).toString(), /# tests 1\n[\s\S]*# pass 1/, 'the command runs that test only');
+  const docs = await testsFor(repo, { changed: ['README.md'], command: 'npm test' });
+  assert.deepEqual([docs.command, docs.narrowed], [null, false], 'nothing to run for docs');
+  const unknown = await testsFor(repo, { base, command: 'make check' });
+  assert.deepEqual([unknown.command, unknown.narrowed], ['make check', false]);
+  assert.match(unknown.why, /"make check" can't be told which files to run/);
+
+  // In a folder of a bigger repository: its paths, from that folder.
+  fs.mkdirSync(path.join(repo, 'web/test'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'web/cart.js'), 'export const n = 1;');
+  fs.writeFileSync(path.join(repo, 'web/test/cart.test.js'), "import '../cart.js';");
+  g('add', '.');
+  g('commit', '-qm', 'web');
+  const webBase = g('rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(repo, 'web/cart.js'), '\n');
+  fs.appendFileSync(path.join(repo, 'src/money.js'), '\n');
+  const web = await testsFor(path.join(repo, 'web'), { base: webBase, command: 'npx jest' });
+  assert.deepEqual([web.changed, web.tests, web.command], [['cart.js'], ['test/cart.test.js'], 'npx jest test/cart.test.js'], 'what changed outside it is not its');
+
+  // Review rounds tell the agent the narrowed command while it fixes, and the whole suite once.
+  const msg = fixMessage({ round: 1, max: 4, findings: [{ id: 'R1-1', severity: 'major', title: 'Off by one', status: 'open' }], tests: r });
+  assert.match(msg, /While you fix, the tests your change touches are enough: `node --test test\/money\.test\.js` \(1 of 2 test files, those that reach the 1 changed file\)\. Run the whole suite \(`npm test`\) once, before you mark the brief done\./);
+  assert.doesNotMatch(fixMessage({ round: 1, max: 4, findings: [] }), /While you fix/);
+});
+
+test('look: a video of the steps, and a feature flag forced on then off, kept, summarised and put side by side on the pull request', async () => {
+  const { lookInto, parseFlag, flagDiff, lookSummary, lookFacts, looksMarkdown, Looks, lookPrompt } = await import('../src/look.js');
+  assert.deepEqual(parseFlag('new-checkout'), { name: 'new-checkout', on: 'true', off: 'false', via: 'query' });
+  assert.deepEqual(parseFlag('theme=dark/light', 'cookie'), { name: 'theme', on: 'dark', off: 'light', via: 'cookie' });
+  assert.throws(() => parseFlag('a b'), /A flag is a name/);
+  assert.throws(() => parseFlag('beta', 'env'), /set by query, cookie, storage, header/);
+  assert.match(lookPrompt(), /--video[\s\S]*--flag <name>/);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-flag-'));
+  const asked = [];
+  const take = async ({ url, video, flag }) => {
+    asked.push([video, flag]);
+    const off = flag?.value === 'false';
+    return { png: Buffer.from('png'), ...(video ? { webm: Buffer.from(`webm ${flag?.value}`) } : {}), title: 'Checkout', url, status: 200, errors: off ? [{ type: 'console', text: 'old path broke' }] : [], failed: [], text: '', stepError: null, ms: 1 };
+  };
+  const r = await lookInto(out, { url: 'http://localhost:3000/pay', label: 'checkout', video: true, flag: 'new-checkout' }, { take });
+  assert.deepEqual(asked, [[true, { name: 'new-checkout', value: 'true', via: 'query' }], [true, { name: 'new-checkout', value: 'false', via: 'query' }]]);
+  assert.deepEqual(r.made.map((m) => [m.entry.label, m.entry.file, m.entry.video, m.entry.flag.state]), [['checkout · new-checkout on', '1-checkout-new-checkout-on.png', '1-checkout-new-checkout-on.webm', 'on'], ['checkout · new-checkout off', '2-checkout-new-checkout-off.png', '2-checkout-new-checkout-off.webm', 'off']]);
+  assert.equal(fs.readFileSync(path.join(out, '2-checkout-new-checkout-off.webm'), 'utf8'), 'webm false');
+  assert.deepEqual(flagDiff(r.made[0].entry, r.made[1].entry), ['0 problems on, 1 off']);
+  const s = lookSummary(r.list);
+  assert.deepEqual([s.videos, s.flags], [2, ['new-checkout']]);
+  assert.match(lookFacts(s)[0], /; 2 recorded as video; with the feature flag new-checkout forced on and then off$/);
+  const md = looksMarkdown(r.list, (f) => `https://x/${f}`);
+  assert.match(md, /\*\*checkout\*\*[^\n]*\n\n\| `new-checkout` on \| `new-checkout` off \|\n\| --- \| --- \|\n\| <img src="https:\/\/x\/1-checkout-new-checkout-on\.png" width="400"><br>\[▶ Video\]\(https:\/\/x\/1-checkout-new-checkout-on\.webm\) \| <img src="https:\/\/x\/2-checkout-new-checkout-off\.png" width="400"><br>\[▶ Video\]\(https:\/\/x\/2-checkout-new-checkout-off\.webm\) \|\n\nOn and off differ: 0 problems on, 1 off\./);
+  // Not for a simulator; the oldest dropped with its video.
+  await assert.rejects(lookInto(out, { url: 'com.x', device: 'ios', video: true }, { take }), /for web pages, not a simulator/);
+  // Served, kept with an agent, and adopted from a cloud run with its video.
+  const agent = { id: 'ag9', workdir: '/w', prs: {} };
+  const looks = new Looks({ manager: { mustGet: () => agent, patch: (id, p) => Object.assign(agent, p) }, take });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-looks-ag-'));
+  looks.dir = () => dir;
+  const v = await looks.look('ag9', { url: 'http://localhost:3000/pay', label: 'pay', video: true, flag: 'beta=1/0', flagVia: 'cookie' });
+  assert.deepEqual([v.passes.length, v.differs, v.videoPath, path.basename(looks.file('ag9', v.video))], [2, [], path.join(dir, '2-pay-beta-off.webm'), '2-pay-beta-off.webm']);
+  assert.throws(() => looks.file('ag9', 'x.mp4'), /Not a screenshot or video/);
+  fs.writeFileSync(path.join(out, '9-run.png'), 'p');
+  fs.writeFileSync(path.join(out, '9-run.webm'), 'w');
+  const added = looks.adopt('ag9', out, [{ n: 9, file: '9-run.png', video: '9-run.webm', label: 'run', errors: [], failed: [], cloud: 'r1' }, { n: 10, file: '9-run.png', video: '../x.webm', label: 'bad video', errors: [], failed: [] }]);
+  assert.deepEqual(added.slice(-2).map((l) => [l.file, l.video ?? null]), [['3-run.png', '3-run.webm'], ['4-run.png', null]]);
+  assert.equal(fs.readFileSync(path.join(dir, '3-run.webm'), 'utf8'), 'w');
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('agents and you: merged work by the agents here, by you with an AI assistant and by hand, week by week, from GitHub at most every 15 minutes', async () => {
+  const { aiMade, weeksTo, productivity, productivityMarkdown, Productivity } = await import('../src/productivity.js');
+  assert.equal(aiMade('Fix it\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)'), true);
+  assert.equal(aiMade('Co-Authored-By: Claude Opus <noreply@anthropic.com>'), true);
+  assert.equal(aiMade('Hand-written fix'), false);
+  const t = new Date(2026, 11, 10, 12).getTime(); // a Thursday
+  const ws = weeksTo(t, 3);
+  assert.deepEqual(ws.map((w) => [w.label, w.current]), [['Week of Dec 7', true], ['Week of Nov 30', false], ['Week of Nov 23', false]]);
+  const at = (d, h = 12) => new Date(2026, 11, d, h).toISOString();
+  const agents = [
+    { id: 'a1', kind: 'task', prs: { 1: { url: 'https://github.com/o/r/pull/1', state: 'MERGED', mergedAt: at(8) } } },
+    { id: 'a2', kind: 'task', prs: { 2: { url: 'https://github.com/o/r/pull/2', state: 'MERGED', mergedAt: at(2) } } },
+    { id: 'a3', kind: 'task', prs: {}, brief: { status: 'done', updatedAt: at(9) } },
+    { id: 'a4', kind: 'task', prs: { 4: { url: 'https://github.com/o/r/pull/4', state: 'OPEN' } } },
+  ];
+  const mine = [
+    { url: 'https://github.com/o/r/pull/1', createdAt: at(7, 12), closedAt: at(8) }, // the agent's, seen on GitHub: opened a day before
+    { url: 'https://github.com/o/r/pull/5', createdAt: at(9, 10), closedAt: at(9, 14), body: 'Generated with [Claude Code]' },
+    { url: 'https://github.com/o/r/pull/6', createdAt: at(1, 0), closedAt: at(3, 0), body: 'By me' },
+    { url: 'https://github.com/o/r/pull/7', createdAt: at(1), closedAt: new Date(2026, 9, 1).toISOString(), body: '' }, // before the weeks
+  ];
+  const reviewed = [{ url: 'https://github.com/x/y/pull/9', closedAt: at(8) }];
+  const v = productivity({ agents, mine, reviewed, weeks: ws });
+  assert.deepEqual(v.weeks.map((r) => [r.agents, r.finished, r.withAi, r.byHand, r.reviewed, r.agentShare]), [[1, 1, 1, 0, 1, 50], [1, 0, 0, 1, 0, 50], [0, 0, 0, 0, 0, null]]);
+  assert.deepEqual(v.weeks[0].hoursToMerge, { agents: 24, withAi: 4, byHand: null });
+  assert.deepEqual([v.totals.merged, v.totals.agentShare, v.totals.hoursToMerge.byHand], [4, 50, 48]);
+  const md = productivityMarkdown(v);
+  assert.match(md, /^# Agents and you, the last 3 weeks\n\n4 pull requests merged: 2 by agents here, 1 by you with an AI assistant, 1 by you by hand \(50% by agents\)\. Agents also finished 1 task with no pull request, and you reviewed 1 of others'\./);
+  assert.match(md, /\| Week of Dec 7 \(so far\) \| 1 \| 1 \| 1 \| 0 \| 50% \| 1 \|/);
+  assert.doesNotMatch(md, /\$/, 'no money');
+
+  // GitHub asked once per 15 minutes, as you, on the hosts of the agents' pull requests too.
+  let clock = t;
+  const asked = [];
+  const search = async (args, host) => (asked.push([host, args[2], args[3], args[5]]), args[2] === '--author' ? JSON.stringify(mine) : JSON.stringify(reviewed));
+  const store = { list: () => [...agents, { id: 'g', kind: 'task', prs: { 1: { url: 'https://ghe.acme.io/o/r/pull/3', state: 'OPEN' } } }] };
+  const p = new Productivity({ store, search, now: () => clock });
+  const prev = process.env.AGENTMGR_NO_GH;
+  delete process.env.AGENTMGR_NO_GH;
+  try {
+    const r = await p.view({ weeks: 3 });
+    assert.deepEqual([r.totals.merged, r.github.ok], [4, true]);
+    assert.deepEqual(asked, [['github.com', '--author', '@me', '>=2026-11-23'], ['github.com', '--reviewed-by', '@me', '>=2026-11-23'], ['ghe.acme.io', '--author', '@me', '>=2026-11-23'], ['ghe.acme.io', '--reviewed-by', '@me', '>=2026-11-23']].map(([h, a, b, c]) => [h, a, b, c]));
+    clock += 60_000;
+    await p.view({ weeks: 3 });
+    assert.equal(asked.length, 4, 'kept for 15 minutes');
+    await p.view({ weeks: 3, refresh: true });
+    assert.equal(asked.length, 8);
+    const failing = new Productivity({ store: { list: () => agents }, search: async () => { throw Object.assign(new Error('x'), { stderr: 'gh: not logged in' }); }, now: () => t });
+    const f = await failing.view({ weeks: 3 });
+    assert.deepEqual([f.github.ok, f.github.error, f.totals.agents], [false, 'github.com: gh: not logged in; github.com: gh: not logged in', 2]);
+    assert.match(f.markdown, /_Your own pull requests aren't counted: github\.com: gh: not logged in/);
+  } finally {
+    if (prev !== undefined) process.env.AGENTMGR_NO_GH = prev;
+  }
+  process.env.AGENTMGR_NO_GH = '1';
+  try {
+    assert.equal((await new Productivity({ store: { list: () => [] }, search }).view()).github.error, 'GitHub is off here (AGENTMGR_NO_GH)');
+  } finally {
+    if (prev === undefined) delete process.env.AGENTMGR_NO_GH;
+    else process.env.AGENTMGR_NO_GH = prev;
+  }
+});
+
+test('snippets: checked, found by name, those for a project, and the text added under each name', async () => {
+  const { cleanSnippet, forProject, suffixOf, Snippets } = await import('../src/snippets.js');
+  assert.deepEqual(cleanSnippet({ name: '  Deploy\n here ', text: ' x ' }), { name: 'Deploy here', text: 'x', when: 'pick', projects: [] });
+  assert.deepEqual(cleanSnippet({ name: 'AI', text: 'y', projects: 'shop, api ,' }), { name: 'AI', text: 'y', when: 'projects', projects: ['shop', 'api'] });
+  assert.throws(() => cleanSnippet({ name: 'x'.repeat(61), text: 'y' }), /name of up to 60/);
+  assert.throws(() => cleanSnippet({ name: 'x', text: 'y'.repeat(4001) }), /at most 4000/);
+  assert.throws(() => cleanSnippet({ name: 'x', text: 'y', when: 'often' }), /When is one of pick, always, projects/);
+  // A change keeps what isn't given.
+  assert.deepEqual(cleanSnippet({ when: 'projects' }, { name: 'AI', text: 'y', when: 'pick', projects: ['shop'] }), { name: 'AI', text: 'y', when: 'projects', projects: ['shop'] });
+  const info = { key: 'repo:github.com/acme/shop', name: 'shop', shortcut: 'sh', full: 'acme/shop' };
+  assert.equal(forProject({ when: 'projects', projects: ['SH'] }, info), true, 'by shortcut, any case');
+  assert.equal(forProject({ when: 'projects', projects: ['acme/shop'] }, info), true);
+  assert.equal(forProject({ when: 'projects', projects: ['api'] }, info), false);
+  assert.equal(forProject({ when: 'always', projects: [] }, {}), true);
+  assert.equal(forProject({ when: 'pick', projects: [] }, info), false);
+  assert.equal(suffixOf([{ name: 'A', text: 'one' }, { name: 'B', text: 'two' }]), '## A\n\none\n\n## B\n\ntwo');
+  const s = new Snippets({ file: path.join(tmp(), 'snippets.json') });
+  assert.deepEqual(s.list(), []);
+  const d = s.save({ name: 'Deploy', text: 'Railway' });
+  const a = s.save({ name: 'AI assistant', text: 'Claude API', projects: ['shop'] });
+  assert.deepEqual(s.pick(info).list.map((x) => x.name), ['AI assistant']);
+  assert.deepEqual(s.pick(info, ['deploy', d.id]).list.map((x) => x.name), ['Deploy'], 'by name or id, once');
+  assert.deepEqual(s.pick(info, []).list, []);
+  assert.throws(() => s.pick(info, ['Nope']), /No snippet named Nope/);
+  assert.throws(() => s.save({ name: 'ai ASSISTANT', text: 'z' }), /already a snippet named/);
+  assert.equal(s.save({ text: 'Claude API, latest model' }, a.id).text, 'Claude API, latest model');
+  assert.deepEqual(s.remove('Deploy'), { removed: d.id });
+  assert.throws(() => s.remove('Deploy'), /No such snippet/);
 });

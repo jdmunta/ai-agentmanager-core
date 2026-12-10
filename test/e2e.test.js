@@ -8298,3 +8298,43 @@ test('sandbox for checks: off until turned on, kept in config.json, set by the p
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).sandbox, { on: true, for: ['proof'], net: ['registry.npmjs.org'] });
   await call('PUT', '/sandbox', { on: false });
 });
+
+test('snippets: saved text added to new agents\' requests, ticked or set for every agent or a project; yours to set', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'abc123' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shopfront-'));
+  const ids = [];
+  try {
+    assert.equal((await call('POST', '/snippets', { name: 'Deploy', text: 'x' }, asAgent)).status, 403, 'not an agent\'s to set');
+    assert.equal((await call('POST', '/snippets', { name: 'Deploy', text: '' })).status, 400);
+    assert.match((await call('POST', '/snippets', { name: 'x', text: 'y', when: 'projects' })).body.error, /Name the projects/);
+    for (const s of [
+      { name: 'Deploy', text: 'Deploy to Railway with its CLI.' },
+      { name: 'Code home', text: 'The code lives in github.com/acme; open pull requests there.', when: 'always' },
+      { name: 'AI assistant', text: 'Use the Claude API with the latest model.', projects: path.basename(dir) },
+    ]) ids.push((await call('POST', '/snippets', s)).body.id);
+    assert.equal((await call('POST', '/snippets', { name: 'deploy', text: 'again' })).status, 409, 'one per name');
+    // Which come ticked for a folder: every agent's, and the project's.
+    const v = (await call('GET', `/snippets?dir=${encodeURIComponent(dir)}`)).body;
+    assert.deepEqual([v.project, v.list.map((s) => [s.name, s.on, s.when])], [path.basename(dir), [['Deploy', false, 'pick'], ['Code home', true, 'always'], ['AI assistant', true, 'projects']]]);
+    // Not named: those for its project go in, at the end of the request, each under its name.
+    const [a] = (await call('POST', '/agents', { intent: 'Add a search box', dir, start: false })).body;
+    assert.equal(a.intent, 'Add a search box\n\n## Code home\n\nThe code lives in github.com/acme; open pull requests there.\n\n## AI assistant\n\nUse the Claude API with the latest model.');
+    assert.deepEqual(a.snippets, ['Code home', 'AI assistant']);
+    assert.equal(a.name, 'add-a-search-box', 'named from your words, not the snippets');
+    // Ticked: exactly those; none ticked: none.
+    const [b] = (await call('POST', '/agents', { intent: 'Ship it', dir, start: false, snippets: ['deploy'] })).body;
+    assert.equal(b.intent, 'Ship it\n\n## Deploy\n\nDeploy to Railway with its CLI.');
+    const [c] = (await call('POST', '/agents', { intent: 'Plain', dir, start: false, snippets: [] })).body;
+    assert.deepEqual([c.intent, c.snippets ?? null], ['Plain', null]);
+    const bad = await call('POST', '/agents', { intent: 'x', dir, start: false, snippets: ['Nope'] });
+    assert.deepEqual([bad.status, bad.body.error], [400, 'No snippet named Nope (see agentmgr snippets)']);
+    // Changed and removed.
+    assert.equal((await call('PUT', `/snippets/${ids[0]}`, { when: 'always' })).body.when, 'always');
+    assert.equal((await call('DELETE', `/snippets/${ids[0]}`, undefined, asAgent)).status, 403);
+    for (const x of [a, b, c]) await call('DELETE', `/agents/${x.id}`);
+  } finally {
+    for (const id of ids) await call('DELETE', `/snippets/${id}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.deepEqual((await call('GET', '/snippets')).body.list, []);
+});

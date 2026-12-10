@@ -823,6 +823,7 @@ export class AgentManager extends EventEmitter {
     fixing,
     skills,
     mcp,
+    snippets,
   }) {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
@@ -947,6 +948,15 @@ export class AgentManager extends EventEmitter {
     if (own && own !== level) {
       agent.autonomy = own !== 'ask' ? { level: own, log: [], seen: {} } : null;
       if (acceptance === undefined || acceptance === null) agent.acceptance = (own !== 'ask' ? true : this.config.acceptance) ? { status: 'writing', wait: true, points: [] } : null;
+    }
+    // Snippets (snippets.js): your saved text, ticked or set for its project, at the end of the
+    // request. Those set by themselves only on agents you start, not the assistant's, a big task's or a trigger's.
+    if (plainTask && this.snippets && (snippets != null || (!startedBy && !trigger))) {
+      const add = this.snippets.pick(this.projectInfo(agent), snippets);
+      if (add.list.length) {
+        agent.intent = `${agent.intent}\n\n${add.text}`;
+        agent.snippets = add.list.map((x) => x.name);
+      }
     }
     // The PR a reviewer reviews isn't its own: it stays "mentioned", so landing and the rest leave it alone.
     for (const pr of refs.prs) agent.prs[pr.url] = { ...pr, source: pr.url === agent.reviewing?.url ? 'mentioned' : 'intent' };

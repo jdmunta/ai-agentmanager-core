@@ -46,6 +46,7 @@ import { briefDir } from './brief.js';
 import { held } from './hold.js';
 import { isTest } from './logical.js';
 import { FlakyTracker, QUIET_DAYS, trackedView } from './flakytrack.js';
+import { pickSettings, templateFor, testsFor } from './testpick.js';
 
 export const FINDINGS_FILE = 'FINDINGS.json';
 export const findingsPath = (agentId) => path.join(briefDir(agentId), FINDINGS_FILE);
@@ -372,7 +373,7 @@ export function flakyCheckPrompt(h, report, diff) {
 }
 
 /** The draft pull request's description: each test, why it failed, the fix, the counts. */
-export function flakyPrBody(h, report, check, bugs = [], testCommand = null, reruns = FLAKY_RERUNS) {
+export function flakyPrBody(h, report, check, bugs = [], testCommand = null, reruns = FLAKY_RERUNS, only = null) {
   return [
     `Steadies tests that failed now and then${h.path ? ` in \`${h.path}\`` : ''}, from a flaky test hunt.`,
     (report?.tests ?? []).map((t) => `**${t.name}**${t.file ? ` (\`${t.file}\`)` : ''}\n\n- Why: ${t.cause || '—'}\n- Fix: ${t.fix || '—'}\n- Failed ${t.before.fails} of ${t.before.runs} runs before, ${t.after.fails} of ${t.after.runs} after${report.command ? `, run with \`${report.command}\`` : ''}.`).join('\n\n'),
@@ -381,7 +382,7 @@ export function flakyPrBody(h, report, check, bugs = [], testCommand = null, rer
     [
       '- Only tests, their helpers and fixtures changed.',
       `- The whole suite passes${report?.suite?.command ? ` (\`${report.suite.command}\`)` : ''}.`,
-      testCommand ? `- Run again here ${reruns} times in a row before this pull request: \`${testCommand}\` passed each time.` : null,
+      testCommand && only ? `- Run again here before this pull request: \`${testCommand}\` passed once, then the tests it changed (\`${only}\`) passed ${reruns - 1} more times in a row.` : testCommand ? `- Run again here ${reruns} times in a row before this pull request: \`${testCommand}\` passed each time.` : null,
       check ? `- The AI judge reviewed the fix: ${check.reason || 'it holds up'} (confidence ${Math.round(check.confidence * 100)}%).` : null,
     ]
       .filter(Boolean)
@@ -1235,6 +1236,14 @@ export class BugHunts {
     this.store.save();
   }
 
+  /** The command for only the tests among `files`, or null (testpick.js). */
+  async onlyTests(agent, command, files) {
+    const s = pickSettings(this.manager.config ?? {});
+    if (!s.enabled || !files.length) return null;
+    const r = await testsFor(agent.workdir, { changed: files, command, template: templateFor(s, this.manager.projectInfo?.(agent) ?? {}) }).catch(() => null);
+    return r?.narrowed ? r.command : null;
+  }
+
   /**
    * A test writer or steadier is done: only test files changed, the suite passes (run again here
    * when the hunt has a test command: once for new tests, a few times in a row for a flaky fix)
@@ -1252,12 +1261,15 @@ export class BugHunts {
       const files = changedPaths(diff);
       const flaky = h.mode === 'flaky';
       problem ??= flaky ? flakyProblem(report, files) : testsProblem(report, files);
-      // A flaky fix that passes once proves little: a few times in a row.
+      // A flaky fix that passes once proves little: a few times in a row. The whole suite once,
+      // then only the tests it changed, when the command can be told which (testpick.js).
+      const only = !problem && flaky && h.testCommand && agent?.workdir ? await this.onlyTests(agent, h.testCommand, files) : null;
       for (let i = 0; !problem && h.testCommand && i < (flaky ? FLAKY_RERUNS : 1); i++) {
-        const t = await this.git.test(agentId, h.testCommand).catch((e) => ({ passed: false, output: e.message }));
+        const command = i > 0 && only ? only : h.testCommand;
+        const t = await this.git.test(agentId, command).catch((e) => ({ passed: false, output: e.message }));
         if (!t.passed) {
           const ran = report?.suite?.command && report.suite.command !== h.testCommand ? ` It ran them with \`${report.suite.command}\`, where they passed.` : '';
-          problem = `The tests fail with ${h.testCommand}${flaky ? ` (run ${i + 1} of ${FLAKY_RERUNS})` : ''}${t.output ? `: ${failedLines(t.output)}` : ''}.${ran}`;
+          problem = `The tests fail with ${command}${flaky ? ` (run ${i + 1} of ${FLAKY_RERUNS})` : ''}${t.output ? `: ${failedLines(t.output)}` : ''}.${ran}`;
         }
       }
       let check = null;
@@ -1283,7 +1295,7 @@ export class BugHunts {
           await this.git.commit(agentId, title).catch((e) => {
             if (!/nothing to commit/i.test(e.message)) throw e;
           });
-          const pr = await this.git.pr(agentId, { title, body: flaky ? flakyPrBody(h, report, check, bugs, h.testCommand ?? null) : testsPrBody(h, report, check, bugs, h.testCommand ?? null), draft: true });
+          const pr = await this.git.pr(agentId, { title, body: flaky ? flakyPrBody(h, report, check, bugs, h.testCommand ?? null, FLAKY_RERUNS, only) : testsPrBody(h, report, check, bugs, h.testCommand ?? null), draft: true });
           r.tests = { ...base, state: 'pr', prUrl: pr.url ?? null, check: check ? { confidence: check.confidence, reason: clip(check.reason, 600) } : null };
           this.log(`bughunt: ${h.name}: ${flaky ? 'the flaky fix' : 'tests'} as a draft pull request ${r.tests.prUrl ?? '(no link)'}`);
         } catch (e) {

@@ -128,6 +128,16 @@ export function detectTestCommand({ exists, read }) {
   return null;
 }
 
+/** An agent's project's test command: set for the project, else found in its folder, else the agent's usual one. */
+export function testCommandOf(manager, agent, runs = [], store = manager.store) {
+  const p = manager.projectInfo(agent);
+  const set = Object.values(store.data.projects ?? {}).find((x) => x.key === p?.key)?.testCommand;
+  if (set) return set;
+  const dir = agent.workdir;
+  const found = dir && fs.existsSync(dir) ? detectTestCommand({ exists: (n) => fs.existsSync(path.join(dir, n)), read: (n) => fs.readFileSync(path.join(dir, n), 'utf8') }) : null;
+  return found ?? usualCommand(runs);
+}
+
 /** The command the agent ran most (its last run of it wins ties): what it thinks the tests are. */
 export function usualCommand(runs) {
   const n = new Map();
@@ -326,12 +336,7 @@ export class Evals {
 
   /** The project's test command: set for the project, else found in its files, else the agent's usual one. */
   testCommand(agent, runs = []) {
-    const p = this.manager.projectInfo(agent);
-    const set = Object.values(this.store.data.projects ?? {}).find((x) => x.key === p?.key)?.testCommand;
-    if (set) return set;
-    const dir = agent.workdir;
-    const found = dir && fs.existsSync(dir) ? detectTestCommand({ exists: (n) => fs.existsSync(path.join(dir, n)), read: (n) => fs.readFileSync(path.join(dir, n), 'utf8') }) : null;
-    return found ?? usualCommand(runs);
+    return testCommandOf(this.manager, agent, runs, this.store);
   }
 
   /** How many times the project's tests are run each time (1: once, and once more when that fails). */
