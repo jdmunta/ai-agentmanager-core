@@ -1016,7 +1016,7 @@
     <dialog id="big-dialog">
       <form id="big-form" class="alerts-body">
         <h2>New big task</h2>
-        <p class="hint">One large piece of work in a project. It's planned into a graph of tasks: contracts first, then the parts that build on them, many agents at once. Each finished part is merged into one shared branch; then an integrator agent checks the whole. Nothing is pushed until you open its pull request.</p>
+        <p class="hint">One large piece of work in a project, or across a few. It's planned into a graph of tasks: contracts first, then the parts that build on them, many agents at once. Each finished part is merged into one shared branch; then an integrator agent checks the whole. Nothing is pushed until you open its pull request, unless you let parts run on other machines.</p>
         <label>The request
           <textarea name="text" rows="6" required placeholder="Add multi-currency support: prices stored with a currency, conversion rates refreshed daily, the API and checkout page showing the shopper's currency. With tests."></textarea>
         </label>
@@ -1028,6 +1028,18 @@
         <label>Check before each part lands <span class="hint">(optional, run in the part's worktree)</span>
           <input name="check" placeholder="npm test">
         </label>
+        <details class="guess-row" id="big-also-row">
+          <summary>More repositories <span class="hint">(work that spans a library and the app using it, say)</span></summary>
+          <p class="hint">Each task changes one repository; each gets its own shared branch, integrator and pull request.</p>
+          <div id="big-also"></div>
+        </details>
+        <details class="guess-row">
+          <summary>Other machines <span class="hint">(when this computer has no room)</span></summary>
+          <p class="hint">Parts past the number here run on your hub's machines, then as cloud runs, from the shared branch pushed to the repository's remote. Their work comes back and lands the same way.</p>
+          <label class="check"><input type="checkbox" name="hub"> Hub machines</label>
+          <label class="check"><input type="checkbox" name="cloud"> Cloud runs <span class="hint">(GitHub Actions minutes)</span></label>
+          <label>On this computer at once <input name="here" type="number" min="0" max="12" value="2"></label>
+        </details>
         <details class="guess-row">
           <summary>Skills and MCP servers <span class="hint">(every task's agent gets them)</span></summary>
           <label>Skills <span class="hint">a SKILL.md, a skill's folder or a folder of skills, one a line</span>

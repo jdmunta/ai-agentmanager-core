@@ -25,7 +25,7 @@ import { parseBrief } from './brief.js';
 import { MAX_LOOKS } from './look.js';
 
 export const WORKFLOW = '.github/workflows/agentmgr-cloud.yml';
-export const WORKFLOW_VERSION = 2;
+export const WORKFLOW_VERSION = 3;
 /** The version a workflow file says it is (files from before versions are 1). */
 export const workflowVersion = (text) => Number(/^# agentmgr-cloud-workflow: (\d+)/m.exec(String(text ?? ''))?.[1] ?? 1);
 const POLL_MS = 30_000;
@@ -55,6 +55,10 @@ on:
       base:
         description: Branch to start from (empty for the default branch)
         required: false
+      open_pr:
+        description: Open a pull request (no for a big task's part, brought back by Agent Manager)
+        required: false
+        default: 'yes'
 permissions:
   contents: write
   pull-requests: write
@@ -125,6 +129,7 @@ jobs:
       - name: Push the branch and open the pull request
         env:
           GH_TOKEN: \${{ github.token }}
+          OPEN_PR: \${{ inputs.open_pr }}
         run: |
           git config user.name "AI Agent Manager"
           git config user.email "agentmgr@users.noreply.github.com"
@@ -132,6 +137,7 @@ jobs:
           if git diff --cached --quiet; then echo "No changes" > "$RUNNER_TEMP/agentmgr/result.txt"; exit 0; fi
           git commit -q -m "$(printf '%s' "$INTENT" | head -c 72)"
           git push -q origin "agentmgr/cloud-$RUN_ID"
+          if [ "$OPEN_PR" = "no" ]; then echo "Branch pushed: agentmgr/cloud-$RUN_ID" > "$RUNNER_TEMP/agentmgr/result.txt"; exit 0; fi
           BODY="$RUNNER_TEMP/agentmgr/BRIEF.md"; [ -f "$BODY" ] || { echo "The agent wrote no brief." > "$BODY"; }
           gh pr create --head "agentmgr/cloud-$RUN_ID" --title "$(printf '%s' "$INTENT" | head -c 72)" --body-file "$BODY" > "$RUNNER_TEMP/agentmgr/result.txt" 2>&1 || echo "Branch pushed; the pull request could not be opened (allow GitHub Actions to create pull requests in the repository settings)" >> "$RUNNER_TEMP/agentmgr/result.txt"
       - uses: actions/upload-artifact@v4
@@ -226,7 +232,7 @@ export class Cloud {
       sha,
       message: 'Update the Agent Manager cloud agent workflow',
       title: 'Update the Agent Manager cloud agent workflow',
-      body: "Cloud runs start sooner and check pages in a browser: the project's dependencies are installed before the agent starts, from a cache kept between runs (packages only), and the agent takes screenshots of pages it changed with a headless Chrome (`agentmgr look --out`), which come back to Agent Manager with the run. Still workflow_dispatch only: nothing runs until a run is started.",
+      body: "Cloud runs start sooner and check pages in a browser: the project's dependencies are installed before the agent starts, from a cache kept between runs (packages only), and the agent takes screenshots of pages it changed with a headless Chrome (`agentmgr look --out`), which come back to Agent Manager with the run. A run can also skip opening a pull request (`open_pr: no`), for a big task's part that Agent Manager brings back to the big task's shared branch. Still workflow_dispatch only: nothing runs until a run is started.",
     });
     this.data.setups[st.slug] = { ...this.data.setups[st.slug], updatePr: pr };
     this.save();
@@ -262,15 +268,17 @@ export class Cloud {
   }
 
   /** Start a run: the workflow with the request; the run on GitHub is found a moment later. */
-  async start(ref, intent, { base = '', entry = this.project(ref) } = {}) {
+  async start(ref, intent, { base = '', entry = this.project(ref), pr = true } = {}) {
     const text = String(intent ?? '').trim();
     if (!text) throw err(400, 'What should the agent do?');
     if (text.length > 20_000) throw err(400, 'That request is too long for a workflow input');
     const st = await this.status(ref, entry);
     if (!st.workflow) throw err(409, st.setupPr ? `Merge the setup pull request first: ${st.setupPr}` : 'Set up cloud runs for this project first');
     const id = crypto.randomBytes(5).toString('hex');
-    await this.run(this.gh, ['workflow', 'run', path.basename(WORKFLOW), '-R', st.slug, '-f', `run_id=${id}`, '-f', `intent=${text}`, ...(base ? ['-f', `base=${base}`] : [])], {});
-    const r = { id, project: entry.shortcut, slug: st.slug, intent: text, base: base || null, status: 'queued', at: new Date().toISOString(), runId: null, url: null, pr: null, brief: null, result: null };
+    // No pull request: asked of a workflow that has the input (3 on); an older one's is closed when collected.
+    const noPr = !pr && st.version >= 3;
+    await this.run(this.gh, ['workflow', 'run', path.basename(WORKFLOW), '-R', st.slug, '-f', `run_id=${id}`, '-f', `intent=${text}`, ...(base ? ['-f', `base=${base}`] : []), ...(noPr ? ['-f', 'open_pr=no'] : [])], {});
+    const r = { id, project: entry.shortcut, slug: st.slug, intent: text, base: base || null, noPr: !pr, status: 'queued', at: new Date().toISOString(), runId: null, url: null, pr: null, brief: null, result: null };
     this.data.runs.push(r);
     this.data.runs = this.data.runs.slice(-200);
     this.save();
@@ -309,6 +317,11 @@ export class Cloud {
     }
     const prs = JSON.parse(String(await this.run(this.gh, ['pr', 'list', '-R', r.slug, '--head', `agentmgr/cloud-${r.id}`, '--state', 'all', '--json', 'url,state'], {}).catch(() => '[]')) || '[]');
     r.pr = prs[0]?.url ?? null;
+    if (r.noPr && r.pr && prs[0]?.state === 'OPEN') {
+      // Asked for none (a big task's part) but the workflow is older: its branch is what comes back.
+      await this.run(this.gh, ['pr', 'close', r.pr, '-R', r.slug, '--comment', 'Opened by an older Agent Manager workflow: this run is part of a big task, and its branch is brought back to the big task\'s shared branch instead.'], {}).catch(() => {});
+      r.pr = null;
+    }
     r.status = conclusion === 'success' ? 'completed' : conclusion === 'cancelled' ? 'cancelled' : 'failed';
     r.endedAt = new Date().toISOString();
     this.log(`cloud: ${r.id} ${r.status}${r.pr ? `: ${r.pr}` : ''}`);

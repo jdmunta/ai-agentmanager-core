@@ -273,6 +273,17 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       if (input.startsWith('You split one task')) {
         return json({ tasks: [{ id: 'a', title: 'UI part A', owns: ['ui/a.txt'] }, { id: 'b', title: 'UI part B', owns: ['ui/b.txt'], dependsOn: ['a'] }] });
       }
+      // Across two repositories: the library's function, then the app that uses it.
+      const spans = input.match(/The work spans 2 repositories: (\S+), (\S+)\./);
+      if (spans) {
+        return json({
+          tasks: [
+            { id: 'lib', repo: spans[2], title: 'Add parse() to the library', owns: ['lib/'], provides: 'parse(text) returns a date' },
+            { id: 'app', repo: spans[1], title: 'Use parse() in the app', owns: ['app/'], dependsOn: ['lib'] },
+          ],
+          note: 'Library first',
+        });
+      }
       return json({
         tasks: [
           { id: 'api', title: 'Define the API contract', owns: ['api/'], provides: 'GET /items returns [{id, name}]', dependsOn: [] },

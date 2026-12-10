@@ -27,7 +27,7 @@ import { Announcer } from './announce.js';
 import { Autonomy, LEVELS as AUTONOMY_LEVELS, parseLevel } from './autonomy.js';
 import { Autopilot } from './autopilot.js';
 import { Goals, goalMarkdown } from './goals.js';
-import { BigTasks, bigMarkdown } from './bigtasks.js';
+import { BigTasks, bigMarkdown, placesOf } from './bigtasks.js';
 import { Budgets } from './budgets.js';
 import { stats } from './stats.js';
 import { Playbooks } from './playbooks.js';
@@ -128,6 +128,7 @@ import { Evals, readTail, stateHash } from './eval.js';
 import { engineOf } from './engines/index.js';
 import { Mcp } from './mcp.js';
 import * as git from './git.js';
+import { hubApi, joinedHub } from './hubclient.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -343,7 +344,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     manager,
     config,
     ship: shipAgent,
-    managed: (id) => backlog.items().some((it) => it.agentId === id && ['active', 'review'].includes(it.status) && backlog.levelFor(it) !== 'off'),
+    // Opened by autopilot, or landed by a big task (here, or a part sent to this machine by a hub): never a pull request of its own.
+    managed: (id) => manager.store.get(id)?.startedBy === 'big-task' || backlog.items().some((it) => it.agentId === id && (String(it.owner ?? '').startsWith('big:') || (['active', 'review'].includes(it.status) && backlog.levelFor(it) !== 'off'))),
     log: (m) => console.log(`[agentmgr] ${m}`),
   });
   // Backlog work the scorecard calls ready goes on to a pull request (and merged) by itself.
@@ -409,7 +411,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Daily or weekly goals across projects, planned into backlog tasks and seen through (goals.js).
   const goals = new Goals({ manager, store, backlog, config });
   // One large piece of work, a graph of tasks run by many agents at once on one shared branch (bigtasks.js).
-  const bigTasks = new BigTasks({ manager, store, backlog, review, config });
+  // Parts on other machines, when a big task allows them: cloud runs, and the hub as its admin
+  // (the token from $AGENTMGR_HUB_TOKEN, `agentmgr secret set AGENTMGR_HUB_TOKEN`, or the hub on this Mac).
+  const hubToken = () => {
+    try {
+      return manager.vault.store.get('AGENTMGR_HUB_TOKEN') || null;
+    } catch {
+      return null;
+    }
+  };
+  const bigTasks = new BigTasks({ manager, store, backlog, review, config, cloud, hub: (method, route, body) => hubApi({ token: hubToken(), timeoutMs: 60_000 }, method, route, body), machine: () => joinedHub()?.runnerId ?? null });
   // What agents got done, appended to a CSV for reviews (worklog.js).
   const me = identity().then((i) => i.display, () => '');
   const worklog = new WorkLog({ manager, store, config, who: me });
@@ -2675,7 +2686,15 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.delete('/goals/:id', wrap((req) => goals.remove(req.params.id)));
   api.get('/goals/:id/summary', wrap((req) => ({ markdown: goalMarkdown(goals.view(goals.get(req.params.id))) })));
   api.get('/big', wrap(() => bigTasks.list()));
-  api.post('/big', wrap((req) => (req.body?.skills || req.body?.mcp ? yourAttach(req) : null, bigTasks.create(req.body ?? {}))));
+  api.post(
+    '/big',
+    wrap((req) => {
+      if (req.body?.skills || req.body?.mcp) yourAttach(req);
+      // Other machines push the shared branch and use cloud minutes or your machines: the person's call.
+      if (req.body?.elsewhere && placesOf(req.body.elsewhere) && req.headers['x-agentmgr-agent']) throw fail(403, "Running a big task's parts on other machines is set by the person, not by an agent");
+      return bigTasks.create(req.body ?? {});
+    }),
+  );
   api.post('/big/:id/approve', wrap((req) => bigTasks.approve(req.params.id, req.body ?? {})));
   api.post('/big/:id/replan', wrap((req) => bigTasks.replan(req.params.id)));
   api.post('/big/:id/stop', wrap((req) => bigTasks.stop(req.params.id)));

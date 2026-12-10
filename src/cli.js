@@ -225,35 +225,11 @@ function readIntentsFile(file) {
 
 // ---------------------------------------------------------------- hub helpers
 
-async function localHubToken() {
-  const { hubStateFile } = await import('./hub.js');
-  try {
-    return JSON.parse(fs.readFileSync(hubStateFile(), 'utf8')).token ?? null;
-  } catch {
-    return null;
-  }
-}
+const localHubToken = async () => (await import('./hubclient.js')).localHubToken();
 
-/** Calls the hub's API as its admin: token from $AGENTMGR_HUB_TOKEN or the hub on this machine. */
+/** Calls the hub's API as its admin (hubclient.js). */
 async function hubApi(opts, method, route, body) {
-  let joined = null;
-  try {
-    joined = JSON.parse(fs.readFileSync(`${(await import('./config.js')).paths.home}/hub-link.json`, 'utf8')).url;
-  } catch {}
-  const url = (opts.url || process.env.AGENTMGR_HUB_URL || joined || 'http://127.0.0.1:4720').replace(/\/$/, '');
-  const token = process.env.AGENTMGR_HUB_TOKEN || (await localHubToken());
-  if (!token) throw new Error('Set AGENTMGR_HUB_TOKEN to the hub\'s token (shown by "agentmgr hub token" where the hub runs)');
-  const res = await fetch(`${url}/api${route}`, {
-    method,
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch((e) => {
-    throw new Error(`Cannot reach the hub at ${url} (${e.cause?.code ?? e.message}). Start one with "agentmgr hub serve" or pass --url`);
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error(`The hub at ${url} did not accept the token`);
-  if (!res.ok) throw new Error(data.error || `${method} ${route} failed with HTTP ${res.status}`);
-  return data;
+  return (await import('./hubclient.js')).hubApi({ url: opts.url }, method, route, body);
 }
 
 /** "machine/agent", or an agent id / id prefix / name that is unique across the fleet. */
@@ -3947,15 +3923,22 @@ export async function main(argv) {
       for (const sv of has.servers ?? []) console.log(`mcp    ${bold(sv.name)}  ${dim(sv.target ?? '')}`);
     });
 
-  const big = program.command('big').description('Big tasks: one large piece of work in a project, planned into a graph of tasks that many agents do at once on one shared branch');
+  const big = program.command('big').description('Big tasks: one large piece of work in a project (or a few), planned into a graph of tasks that many agents do at once on one shared branch');
   const BIG_ST = { waiting: dim('waiting'), running: green('running'), merged: green('merged'), failed: red('failed'), split: dim('split'), cancelled: dim('cancelled') };
   const printBig = (b, { tasks = false } = {}) => {
     console.log(`${bold(b.id)}  ${b.title}  ${dim(`[${b.status}]`)}`);
-    console.log(dim(`    ${b.project}  ${b.branch}  ${b.progress.merged}/${b.progress.total} merged  up to ${b.parallel} at once${b.check ? `  check: ${b.check}` : ''}${b.pr?.url ? `  ${b.pr.url}` : ''}${b.error ? `  ${b.error}` : ''}`));
+    const multi = (b.repos ?? []).length > 1;
+    const where = b.elsewhere ? `  ${b.here} here, the rest on ${[b.elsewhere.hub && 'the hub', b.elsewhere.cloud && 'cloud runs'].filter(Boolean).join(' or ')}` : '';
+    console.log(dim(`    ${multi ? b.repos.map((r) => r.project).join(' + ') : b.project}  ${b.branch}  ${b.progress.merged}/${b.progress.total} merged  up to ${b.parallel} at once${where}${b.check ? `  check: ${b.check}` : ''}${b.error ? `  ${b.error}` : ''}`));
+    for (const p of b.prs ?? []) {
+      if (p.parts?.length) p.parts.forEach((x) => console.log(dim(`    ${multi ? `${p.project} ` : ''}part ${x.n}/${p.parts.length}  ${x.url ?? '(not opened)'}${x.merged ? '  merged' : ''}`)));
+      else if (p.url) console.log(dim(`    ${multi ? `${p.project} ` : ''}${p.url}`));
+    }
+    for (const a of b.away ?? []) console.log(dim(`    ${a.kind === 'hub' ? 'the hub' : 'cloud runs'} skipped until ${a.until.slice(11, 16)}: ${a.why}`));
     if (!tasks) return;
     for (const t of b.tasks) {
       if (t.status === 'split') continue;
-      console.log(`    ${(BIG_ST[t.status] ?? t.status).padEnd(18)} ${bold(t.id)} ${t.title.split('\n')[0].slice(0, 90)}${t.dependsOn.length ? dim(`  after ${t.dependsOn.join(', ')}`) : ''}${t.agentName ? dim(`  ${t.agentName}`) : ''}${t.note ? dim(`  ${t.note}`) : ''}`);
+      console.log(`    ${(BIG_ST[t.status] ?? t.status).padEnd(18)} ${multi && t.repo ? dim(`[${t.repo}] `) : ''}${bold(t.id)} ${t.title.split('\n')[0].slice(0, 90)}${t.dependsOn.length ? dim(`  after ${t.dependsOn.join(', ')}`) : ''}${t.where ? dim(`  ${t.where.label}`) : ''}${t.agentName ? dim(`  ${t.agentName}`) : ''}${t.note ? dim(`  ${t.note}`) : ''}`);
     }
   };
   big
@@ -3969,9 +3952,12 @@ export async function main(argv) {
     .option('--priority <p>', '0-3 (P0 highest)', '2')
     .option('--skill <path>', "a skill every task's agent gets: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
     .option('--mcp <config>', "MCP servers every task's agent gets: a JSON file like .mcp.json, or its JSON; repeat for more", collect)
+    .option('--also <project>', 'another repository the work spans, as a project shortcut, optionally with its own check: web="npm test"; repeat for more', collect)
+    .option('--elsewhere <places>', 'when this computer has no room, run parts on "hub" machines, "cloud" runs, or "hub,cloud" (pushes the shared branch)')
+    .option('--here <n>', 'with --elsewhere: tasks on this computer at once (default 2)')
     .action(async (text, opts) => {
       await daemon();
-      printBig(await api('POST', '/big', { text, project: opts.project, parallel: Number(opts.parallel), check: opts.check ?? '', review: Boolean(opts.review), priority: Number(opts.priority), ...extrasOf(opts) }));
+      printBig(await api('POST', '/big', { text, project: opts.project, parallel: Number(opts.parallel), check: opts.check ?? '', review: Boolean(opts.review), priority: Number(opts.priority), also: opts.also ?? [], elsewhere: opts.elsewhere ?? null, here: opts.here == null ? undefined : Number(opts.here), ...extrasOf(opts) }));
       console.log(dim('    planning; see it with: agentmgr big show <id>'));
     });
   big
@@ -4021,13 +4007,18 @@ export async function main(argv) {
   }
   big
     .command('pr')
-    .description("Push the shared branch and open its pull request")
+    .description('Push the shared branch and open its pull request (one per repository)')
     .argument('<id>')
     .option('--draft', 'as a draft')
+    .option('--stack', 'as a stack of small pull requests, a part per wave of landed tasks, each on the one below')
     .action(async (id, opts) => {
       await daemon();
-      const r = await api('POST', `/big/${id}/pr`, { draft: Boolean(opts.draft) });
-      console.log(`${green('✓')} ${r.url ?? 'opened'}`);
+      const r = await api('POST', `/big/${id}/pr`, { draft: Boolean(opts.draft), stack: Boolean(opts.stack) });
+      const prs = r.prs ?? [r];
+      for (const p of prs) {
+        if (p.parts?.length) p.parts.forEach((x) => console.log(`${green('✓')} ${p.project && prs.length > 1 ? `${p.project} ` : ''}part ${x.n}/${p.parts.length} ${x.url ?? ''}`));
+        else console.log(`${green('✓')} ${p.project && prs.length > 1 ? `${p.project} ` : ''}${p.url ?? 'opened'}`);
+      }
     });
   for (const [name, desc, method, route] of [
     ['replan', 'Plan a big task again', 'POST', 'replan'],
