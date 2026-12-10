@@ -32,8 +32,9 @@ const RPC_TIMEOUT_MS = 20_000;
 const BROWSER_LAG_BYTES = 4 * 1024 * 1024;
 // Which permission each action needs on the machine (it checks again; this is for the UI and errors).
 export const ACTION_PERMS = {
-  answer: 'inbox', 'prompt-key': 'inbox', nudge: 'inbox', 'dismiss-stuck': 'inbox', 'warn-conflict': 'inbox',
-  tell: 'control', start: 'control', stop: 'control', checkpoint: 'control', priority: 'control', create: 'create',
+  answer: 'inbox', 'prompt-key': 'inbox', nudge: 'inbox', 'dismiss-stuck': 'inbox', 'warn-conflict': 'inbox', 'dismiss-conflict': 'inbox',
+  'answer-waiting': 'inbox', 'dismiss-waiting': 'inbox', 'ack-review': 'inbox',
+  tell: 'control', start: 'control', stop: 'control', checkpoint: 'control', priority: 'control', create: 'create', push: 'create',
   signin: 'signin',
   'handoff-export': 'move', 'handoff-chunk': 'move', 'handoff-done': 'move', 'handoff-import': 'move', 'handoff-put': 'move', 'handoff-finish': 'move', 'handoff-cancel': 'move',
 };
@@ -616,7 +617,8 @@ export async function startHub({
       if (HANDOFF_STEP.test(String(action))) throw fail(400, 'Moving an agent is one request: POST /api/runners/<machine>/agents/<agent>/move');
       const what = `${String(action).slice(0, 40)}${args.agent ? ` on ${r.name}/${String(args.agent).slice(0, 40)}` : ` on ${r.name}`}`;
       try {
-        const out = await rpc(r.id, action, args);
+        // Pushing a big task's part commits and pushes to the repository's remote: it takes longer.
+        const out = await rpc(r.id, action, args, action === 'push' ? { timeoutMs: 180_000 } : undefined);
         audit(`${req.auth} did ${what}`);
         log(`${what}: ok`);
         return out;

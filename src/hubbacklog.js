@@ -14,6 +14,7 @@ const now = () => new Date().toISOString();
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const OPEN = new Set(['queued', 'active', 'review', 'blocked']);
 const MODES = new Set(['default', 'acceptEdits', 'plan']);
+const BRANCH = /^(?!.*\.\.)(?!-)[\w./-]{1,200}$/;
 // An agent the machine hasn't reported this long after creating it is treated as removed.
 const MISSING_GRACE_MS = 30_000;
 // After a machine refuses an item, try it elsewhere first.
@@ -160,13 +161,19 @@ export class HubBacklog {
 
   // ------------------------------------------------------------ editing
 
-  add(titles, { project, labels = [], priority = 2, permissionMode, model, engine } = {}) {
+  add(titles, { project, labels = [], priority = 2, permissionMode, model, engine, base, avoid = [], part = false } = {}) {
     const list = (Array.isArray(titles) ? titles : [titles]).map((t) => String(t ?? '').trim().slice(0, 10_000)).filter(Boolean).slice(0, 50);
     if (!list.length) throw fail(400, 'At least one item is required');
     const p = this.resolveProject(project);
     if (permissionMode && !MODES.has(permissionMode)) throw fail(400, `Permission mode must be one of ${[...MODES].join(', ')}`);
     const want = (Array.isArray(labels) ? labels : String(labels).split(',')).map(label).filter(Boolean).slice(0, 10);
     const eng = engine ? label(engine) : null;
+    // A branch to start from (a big task's shared branch, pushed to the repo's remote).
+    const from = base == null || base === '' ? null : String(base).trim();
+    if (from !== null && !BRANCH.test(from)) throw fail(400, 'base must be a branch name');
+    // Machines to leave out, by name or id (a big task's own machine, which runs its parts itself).
+    const skip = (Array.isArray(avoid) ? avoid : [avoid]).map(String).slice(0, 20);
+    const avoidIds = this.runners().filter((r) => skip.includes(r.id) || skip.includes(r.name)).map((r) => r.id);
     // An engine is a label like any other: only machines that have it installed qualify.
     if (eng) want.push(`engine:${eng}`);
     const order = Math.max(0, ...Object.values(this.data.items).map((i) => i.order ?? 0)) + 1;
@@ -181,12 +188,15 @@ export class HubBacklog {
         permissionMode: permissionMode || null,
         model: model ? String(model).slice(0, 60) : null,
         engine: eng,
+        base: from,
+        // A big task's part: the big task lands its work, so the machine opens no pull request of its own.
+        part: Boolean(part),
         status: 'queued',
         order: order + i,
         runnerId: null,
         runnerName: null,
         agentId: null,
-        avoid: [],
+        avoid: avoidIds,
         error: null,
         createdAt: now(),
         startedAt: null,
@@ -239,6 +249,8 @@ export class HubBacklog {
         permissionMode: it.permissionMode ?? undefined,
         model: it.model ?? undefined,
         engine: it.engine ?? undefined,
+        base: it.base ?? undefined,
+        part: it.part || undefined,
       });
       const agent = out?.agents?.[0];
       if (!agent?.id) throw fail(502, `${runner.name} did not report the new agent`);

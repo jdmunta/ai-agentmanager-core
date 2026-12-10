@@ -1532,6 +1532,9 @@ body.remote .settings-links .local-only { display: none; }
 .goal-proj { display: inline-flex; align-items: center; gap: 4px; font-weight: normal; }
 .goal-proj input { width: auto; margin: 0; }
 .big-waves { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.big-also { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0; }
+.big-also .check { flex: 0 1 auto; margin: 0; }
+.big-also input:not([type=checkbox]) { flex: 1 1 10em; min-width: 0; }
 .big-wave { flex: 0 0 220px; min-width: 0; }
 .big-wave ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .big-task { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 4px; padding: 4px 6px; font-size: 12px; overflow-wrap: anywhere; }

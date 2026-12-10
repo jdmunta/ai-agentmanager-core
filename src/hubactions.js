@@ -11,16 +11,21 @@
 //   shell     shells in an agent's folder (runs any command: grant with care)
 //   signin    one-time sign-in links to this machine's own page (full access there: grant with care)
 //   move      move agents to and from other machines (their work goes through the repo's remote)
+//
+// With "create", the hub may also start an agent from a branch (base) and have an agent's work pushed
+// to the repo's remote on an agentmgr/big-* branch (push): a big task's part done on this machine.
 import { engineOf, installed } from './engines/index.js';
 import { allowedProject } from './fleet.js';
 import { createTicket } from './remote.js';
 import { Handoff } from './handoff.js';
+import * as git from './git.js';
 
 export const PERMISSIONS = ['view', 'inbox', 'control', 'create', 'terminal', 'shell', 'signin', 'move'];
 // The hub may not start agents that skip permission prompts.
 const HUB_PERMISSION_MODES = new Set(['default', 'acceptEdits', 'plan']);
 
 const err = (status, message) => Object.assign(new Error(message), { status });
+const BRANCH = /^(?!.*\.\.)(?!-)[\w./-]{1,200}$/;
 const text = (v, n = 20_000) => {
   const s = String(v ?? '').trim();
   if (!s) throw err(400, 'Text is required');
@@ -59,6 +64,7 @@ export const ACTIONS = {
   checkpoint: { perm: 'control', run: async (m, a) => (m.lastCheckpointTry?.delete(a.id), await m.checkpoint(a.id), m.get(a.id)) },
   priority: { perm: 'control', run: (m, a, args) => m.update(a.id, { priority: args.priority }) },
   create: { perm: 'create', agentless: true, run: (m, _a, args, policy) => createAgent(m, args, policy) },
+  push: { perm: 'create', raw: true, run: (m, a, args) => pushWork(a, args) },
   signin: { perm: 'signin', agentless: true, run: () => ({ ticket: createTicket() }) },
   // Moving an agent between machines (src/handoff.js); both machines must allow "move".
   'handoff-export': { perm: 'move', raw: true, run: (m, a) => handoffOf(m).export(a) },
@@ -81,6 +87,8 @@ function createAgent(manager, args, policy) {
     engine = engineOf(String(args.engine)).id;
     if (!installed(engineOf(engine), manager.config)) throw err(400, `${engineOf(engine).label} isn't installed on this machine`);
   }
+  const base = args.base == null || args.base === '' ? undefined : String(args.base);
+  if (base !== undefined && !BRANCH.test(base)) throw err(400, 'base must be a branch name');
   const mode = args.permissionMode ?? undefined;
   if (mode !== undefined && !HUB_PERMISSION_MODES.has(mode)) throw err(400, `Permission mode must be one of ${[...HUB_PERMISSION_MODES].join(', ')} from the hub`);
   return manager.createMany([text(args.intent, 10_000)], {
@@ -89,7 +97,28 @@ function createAgent(manager, args, policy) {
     model: args.model ? String(args.model).slice(0, 60) : undefined,
     permissionMode: mode,
     engine,
+    base,
+    // A big task's part (said so, or started from a big task's shared branch, for a hub that doesn't
+    // say): its review rounds open no pull request, since the big task lands its work.
+    ...(args.part || /^big\//.test(base ?? '') ? { startedBy: 'big-task' } : {}),
   });
+}
+
+/** An agent's work (committed first if it isn't) pushed to the repo's remote as an agentmgr/big-* branch. */
+async function pushWork(agent, args) {
+  const branch = String(args.branch ?? '');
+  if (!branch.startsWith('agentmgr/big-') || !BRANCH.test(branch)) throw err(400, 'The hub may only push to an agentmgr/big-* branch');
+  const cwd = agent.workdir;
+  if (!cwd || !agent.worktree) throw err(409, 'Only an agent working on its own branch can push its work');
+  const opts = { cwd, timeout: 180_000 };
+  if ((await git.run('git', ['status', '--porcelain'], opts)).trim()) {
+    const who = (await git.run('git', ['config', 'user.email'], opts).catch(() => '')) ? [] : ['-c', 'user.name=Agent Manager', '-c', 'user.email=agentmgr@localhost'];
+    await git.run('git', ['add', '-A'], opts);
+    await git.run('git', [...who, 'commit', '-q', '--no-verify', '-m', String(args.message ?? 'Work on a big task').slice(0, 72)], opts);
+  }
+  const sha = await git.run('git', ['rev-parse', 'HEAD'], opts);
+  await git.run('git', ['push', '-q', '--force', 'origin', `HEAD:refs/heads/${branch}`], opts);
+  return { sha, branch };
 }
 
 /** Run one hub action. Throws {status, message} on refusal; returns a small result. */

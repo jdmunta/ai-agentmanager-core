@@ -76,6 +76,8 @@ export class HubLink {
     this.onChange = () => this.schedule();
     manager.on('change', this.onChange);
     manager.on('removed', this.onChange);
+    // A project added or removed reaches the hub too, also on a machine with no agents.
+    manager.on('projects', this.onChange);
   }
 
   get link() {
@@ -426,6 +428,7 @@ export class HubLink {
   stop() {
     this.manager.off('change', this.onChange);
     this.manager.off('removed', this.onChange);
+    this.manager.off('projects', this.onChange);
     this.disconnect();
   }
 }

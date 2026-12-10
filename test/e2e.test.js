@@ -7775,6 +7775,40 @@ test('big tasks: a graph of tasks run by agents at once, each landed on one shar
   assert.match((await call('POST', `/big/${b.id}/pr`)).body.error, /no "origin" remote/);
   assert.equal((await call('POST', `/big/${b.id}/pr`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
   assert.equal((await call('DELETE', `/big/${b.id}`)).status, 200);
+
+  // Across two repositories: a shared branch in each, a task in each (the app's after the library's), an integrator per repository.
+  const lib = path.join(home, 'big-lib');
+  fs.mkdirSync(lib);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: lib });
+  execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: lib });
+  // With a remote: nothing of a part's is pushed there (the big task lands it; review rounds open no pull request).
+  const libOrigin = path.join(home, 'big-lib.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', libOrigin]);
+  execFileSync('git', ['remote', 'add', 'origin', libOrigin], { cwd: lib });
+  execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: lib });
+  assert.equal((await call('POST', '/projects', { shortcut: 'bl', name: 'big-lib', dir: lib })).status, 200);
+  assert.equal((await call('POST', '/big', { text: 'x', project: 'bt', also: ['bt'] })).status, 400);
+  // Other machines are the person's to allow, and need the repository's remote.
+  assert.equal((await call('POST', '/big', { text: 'x', project: 'bt', elsewhere: 'cloud' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
+  assert.match((await call('POST', '/big', { text: 'x', project: 'bt', elsewhere: 'cloud' })).body.error, /need bt's "origin" remote/);
+  await call('PUT', '/prereview', { enabled: true, rounds: 1 }); // their rounds run, and still open no pull request
+  const m = (await call('POST', '/big', { text: 'Parse dates in the app #done', project: 'bt', also: ['bl=git rev-parse HEAD'], parallel: 2 })).body;
+  assert.deepEqual(m.repos.map((r) => [r.project, r.check]), [['bt', null], ['bl', 'git rev-parse HEAD']]);
+  assert.ok(execFileSync('git', ['rev-parse', m.branch], { cwd: lib, encoding: 'utf8' }).trim());
+  const mDone = await waitFor(async () => ((await btNow(m.id)).status === 'done' ? btNow(m.id) : null), 120000, 'big task across repositories done').finally(() => call('PUT', '/prereview', { enabled: false }));
+  const mBy = Object.fromEntries(mDone.tasks.map((t) => [t.id, t]));
+  assert.deepEqual([mBy.lib.repo, mBy.app.repo, mBy.app.dependsOn], ['bl', 'bt', ['lib']]);
+  for (const id of ['lib', 'app', 'integrate-1-bt', 'integrate-1-bl']) assert.equal(mBy[id]?.status, 'merged', id);
+  assert.ok(Date.parse(mBy.app.startedAt) >= Date.parse(mBy.lib.landed.at), "the app's part started after the library's landed");
+  const tree = (cwd) => execFileSync('git', ['ls-tree', '-r', '--name-only', m.branch], { cwd, encoding: 'utf8' }).trim().split('\n').sort();
+  assert.deepEqual([tree(dir), tree(lib)], [['INTEGRATED.txt', 'app/part.txt'], ['INTEGRATED.txt', 'lib/part.txt']]);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(execFileSync('git', ['branch', '--list'], { cwd: libOrigin, encoding: 'utf8' }).trim(), '* main', "no part's branch was pushed");
+  const mItems = (await call('GET', '/backlog')).body.items.filter((i) => i.owner === `big:${m.id}`);
+  assert.match(mItems.find((i) => i.id === mBy.app.itemId).title, /This part is in the bt repository\. The big task also changes bl \(shared branch big\/[^,]+, in [^)]*big-lib\)/);
+  assert.match((await call('GET', `/big/${m.id}/summary`)).body.markdown, /in bt, bl ·[\s\S]*- \[x\] \[bl\] \*\*lib\*\* Add parse\(\)/);
+  assert.match((await call('POST', `/big/${m.id}/pr`, { stack: true })).body.error, /no "origin" remote/);
+  assert.equal((await call('DELETE', `/big/${m.id}`)).status, 200);
 });
 
 test("reviews: a reviewer agent on someone else's PR finds blockers and questions; you post the picked ones as a pending review", async () => {

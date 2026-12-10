@@ -25,7 +25,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Project shortcuts.** Each project gets a short name, such as `cc` for cloud-console. Use it instead of the repo URL: `agentmgr add @cc "…"`, `agentmgr ls cc`, `@cc` in the UI filter.
 - **Backlog.** Queue asks as work orders. Agents pick them up one by one, up to N in parallel per project, until each is done. You accept or reopen each one.
 - **Skills and MCP servers for one agent.** Give an agent skills someone shared (a SKILL.md, a skill's folder or a folder of them) and MCP servers (a JSON config) when it starts, or while it works.
-- **Big tasks.** One large piece of work, planned into a graph of tasks with what each owns and provides, done by many agents at once, contracts first. Each part lands on one shared branch after its check, conflicts go back to the agent that made them, stuck parts are split, and an integrator checks the whole against the request.
+- **Big tasks.** One large piece of work, in one repository or across a few, planned into a graph of tasks with what each owns and provides, done by many agents at once, contracts first, on hub machines and cloud runs too when this computer is full. Each part lands on one shared branch after its check, conflicts go back to the agent that made them, stuck parts are split, and an integrator checks the whole against the request. It opens as one pull request per repository, or as a stack of small ones.
 - **Updates for the people who asked.** When an agent finishes or opens a pull request, a short Slack message, a short email and the details they point to are written for you to read, change and send.
 - **Alerts, in Slack and on the phone.** A Slack message, a notification on the phone, or both, when an agent needs input, finishes a backlog item, or fails.
 - **Priority.** Mark agents P0–P3. P0 and P1 are highlighted, and lists sort by priority.
@@ -697,7 +697,7 @@ Mention the app in a channel (`@Agent Manager cc: fix the login bug`) to start a
 For work that should go on while this computer is off. **☰ → Cloud runs…** (or `agentmgr cloud`):
 
 - **Set up a project once.** **Set up** stores the Claude token (from `claude setup-token`, kept with `agentmgr secret set CLAUDE_CODE_OAUTH_TOKEN` or in Settings → Containers) as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, and opens a pull request adding `.github/workflows/agentmgr-cloud.yml`. Merge it to turn cloud runs on; it only runs when started from here.
-- **Start a run.** The workflow runs Claude Code on a GitHub runner with your request, unattended. It pushes `agentmgr/cloud-<id>`, opens a pull request with the agent's brief, and keeps the brief and the log as the run's artifact.
+- **Start a run.** The workflow runs Claude Code on a GitHub runner with your request, unattended. It pushes `agentmgr/cloud-<id>`, opens a pull request with the agent's brief, and keeps the brief and the log as the run's artifact. A big task's part skips the pull request (the workflow's `open_pr` input, from version 3): its branch is brought back to the big task instead.
 - **Ready sooner.** The project's dependencies are installed before the agent starts (`npm ci`, pnpm or yarn from their lockfiles, `requirements.txt`, `go.mod`), from a cache of downloaded packages kept between runs, so the agent starts on work instead of on setup. A failed install doesn't stop the run: the agent is told, and the run's window says so.
 - **Pages checked in a browser.** On the runner, an agent whose change shows in a browser starts the app and checks it with `agentmgr look <url> --out …` in a headless Chrome, before and after, on a phone-sized screen too. It sees the console errors and failed requests and fixes what it broke. The screenshots come back with the run: thumbnails in the run's window, and with **Continue here** they join the agent's own in Proof, marked *in the cloud* (taken on the machine where the agent worked, so trusted a little less than those Agent Manager takes here). `agentmgr look --out <folder>` also works without Agent Manager running, for CI.
 - **An older workflow.** A project set up with an earlier version still runs as before. The window (or `agentmgr cloud status`) says so, and **Update the workflow** (`agentmgr cloud update <project>`) opens a pull request with the new one to merge.
@@ -1267,7 +1267,7 @@ Each goal's card shows how far it got and keeps three lists current:
 
 ### Big tasks
 
-A goal spreads independent tasks across projects. A big task is one large piece of work in one project, done by many agents at once and brought together on one shared branch. *"Add multi-currency support: prices stored with a currency, rates refreshed daily, the API and checkout showing the shopper's currency."* Use **+ Big task** in the Backlog tab, or `agentmgr big add "…" -p shop --parallel 6 --check "npm test"`.
+A goal spreads independent tasks across projects. A big task is one large piece of work, done by many agents at once and brought together on one shared branch. *"Add multi-currency support: prices stored with a currency, rates refreshed daily, the API and checkout showing the shopper's currency."* Use **+ Big task** in the Backlog tab, or `agentmgr big add "…" -p shop --parallel 6 --check "npm test"`.
 
 1. **Planned as a graph.** A model reads the request and the repository's files, then breaks the work into tasks (up to 16). For each task the plan says:
    - the files and folders it **owns**;
@@ -1306,7 +1306,34 @@ A goal spreads independent tasks across projects. A big task is one large piece 
 
 The shared branch stays on this computer. **Open pull request** (`agentmgr big pr <id>`) pushes it and opens one pull request for the whole, with the request and the task list in its description. Only you can do that, not an agent.
 
-The card shows the graph in waves, with each task's status, what it waits for, what it owns, its agent, minutes and cost. **Split** plans a task again as smaller ones; its agent's item is cancelled. **Copy summary** (`agentmgr big show <id> --markdown`) gives the request and the tasks as Markdown. **Stop** starts no new agents; those working go on as ordinary backlog items. `agentmgr big ls | show | approve [--skip a,b] | split | retry | replan | pr | stop | rm`. In config.json, `"bigTasks": { "autoSplit": false }` makes a task that keeps failing wait for you instead of being split.
+**As a stack of small pull requests.** One pull request for a big task is a lot to review. **Open as a stack** (`agentmgr big pr <id> --stack`) opens it as a few small ones instead, each on the one below, made from the order the parts landed in:
+- **A part per wave.** A new part starts where the graph's wave goes up: the contracts, then what builds on them, then the integrator's fixes. Neighbouring parts are joined until there are at most 5.
+- **Real commits, nothing rebuilt.** Each part is a branch, `big/<name>-<id>-1`, `-2`…, at the commit where its last task landed on the shared branch, so a part has exactly its tasks' work, and the top part is the whole shared branch.
+- **Each description** says where the part sits ("Part 2 of 3: merge part 1 first"), links the whole stack, and lists its tasks and what each provides, with the request folded away.
+- **Merged bottom first.** When a part merges, the next one is moved onto the base branch and brought up to date with it on GitHub (a merge, never a force-push), so a squash-merged part below doesn't show up again in its diff. This is checked every 5 minutes.
+
+With fewer than two waves landed, it opens one pull request.
+
+**Across several repositories.** Some work spans repositories: a library and the app that uses it, an API and its client. Tick them under **More repositories** (or `--also lib`, with its own check as `--also lib="npm test"`; up to 5 in all):
+- **One graph.** The planner reads each repository's files, and every task changes one repository. A task that needs another repository's change depends on the task that makes it, so the app's part starts once the library's has landed. Owning the same path in two repositories isn't a clash.
+- **A shared branch in each,** with the same name, and each repository's own check before a part lands.
+- **Told where the rest is.** An agent's request says which repository its part is in, and where the others' shared branches are (`git -C <folder> show <branch>:<path>`), and to change only its own.
+- **An integrator per repository** with work in it, each told about the others.
+- **A pull request per repository** (or a stack in each), each saying which part it is and linking the others'.
+
+**On other machines when this one is full.** Under **Other machines** (or `--elsewhere hub,cloud --here 2`), a big task runs at most that many tasks on this computer at once (2 by default). A ready task past that goes elsewhere, within the big task's own limit:
+1. **A hub machine first** (your own, with no Actions minutes used): the task is queued on your hub's shared backlog, which starts it on a machine that allows `create`, shares the project and has room, never this one. The agent there starts from the shared branch. When it is done, its work is pushed to `agentmgr/big-<id>-<task>` on the repository's remote. That push is the hub's `push` action, which needs `create` on that machine and only writes `agentmgr/big-*` branches.
+2. **Then a cloud run** (see **Cloud runs**), started from the shared branch with no pull request of its own (an older workflow's pull request is closed when the run is collected).
+
+Its work comes back to this computer and lands like any other part: fetched, merged with the shared branch in a worktree made for it, checked, and only then the shared branch moves. A conflict or a failed check goes back to the same agent on its hub machine. A cloud run can't be told, so an agent here goes on from the run's commits, told why. The branch on the remote is deleted once landed.
+
+- **When neither can take it.** If no hub machine takes it within 3 minutes, or a cloud run can't start, the task goes back to waiting for room here, and that place is skipped for 10 minutes (the card says why). The same happens when a machine goes offline or its agent fails.
+- **What gets pushed.** Each repository's shared branch, so the other machines can start from it. Only you can allow this, not an agent.
+- **What it needs.** The repository's `origin` remote. For hub machines, the hub's token: `AGENTMGR_HUB_TOKEN`, or `agentmgr secret set AGENTMGR_HUB_TOKEN`, or the hub running on this Mac. For cloud runs, the project set up for them.
+
+The card shows where each task runs: its agent here, the hub machine, or a link to its cloud run.
+
+The card shows the graph in waves, with each task's status, what it waits for, what it owns, its agent, minutes and cost. **Split** plans a task again as smaller ones; its agent's item is cancelled. **Copy summary** (`agentmgr big show <id> --markdown`) gives the request and the tasks as Markdown. **Stop** starts no new agents; those working go on as ordinary backlog items. `agentmgr big ls | show | approve [--skip a,b] | split | retry | replan | pr [--stack] | stop | rm`. In config.json, `"bigTasks": { "autoSplit": false }` makes a task that keeps failing wait for you instead of being split.
 
 ## Playbooks
 
@@ -1700,7 +1727,7 @@ agentmgr leave           # the hub forgets this Mac
 | `view` | See agents (name, status, intent, branch, PRs, cost) and inbox items. Never code, transcripts or local paths. |
 | `inbox` | Answer questions, pick a prompt's choice (this can approve a tool), send stuck nudges, warn about overlaps, answer what the AI judge read, handle AI reviews |
 | `control` | Message an agent, start, stop, checkpoint, change priority |
-| `create` | Start new agents in this machine's registered projects. Never with permission prompts skipped. |
+| `create` | Start new agents in this machine's registered projects, from a branch if asked. Never with permission prompts skipped. For a big task's part, also push that agent's work to an `agentmgr/big-*` branch of the repository's remote. |
 | `terminal` | Open the live Claude terminal |
 | `shell` | Open shells in an agent's folder. These run any command, so grant with care. |
 | `signin` | Open this machine's own page already signed in: **Open on <machine>** asks for a one-time link (single use, valid for a minute) instead of the access token. That page has full control, beyond the rest of this policy, so grant it only on a hub that only you can sign in to. |

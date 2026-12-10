@@ -600,7 +600,26 @@ test('hub actions: permission per action, exact IDs, shared projects, no skipped
   await assert.rejects(runAction(manager, policy(['create'], ['api']), 'create', { project: 'web', intent: 'x' }), /does not share/);
   await assert.rejects(runAction(manager, policy(['create']), 'create', { project: '/etc', intent: 'x' }), /Pick one of the projects/);
   assert.equal((await runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'Do it', permissionMode: 'plan' })).agents[0].id, 'n1');
-  assert.deepEqual(calls.at(-1)[2], { project: 'web', priority: undefined, model: undefined, permissionMode: 'plan', engine: undefined });
+  assert.deepEqual(calls.at(-1)[2], { project: 'web', priority: undefined, model: undefined, permissionMode: 'plan', engine: undefined, base: undefined });
+  // A big task's part: started from a branch (a name, nothing else), its work pushed only to an agentmgr/big-* branch.
+  await runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'Part', base: 'big/ship-ab12cd' });
+  assert.equal(calls.at(-1)[2].base, 'big/ship-ab12cd');
+  await runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'Part', base: 'big/x', part: true });
+  assert.equal(calls.at(-1)[2].startedBy, 'big-task', "a big task's part: no pull request of its own there");
+  await runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'Part', base: 'big/x' });
+  assert.equal(calls.at(-1)[2].startedBy, 'big-task', 'from a hub that does not say: known by its base');
+  await runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'Other', base: 'feature/x' });
+  assert.equal(calls.at(-1)[2].startedBy, undefined);
+  await assert.rejects(runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'x', base: '--upload-pack=x' }), /base must be a branch name/);
+  await assert.rejects(runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'x', base: 'a/../b' }), /base must be a branch name/);
+  await assert.rejects(runAction(manager, policy(['control']), 'push', { agent: 'a1', branch: 'agentmgr/big-x' }), /doesn't allow "create"/);
+  await assert.rejects(runAction(manager, policy(['create']), 'push', { agent: 'a1', branch: 'main' }), /only push to an agentmgr\/big-\* branch/);
+  await assert.rejects(runAction(manager, policy(['create'], ['api']), 'push', { agent: 'a1', branch: 'agentmgr/big-x' }), /does not share/);
+  await assert.rejects(runAction(manager, policy(['create']), 'push', { agent: 'a1', branch: 'agentmgr/big-x' }), /own branch/);
+  // The hub forwards exactly the actions a machine runs, each under the same permission.
+  const { ACTIONS } = await import('../src/hubactions.js');
+  const { ACTION_PERMS } = await import('../src/hub.js');
+  assert.deepEqual(Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v.perm]).sort()), Object.fromEntries(Object.entries(ACTION_PERMS).sort()));
   // An engine the machine doesn't have is refused before anything starts.
   manager.config = { engines: { codex: { bin: '/nonexistent/codex' } } };
   await assert.rejects(runAction(manager, policy(['create']), 'create', { project: 'web', intent: 'x', engine: 'codex' }), /Codex isn't installed/);
@@ -12837,6 +12856,240 @@ test('big tasks: the graph (owned files, waits, cycles, splits) and landing on t
   } finally {
     bigs.close();
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('big tasks: across repositories, parts on hub machines and cloud runs landed from the remote, and a stack of pull requests', async () => {
+  const bigs_ = await import('../src/bigtasks.js');
+  const { BigTasks, tasksFrom, serialize, planPrompt, taskPrompt, alsoOf, placesOf, stackParts, bigMarkdown } = bigs_;
+  // Several repositories: each task names one (the first when it names none), and owning the same path in two isn't a clash.
+  const t = tasksFrom({ tasks: [{ id: 'lib', repo: 'LIB', title: 'Add parse()', owns: ['src/'] }, { id: 'app', repo: 'app', title: 'Use parse()', owns: ['src/'], dependsOn: ['lib'] }, { id: 'x', repo: 'nope', title: 'Docs', owns: ['src/x.md'] }] }, { repos: ['app', 'lib'] });
+  assert.deepEqual(t.map((x) => [x.id, x.repo]), [['lib', 'lib'], ['app', 'app'], ['x', 'app']]);
+  assert.deepEqual(serialize(t), [['x', 'app']], 'the same folder in the same repository waits; in another it does not');
+  assert.equal(tasksFrom({ tasks: [{ id: 'a', title: 'A', repo: 'lib' }] }).at(0).repo, undefined, 'one repository: no repo field');
+  const pp = planPrompt({ text: 'Parse dates', project: 'app', repos: [{ project: 'app', files: ['a.js'] }, { project: 'lib', files: ['l.js'] }] });
+  assert.match(pp, /spans 2 repositories: app, lib[\s\S]*"repo": "<repository>"[\s\S]*<request project="app, lib">[\s\S]*<files repo="app">\na\.js\n<\/files>\n<files repo="lib">\nl\.js/);
+  assert.deepEqual(alsoOf(['lib', 'web=npm test -- --x=1', { project: 'api', check: 'make' }, '']), [{ project: 'lib', check: '' }, { project: 'web', check: 'npm test -- --x=1' }, { project: 'api', check: 'make' }]);
+  assert.deepEqual([placesOf('hub,cloud'), placesOf(['cloud']), placesOf({ hub: true }), placesOf([]), placesOf(null)], [{ hub: true, cloud: true }, { hub: false, cloud: true }, { hub: true, cloud: false }, null, null]);
+  const multi = { title: 'Dates', text: 'Parse dates', branch: 'big/d', repos: [{ project: 'app', source: '/r/app', branch: 'big/d' }, { project: 'lib', source: '/r/lib', branch: 'big/d', check: 'make' }] };
+  const tp = taskPrompt(multi, { title: 'Use parse()', owns: ['src/'], provides: '', repo: 'app' }, [{ title: 'Add parse()', repo: 'lib', provides: 'parse(s)', delivered: [] }]);
+  assert.match(tp, /This part is in the app repository\. The big task also changes lib \(shared branch big\/d, in \/r\/lib\)\.\nRead what was merged there with `git -C <folder> show <branch>:<path>`[\s\S]*- \[lib\] Add parse\(\)\n  provides: parse\(s\)/);
+  assert.match(taskPrompt(multi, { title: 'Use it', owns: [], provides: '', repo: 'app' }, [], { cloud: true }), /lib \(shared branch big\/d\)\.\nChange only this repository\.[\s\S]*Leave your work in the repository/);
+  assert.match(taskPrompt(multi, { kind: 'integrate', title: 'I', owns: [], repo: 'lib' }, []), /Integrate and verify the whole in lib[\s\S]*at least: `make`/);
+  // Stack parts: a new part where the wave goes up, the integrator last; neighbours joined down to the most allowed.
+  const g = [{ id: 'a', dependsOn: [] }, { id: 'b', dependsOn: [] }, { id: 'c', dependsOn: ['a'] }, { id: 'd', dependsOn: ['c'] }, { id: 'i', kind: 'integrate', dependsOn: [] }];
+  assert.deepEqual(stackParts(g, g).map((p) => p.map((x) => x.id)), [['a', 'b'], ['c'], ['d'], ['i']]);
+  assert.deepEqual(stackParts(g, g, 3).map((p) => p.map((x) => x.id)), [['a', 'b'], ['c', 'd'], ['i']]);
+
+  // Real repositories, each with a bare remote.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bigx-'));
+  const git = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' }).trim();
+  const mkRepo = (name) => {
+    const bare = path.join(tmp, `${name}.git`);
+    const dir = path.join(tmp, name);
+    git(tmp, 'init', '-q', '--bare', '-b', 'main', bare);
+    git(tmp, 'clone', '-q', bare, dir);
+    fs.writeFileSync(path.join(dir, 'f.txt'), 'base\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'base');
+    git(dir, 'push', '-q', 'origin', 'main');
+    return { dir, bare };
+  };
+  const app = mkRepo('app');
+  const lib = mkRepo('lib');
+  const { EventEmitter } = await import('node:events');
+  const items = {};
+  let n = 0;
+  const backlog = Object.assign(new EventEmitter(), {
+    data: { items },
+    add: ([title], o) => {
+      const it = { id: `i${++n}`, title, ...o, status: 'queued' };
+      items[it.id] = it;
+      return [it];
+    },
+    start: (id) => (items[id].status = 'active'),
+    cancel: (id) => (items[id].status = 'cancelled'),
+    reopen: () => {},
+    accept: (id) => (items[id].status = 'done'),
+  });
+  const projects = { app: { shortcut: 'app', dir: app.dir }, lib: { shortcut: 'lib', dir: lib.dir } };
+  const manager = { resolveProject: (r) => projects[r] ?? null, withLock: (_d, f) => f() };
+  // A stand-in cloud: runs it was asked for, finished by the test.
+  const cloud = { data: { runs: [] }, started: [], start: async (_ref, intent, o) => (cloud.started.push({ intent, ...o, entry: o.entry.shortcut }), cloud.data.runs.push({ id: `c${cloud.data.runs.length + 1}`, status: 'queued' }), cloud.data.runs.at(-1)) };
+  // A stand-in hub: its backlog, and the machine's push done with a clone of the remote.
+  const hubCalls = [];
+  const hubItems = [];
+  const hub = async (method, route, body) => {
+    hubCalls.push([method, route, body]);
+    if (method === 'POST' && route === '/backlog') return [hubItems[hubItems.push({ id: `h${hubItems.length + 1}`, status: 'queued', ...body }) - 1]];
+    if (route === '/fleet') return { backlog: { items: hubItems } };
+    const m = /^\/backlog\/(\w+)\/(\w+)$/.exec(route);
+    if (m) return Object.assign(hubItems.find((x) => x.id === m[1]), { status: { accept: 'done', reopen: 'active', cancel: 'cancelled' }[m[2]] });
+    if (route.startsWith('/runners/')) {
+      const it = hubItems.find((x) => x.agentId === body.args.agent);
+      const wd = path.join(tmp, `machine-${it.id}`);
+      git(tmp, 'clone', '-q', '-b', it.base, it.bare, wd);
+      fs.writeFileSync(path.join(wd, it.file), it.text);
+      git(wd, 'add', '-A');
+      git(wd, 'commit', '-qm', 'from the machine');
+      git(wd, 'push', '-q', 'origin', `HEAD:refs/heads/${body.args.branch}`);
+      return { ok: true };
+    }
+    throw new Error(`unexpected ${method} ${route}`);
+  };
+  const ghCalls = [];
+  const prState = {};
+  const gh = async (args) => {
+    ghCalls.push(args);
+    if (args[0] === 'pr' && args[1] === 'create') return `https://github.com/acme/app/pull/${10 + ghCalls.filter((a) => a[1] === 'create').length}`;
+    if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ state: prState[args[2]] ?? 'OPEN' });
+    return '';
+  };
+  const bigs = new BigTasks({ manager, store: { data: {}, save() {}, get: () => null }, backlog, review: {}, config: { bigTasks: { autoSplit: false } }, cloud, hub, machine: () => 'me', gh, log: () => {} });
+  bigs.plan = async () => {}; // planned by the test
+  try {
+    await assert.rejects(bigs.create({ text: 'x', project: 'app', also: ['zz'] }), /Unknown project: zz/);
+    await assert.rejects(bigs.create({ text: 'x', project: 'app', also: ['app'] }), /named twice/);
+    await assert.rejects(bigs.create({ text: 'x', project: 'app', elsewhere: 'hub', here: 9, parallel: 4 }), /here must be 0-4/);
+    const v = await bigs.create({ text: 'Parse dates everywhere', project: 'app', also: ['lib=test -f f.txt'], elsewhere: ['hub', 'cloud'], here: 1, parallel: 4 });
+    const bt = bigs.get(v.id);
+    assert.deepEqual(v.repos.map((r) => [r.project, r.check]), [['app', null], ['lib', 'test -f f.txt']]);
+    assert.equal(git(lib.dir, 'rev-parse', bt.branch), git(lib.dir, 'rev-parse', 'main'), 'a shared branch in each repository');
+    assert.deepEqual([v.elsewhere, v.here], [{ hub: true, cloud: true }, 1]);
+
+    // Four ready tasks, one here at once: the first here, the next on the hub (from the pushed shared branch, not this machine), then the cloud once the hub is skipped.
+    bt.tasks = bigs.fresh([
+      { id: 'one', title: 'One', owns: ['one.txt'], dependsOn: [], repo: 'app' },
+      { id: 'two', title: 'Two', owns: ['two.txt'], dependsOn: [], repo: 'app' },
+      { id: 'three', title: 'Three', owns: ['three.txt'], dependsOn: [], repo: 'lib' },
+      { id: 'four', title: 'Four', owns: ['four.txt'], dependsOn: [], repo: 'app' },
+    ]);
+    bt.status = 'running';
+    const realHub = bigs.hub;
+    let hubDown = false;
+    bigs.hub = async (m, r, b) => {
+      if (hubDown && r === '/backlog') throw new Error('No online machine that allows "create" shares a project called "x"');
+      return realHub(m, r, b);
+    };
+    await bigs.launchReady(bt);
+    const [one, two, three, four] = bt.tasks;
+    assert.deepEqual([one.status, one.place, items[one.itemId].project, items[one.itemId].base], ['running', null, 'app', bt.branch]);
+    assert.deepEqual([two.place.kind, three.place.kind, four.place.kind], ['hub', 'hub', 'hub']);
+    const q = hubCalls.find((c) => c[1] === '/backlog')[2];
+    assert.deepEqual([q.base, q.avoid], [bt.branch, ['me']]);
+    assert.match(q.project, /^repo:.*\/app$/, 'the project as the hub knows it: by its repository');
+    assert.equal(git(app.bare, 'rev-parse', bt.branch), git(app.dir, 'rev-parse', bt.branch), 'the shared branch was pushed for the other machines');
+
+    // A part done on a hub machine comes back on agentmgr/big-* and lands with the repository's check.
+    Object.assign(hubItems[0], { status: 'review', runnerId: 'r2', runnerName: 'mini', agentId: 'ag2', bare: app.bare, file: 'two.txt', text: 'two\n' });
+    await bigs.followElsewhere(bt, two);
+    assert.equal(two.status, 'merged', two.note);
+    assert.deepEqual([two.place.machine, hubItems[0].status], ['mini', 'done']);
+    assert.equal(git(app.dir, 'show', `${bt.branch}:two.txt`), 'two');
+    assert.ok(!git(app.bare, 'branch', '--list', 'agentmgr/big-*'), 'its branch on the remote is deleted after landing');
+    // In lib, the check fails: back to the same agent there, through the hub.
+    Object.assign(hubItems[1], { status: 'review', runnerId: 'r2', runnerName: 'mini', agentId: 'ag3', bare: lib.bare, file: 'three.txt', text: 'three\n' });
+    bt.repos[1].check = 'test -f nope.txt || { echo no nope; exit 1; }';
+    await bigs.followElsewhere(bt, three);
+    assert.deepEqual([three.status, three.attempts, hubItems[1].status], ['running', 1, 'active']);
+    assert.match(hubCalls.findLast((c) => c[1].endsWith('/reopen'))[2].note, /the check `test -f nope\.txt[^`]*` fails:\n\nno nope/);
+    assert.equal(git(lib.dir, 'rev-parse', bt.branch), git(lib.dir, 'rev-parse', 'main'), 'nothing landed in lib');
+    // A hub item no machine takes goes back to waiting, and the hub is skipped for a while.
+    hubItems[2].waiting = 'mini is full (2/2 in this project)';
+    four.place.at = new Date(Date.now() - 4 * 60_000).toISOString();
+    await bigs.followElsewhere(bt, four);
+    assert.deepEqual([four.status, four.place, hubItems[2].status], ['waiting', null, 'cancelled']);
+    assert.match(four.note, /no hub machine took it \(mini is full/);
+    assert.ok(bigs.view(bt).away.some((a) => a.kind === 'hub'));
+    // ...so with this computer's one place taken, the next goes to a cloud run, told to leave its work for Agent Manager, with no pull request of its own.
+    await bigs.launchReady(bt);
+    assert.equal(four.place.kind, 'cloud');
+    assert.deepEqual([cloud.started[0].base, cloud.started[0].pr, cloud.started[0].entry], [bt.branch, false, 'app']);
+    assert.match(cloud.started[0].intent, /Leave your work in the repository/);
+    // The run's branch conflicts with what landed: the work goes on here, from the run's commits, told why.
+    git(app.dir, 'checkout', '-q', '-b', 'runner', 'main'); // as if it started before two landed
+    fs.writeFileSync(path.join(app.dir, 'two.txt'), 'cloud two\n');
+    git(app.dir, 'add', '-A');
+    git(app.dir, 'commit', '-qm', 'cloud');
+    git(app.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/agentmgr/cloud-c1');
+    git(app.dir, 'checkout', '-q', 'main');
+    Object.assign(cloud.data.runs[0], { status: 'completed', result: 'Branch pushed: agentmgr/cloud-c1', brief: '# Brief\nStatus: done\n## Results\nOutcome: done\n- Delivered: four\n' });
+    await bigs.followElsewhere(bt, four);
+    assert.deepEqual([four.status, four.place, four.attempts], ['running', null, 1]);
+    const local = items[four.itemId];
+    assert.equal(local.base, `big-part/${bt.id}-four`);
+    assert.equal(git(app.dir, 'rev-parse', local.base), git(app.dir, 'rev-parse', 'origin/agentmgr/cloud-c1'));
+    assert.match(local.title, /A cloud agent on GitHub Actions did this part[\s\S]*conflicts with the shared branch .*\(two\.txt\)/);
+    assert.deepEqual(bigs.facts(four).delivered, ['four']);
+
+    // A stack: the parts landed on the shared branch in order, each opened on the one below.
+    const land = async (id, file, at) => {
+      const tk = bt.tasks.find((x) => x.id === id);
+      git(app.dir, 'checkout', '-q', bt.branch);
+      fs.writeFileSync(path.join(app.dir, file), `${id}\n`);
+      git(app.dir, 'add', '-A');
+      git(app.dir, 'commit', '-qm', id);
+      Object.assign(tk, { status: 'merged', landed: { sha: git(app.dir, 'rev-parse', 'HEAD'), at, commits: 1 } });
+      git(app.dir, 'checkout', '-q', 'main');
+    };
+    bt.tasks = bt.tasks.filter((x) => x.repo === 'app' && x.id !== 'four');
+    bt.tasks.find((x) => x.id === 'one').landed = null;
+    bt.tasks = bt.tasks.filter((x) => x.id !== 'one');
+    bt.tasks.find((x) => x.id === 'two').landed.at = '2026-01-01T00:00:01Z';
+    bt.tasks.push(...bigs.fresh([{ id: 'ui', title: 'The page', owns: ['ui.txt'], dependsOn: ['two'], repo: 'app' }]));
+    await land('ui', 'ui.txt', '2026-01-01T00:00:02Z');
+    bt.tasks.push(Object.assign(bigs.fresh([{ id: 'integrate-1-app', title: 'Integrate', owns: [], dependsOn: [], repo: 'app' }])[0], { kind: 'integrate' }));
+    await land('integrate-1-app', 'INTEGRATED.txt', '2026-01-01T00:00:03Z');
+    const r = await bigs.openPr(bt.id, { stack: true });
+    const stack = bt.prs.find((p) => p.project === 'app');
+    assert.deepEqual(stack.parts.map((p) => [p.n, p.branch, p.tasks]), [[1, `${bt.branch}-1`, ['two']], [2, `${bt.branch}-2`, ['ui']], [3, `${bt.branch}-3`, ['integrate-1-app']]]);
+    assert.equal(git(app.bare, 'rev-parse', `${bt.branch}-3`), git(app.dir, 'rev-parse', bt.branch), 'the top part is the whole shared branch');
+    const creates = ghCalls.filter((a) => a[1] === 'create');
+    assert.deepEqual(creates.map((a) => a[a.indexOf('--base') + 1]), ['main', `${bt.branch}-1`, `${bt.branch}-2`]);
+    assert.match(creates[1][creates[1].indexOf('--body') + 1], /\*\*Part 2 of 3\*\* of the big task \*Parse dates everywhere\*[\s\S]*merge that first[\s\S]*- \*\*ui\*\* The page/);
+    assert.ok(ghCalls.some((a) => a[1] === 'edit' && a[a.indexOf('--body') + 1].includes('https://github.com/acme/app/pull/12')), 'each part lists the whole stack once linked');
+    assert.equal(r.url, stack.parts[0].url);
+    // lib has nothing merged: no pull request there.
+    assert.ok(!bt.prs.some((p) => p.project === 'lib'));
+    // Part 1 merged: part 2 moves onto main and is brought up to date; part 3 waits for part 2.
+    prState[stack.parts[0].url] = 'MERGED';
+    await bigs.followStacks(bt);
+    assert.ok(ghCalls.some((a) => a[1] === 'edit' && a[2] === stack.parts[1].url && a.includes('--base') && a.includes('main')));
+    assert.ok(ghCalls.some((a) => a[0] === 'api' && a.includes('repos/acme/app/pulls/12/update-branch')));
+    assert.ok(stack.parts[1].moved && !stack.parts[2].moved);
+    assert.match(bigMarkdown(bigs.view(bt), { repo: 'app' }), /in app, lib ·[\s\S]*This pull request is the app part\./);
+    // Closed without merging: no longer followed.
+    prState[stack.parts[2].url] = 'CLOSED';
+    await bigs.followStacks(bt);
+    assert.ok(stack.parts[2].closed);
+    // Removed: the work fetched from elsewhere and the branch an agent here went on from go too.
+    assert.ok(git(app.dir, 'for-each-ref', `refs/agentmgr/big/${bt.id}`).includes('/four'));
+    bt.status = 'stopped';
+    await bigs.remove(bt.id);
+    assert.equal(git(app.dir, 'for-each-ref', `refs/agentmgr/big/${bt.id}`, `refs/heads/big-part/${bt.id}-*`), '');
+    assert.ok(git(app.dir, 'rev-parse', '--verify', bt.branch), 'the shared branch is kept');
+  } finally {
+    bigs.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hub backlog: an item started from a branch, never on the machines it avoids', async () => {
+  const { HubBacklog } = await import('../src/hubbacklog.js');
+  const runner = (id, name) => ({ id, name, online: true, policy: { allow: ['create'] }, state: { projects: [{ ref: 'repo:github.com/acme/app', name: 'app', shortcut: 'app' }], capacity: { max: 4, perProject: 2, busy: 0, busyBy: {} }, agents: [] } });
+  const runners = [runner('r1', 'me'), runner('r2', 'mini')];
+  const rpcs = [];
+  const hb = new HubBacklog({ store: { data: {}, save() {} }, runners: () => runners, rpc: async (rid, action, args) => (rpcs.push([rid, action, args]), { agents: [{ id: 'a1' }] }), changed() {} });
+  hb.data.autoRun = false;
+  try {
+    assert.throws(() => hb.add(['x'], { project: 'app', base: '--exec=x' }), /base must be a branch name/);
+    const [it] = hb.add(['Part'], { project: 'app', base: 'big/x-1', avoid: ['me'] });
+    assert.deepEqual([it.base, it.avoid], ['big/x-1', ['r1']]);
+    hb.data.items[it.id].part = true;
+    await hb.start(it.id);
+    assert.deepEqual([rpcs[0][0], rpcs[0][2].base, rpcs[0][2].part], ['r2', 'big/x-1', true]);
+  } finally {
+    hb.stop();
   }
 });
 
