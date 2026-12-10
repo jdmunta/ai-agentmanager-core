@@ -1100,7 +1100,7 @@ Plan → **Releases** has a row per project. **Plan a release** (or `agentmgr re
 5. **Published** with your command, at the tag (`agentmgr release <project> --publish "npm publish"`). With none set, it stops at the GitHub release.
 6. **On the registry.** For an npm package, the registry is read until the new version is the latest. While npm waits for your second factor, Today says so.
 
-**Cancel** before the merge closes the pull request; after it, nothing is undone. Nothing goes on by itself while on hold. Settings per project, in the row or the CLI: the publish command, labels, merge method (`merge` by default), tag prefix (`v`) and changelog file. Agents can read releases but not plan, start or change one (`/api/releases` refuses their calls).
+A network error (a timeout, GitHub answering 502) is tried again by itself a minute later, up to 3 times, except when publishing, which may have gone through. **Cancel** before the merge closes the pull request; after it, nothing is undone. Nothing goes on by itself while on hold. Settings per project, in the row or the CLI: the publish command, labels, merge method (`merge` by default), tag prefix (`v`) and changelog file. Agents can read releases but not plan, start or change one (`/api/releases` refuses their calls).
 
 ### Stacks: a big change as small pull requests
 
