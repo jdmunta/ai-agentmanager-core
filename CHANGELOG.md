@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.123.0 (2026-12-09)
+
+- **Big tasks across several repositories.** One big task can now span up to 5 repositories, such as a library and the app that uses it, with each task changing one of them. Each repository gets its own shared branch, check, integrator and pull request, and the pull requests link to each other; add them with `--also lib="npm test"` or **More repositories** in the dialog.
+- **Big tasks on other machines when this one is full.** If you opt in (for example `--elsewhere hub,cloud --here 2`), ready tasks beyond the ones running here go to a hub machine, then to a cloud run, and their work comes back on a branch and lands with the same check. A conflict goes back to its agent, and a place that can't take a task is skipped for 10 minutes while the task waits for room here. The daemon calls the hub with `AGENTMGR_HUB_TOKEN`; the hub needs this version too, for its machines' new `push` action. Cloud workflow version 3 adds `open_pr: no` (with an older workflow, its pull request is closed when collected).
+- **Open a big task as a stack of pull requests.** `big pr --stack` opens up to 5 pull requests, one per wave of landed tasks, with the top one holding the whole shared branch. When one part merges, the next moves onto the base and is brought up to date.
+- **A big task's parts no longer open pull requests of their own.** Once review rounds approved a part, they pushed its branch and opened a pull request for it; the big task lands parts itself.
+- **The hub forwards every action a machine allows.** Answering and dismissing waiting questions, dismissing overlaps and acknowledging AI reviews were refused by the hub; and a project added on a machine with no agents now reaches the hub at once.
+
 ## 1.122.1 (2026-12-09)
 
 - **A network blip no longer stops a release.** A release step that fails on a network error (a timeout, a reset, or GitHub answering 502/503/504) is now tried again on the next tick, up to 3 times. Publishing is not retried, since it may have gone through.
