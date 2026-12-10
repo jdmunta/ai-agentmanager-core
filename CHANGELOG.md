@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.122.1 (2026-12-09)
+
+- **A network blip no longer stops a release.** A release step that fails on a network error (a timeout, a reset, or GitHub answering 502/503/504) is now tried again on the next tick, up to 3 times. Publishing is not retried, since it may have gone through.
+- **The worktree survives the merge.** With gh 2.103, merging deleted the local branch and the worktree with it, so publishing found no worktree. The merge no longer asks gh to delete the branch; the branch on GitHub is deleted with git afterwards, and publishing makes the worktree again at the tag if it is missing, so Retry works too.
+- **Shorter errors.** A gh error now shows what gh said, not the whole command line with the notes.
+- **Better release notes drafts.** A fix to something new in the same release is folded into that feature's bullet instead of getting its own, and more of each pull request's description is read.
+
 ## 1.122.0 (2026-12-09)
 
 - **Releases: from what merged to the registry, on one approval.** Plan → **Releases** (or `agentmgr release <project> --plan`) reads what merged into the default branch since the last version tag, and a model drafts the notes and says whether it is a major, minor or patch step; you can change the version and the notes. **Start** is your one approval; the app then opens the release pull request from a worktree of its own (the version in `package.json` and its lock, `Cargo.toml` or `pyproject.toml`, the notes on top of `CHANGELOG.md`) with your labels, waits for its checks and runs a cancelled or failed one again (twice at most), merges it, tags the merge commit, makes the GitHub release, runs your publish command (e.g. `npm publish`) and reads npm until the new version is the latest. A step that fails or needs you is in Today, with **Retry**. Agents can read releases but not plan, start or change one. This release was made with it.
