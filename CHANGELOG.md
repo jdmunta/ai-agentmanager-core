@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.124.0 (2026-12-10)
+
+- **Only the tests a change touches.** Agents can now run just the test files that reach a change through imports (JS/TS, Python, Go), paths named in strings, or names, with the test command narrowed for npm/pnpm/yarn/bun, node --test, Jest, Vitest, Mocha, pytest, go test, or a `{files}` template in config. The whole suite still runs when the change reaches everything (manifests, lock files, config, CI) or no test is seen reaching it; review rounds use the narrowed command while fixing and the whole suite once before done, night watch and flaky hunts use it too, and `agentmgr tests-for [dir] [--run]` shows or runs the picked tests.
+- **Check videos and flags.** `agentmgr look --video` records the page and each step as a WebM video using Chrome, with nothing to install, and `--flag <name>` looks at the page with a flag forced on and then off (by query, cookie, localStorage or header). The videos are shown in Proof, linked on the pull request and kept from cloud runs; when Chrome sends no frame a screenshot of the page stands in, and making the video is tried once more before giving up.
+- **Agents and you.** A new view of merged pull requests by week, split into those by agents, by you with an AI assistant and by you by hand, with reviews and time to merge. Also available as `agentmgr productivity`; it shows no money figures.
+- **Snippets.** Save text that is added under its name to new agents' requests, either ticked in New agents or added by itself for every agent you start or for some projects. Managed with `agentmgr snippets`.
+
 ## 1.123.0 (2026-12-09)
 
 - **Big tasks across several repositories.** One big task can now span up to 5 repositories, such as a library and the app that uses it, with each task changing one of them. Each repository gets its own shared branch, check, integrator and pull request, and the pull requests link to each other; add them with `--also lib="npm test"` or **More repositories** in the dialog.
