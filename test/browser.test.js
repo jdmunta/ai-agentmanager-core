@@ -2450,7 +2450,7 @@ test('Without you and ground rules: the level on a new agent and on one that run
       await js(`${pd}.querySelector('[data-proof="close"]').click()`);
       // With a flag forced on, then off, recorded as video: side by side, each playable.
       const flagged = await api('POST', `/agents/${a.id}/look`, { url, label: 'cart', flag: 'new-cart', video: true });
-      assert.deepEqual([flagged.passes.map((x) => x.flag.state), flagged.passes.map((x) => /\.webm$/.test(x.video ?? '')), flagged.differs], [['on', 'off'], [true, true], []]);
+      assert.deepEqual([flagged.passes.map((x) => x.flag.state), flagged.passes.map((x) => /\.webm$/.test(x.video ?? '')), flagged.differs], [['on', 'off'], [true, true], []], JSON.stringify(flagged.passes.map((x) => x.videoError ?? null)));
       await until(`/In a browser 4 screenshots of 1 page, 1 before and after, 2 as video, new-cart on and off/.test(document.querySelector('.results')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'videos and the flag beside the results');
       await js(`document.querySelector('.results [data-act="proof-open"]').click()`);
       await until(`${pd}.open && ${pd}.querySelectorAll('.look-pair video').length === 2`, 'the flag pair, as videos');
