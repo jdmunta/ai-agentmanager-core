@@ -297,7 +297,13 @@ export async function lookAt({ url, steps = [], phone = false, full = false, vid
     if (video) {
       await sleep(VIDEO_TAIL_MS);
       await send('Page.stopScreencast').catch(() => {});
-      webm = await encodeVideo(cdp, frames).catch((e) => ({ error: e.message }));
+      // A page that painted before the screencast began, on a slow machine, sends no frame: its picture now stands in.
+      if (!frames.length) {
+        const still = await send('Page.captureScreenshot', { format: 'jpeg', quality: 70 }).catch(() => null);
+        if (still?.data) frames.push({ data: still.data, t: Date.now() });
+      }
+      // A busy machine can record nothing once; once more before giving up.
+      webm = await encodeVideo(cdp, frames).catch(() => encodeVideo(cdp, frames)).catch((e) => ({ error: e.message }));
     }
     const page = (await evaluate(`({ title: document.title, url: location.href, text: (document.body?.innerText ?? '').replace(/\\n{3,}/g, '\\n\\n').slice(0, ${TEXT_CHARS}), height: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) })`)) ?? {};
     const shot = full
