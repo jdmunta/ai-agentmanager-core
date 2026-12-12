@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.126.1 (2026-12-12)
+
+- **Secrets masked in logs.** The daemon's and hub's console output and both audit logs now hide credentials in URLs, Bearer/Basic/token headers, secret query parameters and key=value pairs, secret fields in JSON, known key formats, and any vault value once it has been set or read. The rest of each line is kept as before.
+- **API errors logged.** When the API returns a 5xx error, `daemon.log` now records the method, the path (without the query string, which can hold a token), the calling agent if there is one, and the stack trace.
+
 ## 1.126.0 (2026-12-12)
 
 - **Production readiness check.** A new Readiness page (under Plan in the sidebar, or `agentmgr readiness`) checks a project item by item against your organization's production readiness list, kept in `~/.agentmanager/readiness.md` and starting from a default of 27 items across Observability, Reliability, Security, Quality, Operations and Release. Items are checked by a read-only agent that must quote the file and line as evidence, by the app from Ops, Bugs, PRs, Runbooks or the repository, or by a person's sign-off; projects can add or skip items with a reason. The app gives the verdict (Ready, Ready with exceptions, or Not ready), sends gaps to an agent as backlog tasks, counts open items in the GA date's checklist, and lets you copy or download the report as Markdown.
