@@ -255,6 +255,21 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
         questions: ['Who owns the alert?'],
       });
     }
+    if (input.startsWith('You are checking whether') && input.includes('ready for production')) {
+      // Production readiness: read-only tools in the repository. The first item met with the first
+      // line of README.md as evidence, the second met with a line that isn't there, the rest not met.
+      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, readiness: true }) + '\n');
+      if (args[args.indexOf('--tools') + 1] !== 'Read,Grep,Glob' || args.includes('--allowedTools') || !args.includes('--strict-mcp-config')) return process.stdout.write('ERROR: wrong tools', () => process.exit(0));
+      const keys = [...input.matchAll(/^- ([a-z0-9-]+): /gm)].map((m) => m[1]);
+      let first = '';
+      try {
+        first = fs.readFileSync('README.md', 'utf8').split('\n').find((l) => l.trim()) ?? '';
+      } catch {}
+      return json({
+        summary: 'Fake readiness check.',
+        items: keys.map((key, i) => (i === 0 ? { key, status: 'met', note: 'In the README', evidence: [{ file: 'README.md', line: 1, quote: first }] } : i === 1 ? { key, status: 'met', note: 'Said, not shown', evidence: [{ file: 'README.md', line: 9, quote: 'A line it never had' }] } : { key, status: 'not_met', note: 'Not found', fix: `Add: ${key}` })),
+      });
+    }
     if (input.startsWith('Publish documents to Google Drive')) {
       // Only the two Drive tools, none of Claude Code's own; reuse the folder it was given.
       fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, publish: true }) + '\n');

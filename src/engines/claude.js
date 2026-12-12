@@ -183,6 +183,17 @@ export default {
     return args;
   },
 
+  /**
+   * A one-shot call that may only read the folder it runs in: Read, Grep and Glob, not pre-approved,
+   * so Claude Code's own rules allow them inside the folder and refuse them outside it (nothing
+   * asks in -p). No MCP servers.
+   */
+  repoReadArgs: (config, { model } = {}) => {
+    const args = ['-p', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'text'];
+    if (model) args.push('--model', model);
+    return args;
+  },
+
   /** Variables a nested Claude session would otherwise inherit from a parent one. */
   stripEnv: ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT'],
 };

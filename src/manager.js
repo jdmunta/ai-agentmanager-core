@@ -4159,15 +4159,19 @@ export class AgentManager extends EventEmitter {
   }
 
   /** One tool-less, read-only call to an engine; resolves to its text output. */
-  oneShot(agent, text, { engine, model, timeoutMs = 300_000, tools, web, stream, cwd = paths.home }) {
+  oneShot(agent, text, { engine, model, timeoutMs = 300_000, tools, web, repoRead, stream, cwd = paths.home }) {
     // Some engines take the prompt as an argument instead of on stdin, and some need their extra
     // arguments after a subcommand (oneShotExtra: they place them). `tools`: Claude Code only, a
     // call that may use just these connector tools (and none of its own). `cwd`: where it runs, which
     // decides the project MCP servers it loads. `web`: Claude Code only, a call that may use just
     // these of its own tools (WebSearch, WebFetch).
     if (web && !engine.webArgs) return Promise.reject(new Error(`${engine.label} can't search the web here; Claude Code can`));
+    // `repoRead`: Claude Code only, a call that may only read the folder it runs in (`cwd`).
+    if (repoRead && !engine.repoReadArgs) return Promise.reject(new Error(`${engine.label} can't read a repository here; Claude Code can`));
     const extra = engine.extraArgs(this.config);
-    const args = web
+    const args = repoRead
+      ? [...extra, ...engine.repoReadArgs(this.config, { model })]
+      : web
       ? [...extra, ...engine.webArgs(this.config, { model, tools: web })]
       : tools
       ? [...extra, ...engine.connectorArgs(this.config, { model, tools, stream })]

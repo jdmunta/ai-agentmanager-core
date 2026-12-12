@@ -2856,3 +2856,19 @@ body.held .toast { bottom: 76px; }
 .snippet-text { white-space: pre-wrap; font-size: 12px; color: var(--muted); max-height: 6em; overflow: auto; margin: 4px 0; overflow-wrap: anywhere; }
 .thinking .lens-row { margin-top: 0; }
 .thinking .explain-foot .primary { margin-left: 8px; }
+
+/* Production readiness (public/readiness.js) */
+.prr-mark { display: inline-block; width: 1.2em; text-align: center; font-weight: 700; }
+.prr-pass .prr-mark { color: var(--green); }
+.prr-fail .prr-mark { color: var(--red); }
+.prr-unverified .prr-mark, .prr-waiting .prr-mark, .prr-na .prr-mark { color: var(--yellow); }
+.prr-skipped { opacity: 0.65; }
+.prr-evidence { margin: 4px 0 4px 1.6em; }
+.prr-evidence .prd-quote { margin: 2px 0; white-space: pre-wrap; }
+.prr-edit { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.prr-edit input { flex: 1 1 12em; min-width: 0; }
+.prr-own { margin-top: 14px; }
+.prr-own summary { cursor: pointer; font-weight: 600; }
+.prd-item.prr-pass { border-left-color: var(--green); }
+.prd-item.prr-fail { border-left-color: var(--red); }
+.prd-item.prr-unverified, .prd-item.prr-waiting, .prd-item.prr-na { border-left-color: var(--yellow); }

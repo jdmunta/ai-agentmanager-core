@@ -73,8 +73,11 @@ export function checklistFor(stage, f, { name = 'the project', date = '' } = {})
       manual('cut', 'Release candidate cut and smoke-tested', null),
     ];
   }
+  // Production readiness (readiness.js): its required items still open, once the project has been checked.
+  const ready = f.readiness === undefined ? [] : [f.readiness ? auto('readiness', f.readiness.open, `${plural(f.readiness.open, 'production readiness item')} open`, f.readiness.should ? `Production readiness: ready with ${plural(f.readiness.should, 'exception')}` : 'Production readiness: ready', [], 'readiness') : auto('readiness', 1, 'Production readiness not checked yet', '', [], 'readiness')];
   return [
     serious,
+    ...ready,
     auto('prs', f.prs.length, `${plural(f.prs.length, 'pull request')} still open`, 'No pull requests open', f.prs.map((p) => `#${p.number ?? '?'} ${p.title ?? ''}`.trim()), 'land'),
     manual('docs', 'Docs and upgrade notes up to date', `Bring the docs of ${name} up to date for the GA release${date ? ` on ${date}` : ''}: compare the README and docs with what changed since the last release, fix what is out of date, and add upgrade notes for anything that changes behaviour. Open a pull request.`),
     manual('final-notes', 'Release notes final', `Finish the release notes of ${name} for GA${date ? ` on ${date}` : ''}: check every entry against what was actually merged, in the words a user would use, with the breaking changes first. Open a pull request.`),

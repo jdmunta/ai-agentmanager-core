@@ -831,6 +831,49 @@ export async function main(argv) {
     });
 
   program
+    .command('readiness')
+    .description("Production readiness: a project against your organization's list. The app checks what it already knows (CI, security alerts, health URLs, bugs), an agent reads the repository and shows the file and line each item rests on (the app checks the line is there), and a person signs off the rest. Without a project: where each stands")
+    .argument('[project]')
+    .option('--check', 'check it now (an agent reads the repository: a few minutes)')
+    .option('--show', 'print its latest result as Markdown')
+    .option('--list', 'print your organization\'s list')
+    .option('--set-list <file>', 'replace your organization\'s list with this Markdown file (- for stdin)')
+    .option('--default-list', 'go back to the default list')
+    .option('--sign <item>', 'sign off a [person] item (with --note or --link)')
+    .option('--unsign <item>', 'take a sign-off back')
+    .option('--skip <item>', 'skip an item for this project (with --note: why)')
+    .option('--unskip <item>', 'stop skipping it')
+    .option('--note <text>', 'what a sign-off rests on, or why an item is skipped')
+    .option('--link <url>', 'a link a sign-off rests on')
+    .option('--fix <item>', 'give an open item to an agent (a backlog task)')
+    .action(async (ref, o) => {
+      await daemon();
+      if (o.setList || o.defaultList) {
+        const t = await api('PUT', '/readiness/template', o.defaultList ? { reset: true } : { text: o.setList === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(o.setList, 'utf8') });
+        return console.log(`${green('✓')} ${t.custom ? 'Saved your list' : 'Back to the default list'}: ${t.areas.reduce((s, a) => s + a.items.length, 0)} items ${dim(`(${t.file})`)}`);
+      }
+      if (o.list) return process.stdout.write((await api('GET', '/readiness/template')).text);
+      if (!ref) {
+        const { projects, verdicts, custom } = await api('GET', '/readiness');
+        console.log(dim(custom ? "Your organization's list" : 'The default list (agentmgr readiness --list; change it with --set-list)'));
+        for (const p of projects) console.log(`${bold(p.shortcut ?? p.key)}  ${p.running ? 'checking now' : p.verdict ? `${verdicts[p.verdict]}${p.open ? `: ${p.open} required open` : ''}${p.should ? `, ${p.should} exceptions` : ''}` : dim('not checked')}`);
+        return;
+      }
+      const at = `/readiness/${encodeURIComponent(ref)}`;
+      if (o.sign || o.unsign) await api('PUT', at, { signoff: { key: o.sign ?? o.unsign, remove: Boolean(o.unsign), note: o.note, link: o.link } });
+      if (o.skip || o.unskip) await api('PUT', at, { skip: { [o.skip ?? o.unskip]: o.unskip ? null : o.note ?? '' } });
+      if (o.fix) {
+        const got = await api('POST', `${at}/fix`, { key: o.fix });
+        return console.log(`${green('✓')} Added to the backlog: ${got.title}`);
+      }
+      if (o.check) {
+        await api('POST', `${at}/run`, {});
+        return console.log(`${green('✓')} Checking ${bold(ref)} ${dim(`(agentmgr readiness ${ref} --show when it is done)`)}`);
+      }
+      process.stdout.write((await api('GET', `${at}/markdown`)).markdown);
+    });
+
+  program
     .command('private')
     .description("Keep an agent's work private, or allow sharing it. Work that may be patentable (the agent says part of its design is new, or Insights reads it so) is kept private by itself: publishing to Google Drive, updates, Slack, comments on the pull request and opening the pull request are held until you allow it. Publishing before filing can cost the right to a patent.")
     .argument('<agent>')

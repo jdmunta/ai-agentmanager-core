@@ -63,6 +63,7 @@ import { initReviews } from '/reviews.js';
 import { initBugHunt } from '/bughunt.js';
 import { initPrdReview } from '/prdreview.js';
 import { initDocReview } from '/docreview.js';
+import { initReadiness } from '/readiness.js';
 import { drawDiagram } from '/diagram.js';
 import { initValue } from '/value.js';
 import { initQuality } from '/quality.js';
@@ -428,6 +429,9 @@ const prdUi = initPrdReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms
 $('#prd-btn').onclick = () => prdUi.open();
 const docUi = initDocReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
 $('#docs-btn').onclick = () => docUi.open();
+// Production readiness: each project against your organization's list.
+const readinessUi = initReadiness({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
+$('#readiness-btn').onclick = () => readinessUi.open();
 // Value: what the delivered work is worth, for you and for management.
 const valueUi = initValue({ api, $, esc, toast: (m, ms) => toast(m, ms), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#value-btn').onclick = () => valueUi.open();
@@ -451,6 +455,7 @@ const planUi = initPlan({
   openTab: (what, id) => {
     if (what === 'agent') return showTab('agents'), select(id);
     if (what === 'bugs') return bugsUi.open({ show: 'open' });
+    if (what === 'readiness') return readinessUi.open();
     showTab(what);
   },
 });
@@ -5625,6 +5630,8 @@ function handleEvent(msg) {
     teams.delete(msg.id);
   } else if (msg.t === 'docreview') {
     docUi.changed();
+  } else if (msg.t === 'readiness') {
+    readinessUi.changed();
   } else if (msg.t === 'value') {
     valueUi.changed();
   } else if (msg.t === 'quality') {

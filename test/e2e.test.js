@@ -8448,3 +8448,51 @@ test('docs review: a Google Drive link read through the connector, the doc revie
   for (const id of [bad.id, r.body.id]) assert.equal((await call('DELETE', `/doc-reviews/${id}`)).status, 200);
   assert.equal((await call('GET', `/doc-reviews/${bad.id}`)).status, 404);
 });
+
+test('production readiness: your list, a project checked by the app and a read-only agent with its evidence checked, sign-off, skip, a gap to the backlog', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amgr-ready-e2e-'));
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Ready service\n\nRun it with npm start.\n');
+  assert.equal((await call('POST', '/projects', { shortcut: 'prr', dir })).status, 200);
+  // Your organization's list: refused when wrong, and not an agent's to change.
+  assert.match((await call('PUT', '/readiness/template', { text: '- [app:nope] x' })).body.error, /not a mark/);
+  assert.equal((await call('PUT', '/readiness/template', { text: '## A\n- x' }, asAgent)).status, 403);
+  const list = '## Docs\n- The README says how to run it\n- Config is documented\n- [should] Errors are logged\n## Ops\n- [person] On-call named\n- [app:file:README.md] A README\n- [app:runbook, should] A runbook';
+  const t = await call('PUT', '/readiness/template', { text: list });
+  assert.equal(t.status, 200, JSON.stringify(t.body));
+  assert.equal(t.body.custom, true);
+  assert.equal(fs.readFileSync(path.join(home, 'readiness.md'), 'utf8'), `${list}\n`);
+  assert.equal((await call('POST', '/readiness/prr/run', {}, asAgent)).status, 403);
+  const started = await call('POST', '/readiness/prr/run', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const done = await waitFor(async () => {
+    const x = (await call('GET', '/readiness/prr')).body;
+    return x.running ? null : x;
+  }, 15000, 'the readiness check is done');
+  const run = done.runs[0];
+  assert.equal(run.error, null, run.error);
+  const by = (k) => run.result.items.find((i) => i.text.startsWith(k));
+  // The agent ran read-only in the repository.
+  const ask = readLog(process.env.FAKE_CLAUDE_LOG).filter((l) => l.readiness).at(-1);
+  assert.equal(fs.realpathSync(ask.cwd), fs.realpathSync(dir));
+  assert.deepEqual([by('The README').outcome, by('The README').evidence[0].found], ['pass', true]);
+  assert.deepEqual([by('Config').outcome, by('Config').evidence[0].found], ['unverified', false]);
+  assert.equal(by('Errors').outcome, 'fail');
+  assert.equal(by('On-call').outcome, 'waiting');
+  assert.equal(by('A README').outcome, 'pass');
+  assert.equal(by('A runbook').outcome, 'fail');
+  assert.equal(run.result.verdict, 'not-ready');
+  // Signed off, skipped: the result moves without another check; the GA date sees it.
+  assert.equal((await call('PUT', '/readiness/prr', { signoff: { key: 'on-call', note: 'x' } }, asAgent)).status, 403);
+  assert.equal((await call('PUT', '/readiness/prr', { signoff: { key: 'on-call', note: 'Rota in PagerDuty: platform' } })).status, 200);
+  const after = (await call('PUT', '/readiness/prr', { skip: { config: 'No configuration' } })).body;
+  assert.equal(after.runs[0].result.verdict, 'exceptions');
+  assert.match((await call('GET', '/readiness/prr/markdown')).body.markdown, /# Production readiness: \S+[\s\S]*Ready with exceptions[\s\S]*Signed off by you/);
+  assert.deepEqual((await call('GET', '/readiness')).body.projects.find((p) => p.shortcut === 'prr').verdict, 'exceptions');
+  // A gap to the backlog.
+  const fix = await call('POST', '/readiness/prr/fix', { key: 'errors are logged' });
+  assert.equal(fix.status, 200, JSON.stringify(fix.body));
+  assert.match(fix.body.title, /^Production readiness \(Docs\): Add: errors-are-logged/);
+  await call('PUT', '/readiness/template', { reset: true });
+  assert.equal(fs.existsSync(path.join(home, 'readiness.md')), false);
+});

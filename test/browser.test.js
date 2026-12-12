@@ -187,7 +187,7 @@ test('the top bar fits the window: the view buttons that do not fit go into More
       menuOk: document.querySelector('#menu-btn').getBoundingClientRect().right <= innerWidth,
     })`);
     assert.ok(r.page <= w, `${w}px: the page is ${r.page}px wide`);
-    assert.equal(r.inRow + r.inMore, 28, `${w}px: every view button is in the row or in More`);
+    assert.equal(r.inRow + r.inMore, 29, `${w}px: every view button is in the row or in More`);
     assert.ok(r.newOk && r.menuOk, `${w}px: New agents and the account menu are on screen`);
     if (w >= 1024) assert.ok(r.inRow >= 3, `${w}px: only ${r.inRow} buttons in the row`);
   }
@@ -239,7 +239,7 @@ test('three columns: the views at the left in groups, back in the top bar by the
   const nav = () => js(`(() => { const n = document.querySelector('#top-nav'); const r = n.getBoundingClientRect(); const l = document.querySelector('.layout').getBoundingClientRect();
     return { fixed: getComputedStyle(n).position === 'fixed', left: Math.round(r.left), list: Math.round(l.left) >= Math.round(r.right), groups: [...n.querySelectorAll('.nav-group')].filter((g) => g.offsetHeight).map((g) => g.textContent),
       buttons: n.querySelectorAll(':scope > button').length, more: !document.querySelector('#top-more').hidden }; })()`);
-  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 28, more: false });
+  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 29, more: false });
   // The button by the logo puts them in the top bar (with More), remembered; and back.
   await js(`document.querySelector('#nav-toggle').click()`);
   await sleep(300);
@@ -2650,6 +2650,33 @@ test('Docs review: a Google Docs link read in, reviewed with lenses; findings wi
   await width(1600);
   await js(`document.querySelector('#docreview-dialog').close()`);
   for (const r of (await api('GET', '/doc-reviews')).reviews) await fetch(`${base}/api/doc-reviews/${r.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+});
+
+test('Production readiness: a project checked, the agent\'s evidence shown and the line not in the file marked, signed off in the page', { skip }, async () => {
+  const dir = path.join(home, 'prr-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Ready web\n\nnpm start\n');
+  await api('POST', '/projects', { shortcut: 'prrweb', dir });
+  await api('PUT', '/readiness/template', { text: '## Docs\n- The README says how to run it\n- Config is documented\n## Ops\n- [person] On-call named' });
+  await js(`document.querySelector('#readiness-btn').click()`);
+  await until(`document.querySelector('#readiness-body tr[data-ready] [data-ready-act="run"]')`, 'the projects');
+  await js(`[...document.querySelectorAll('#readiness-body tr[data-ready]')].find((tr) => /prr-repo/.test(tr.textContent)).querySelector('[data-ready-act="run"]').click()`);
+  await until(`document.querySelector('#readiness-body .prd-counts')`, 'the result', 20_000);
+  assert.match(await js(`document.querySelector('#readiness-body .prd-counts').textContent`), /Not ready · 1 of 3 items passed · 2 required items open/);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#readiness-body .prd-list .prd-item')].map((li) => li.className)`), ['prd-item prr-pass', 'prd-item prr-unverified', 'prd-item prr-waiting']);
+  assert.match(await js(`document.querySelector('#readiness-body .prr-pass').textContent`), /README\.md:1[\s\S]*# Ready web/);
+  assert.match(await js(`document.querySelector('#readiness-body .prr-unverified').textContent`), /not found as quoted/);
+  // Signed off in the page: the verdict moves without checking again.
+  await js(`document.querySelector('#readiness-body .prr-waiting [data-ready-act="sign"]').click()`);
+  await until(`document.querySelector('[data-ready-signoff]')`, 'the sign-off form');
+  await js(`(() => { const f = document.querySelector('[data-ready-signoff]'); f.note.value = 'Rota in PagerDuty'; f.requestSubmit(); })()`);
+  await until(`/1 required item open/.test(document.querySelector('#readiness-body .prd-counts').textContent)`, 'signed off');
+  assert.match(await js(`document.querySelector('#readiness-body [data-item^="on-call"]').textContent`), /Signed off by you on [\d-]+: Rota in PagerDuty/);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#readiness-body .prd-counts').getBoundingClientRect().right <= 390`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#readiness-dialog').close()`);
+  await api('PUT', '/readiness/template', { reset: true });
 });
 
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {

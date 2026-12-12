@@ -126,6 +126,7 @@ import { ghBin, leadingJiraKey } from './tracker.js';
 import { BugHunts, failingTests } from './bughunt.js';
 import { PrdReviews, textOf } from './prdreview.js';
 import { DocReviews } from './docreview.js';
+import { Readiness } from './readiness.js';
 import { driveFileId } from './drive.js';
 import { documentText } from './doctext.js';
 import { ModuleBenchmarks } from './benchmarks.js';
@@ -592,6 +593,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
         prs,
         failing: prs.filter((x) => x.checks?.state === 'failed'),
         bugs: openFindings(p).filter((f) => ['critical', 'high'].includes(f.severity)),
+        readiness: readiness.status(p.key),
       };
     },
     notify: async (text, plain) => {
@@ -703,6 +705,31 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     onChange: () => pushOps(),
   });
   setInterval(() => ops.tick().catch((e) => console.log(`[agentmgr] ops: ${e.message}`)), 60_000).unref();
+  // Production readiness: a project against your organization's list, each item checked by the app, an agent with evidence, or a person's sign-off (readiness.js).
+  const readiness = new Readiness({
+    store,
+    projects: () => manager.listProjects(),
+    dirOf: (p) => p.dir ?? (p.repo && git.isRemoteUrl(p.repo) ? repoCacheDir(p.repo) : p.repo ?? null),
+    facts: async (p) => {
+      const ov = ops.view();
+      const on = (k) => ov.monitors.find((m) => m.key === k)?.on ?? false;
+      const open = (k) => ov.findings.filter((f) => f.kind === k && f.project === p.key && f.status === 'open');
+      const last = (k) => ops.state.last[`${k}:${p.key}`] ?? null;
+      const mine = store.list().filter((a) => projectOf(a).key === p.key);
+      return {
+        ops: Object.fromEntries(['ci', 'security', 'deps'].map((k) => [k, { on: on(k), checkedAt: last(k), open: open(k) }])),
+        health: on('health') ? (ov.projects.find((x) => x.key === p.key)?.urls ?? []).map((u) => ({ url: u.url, ok: u.at ? u.ok : null })) : [],
+        bugs: openFindings(p).filter((f) => ['critical', 'high'].includes(f.severity)).map((f) => f.title),
+        failingPrs: mine.flatMap((a) => Object.values(a.prs ?? {})).filter((x) => x.state === 'OPEN' && x.source !== 'mentioned' && x.checks?.state === 'failed').map((x) => `#${x.number ?? '?'} ${x.title ?? ''}`.trim()),
+        runbooks: Object.values(store.data.runbooks ?? {}).filter((r) => r.project?.key === p.key && r.status !== 'failed').length,
+      };
+    },
+    // Read-only: Claude Code's Read, Grep and Glob, inside the repository only; nothing else and no MCP servers.
+    check: (prompt, dir) => manager.oneShot(null, prompt, { ...manager.writerFor({ engine: 'claude' }), repoRead: true, cwd: dir, timeoutMs: 900_000 }),
+    queue: async (p, title) => queueTask(p, title),
+    onChange: (key) => (pushPlan(), broadcast({ t: 'readiness', key: key ?? null })),
+    log: (m) => console.log(`[agentmgr] ${m}`),
+  });
   const debt = new Debt({
     store,
     config,
@@ -2382,6 +2409,19 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return v;
   }));
   api.post('/ops/run', wrap((req) => (yourOps(req), ops.runNow())));
+  // Production readiness: the list and sign-offs are the person's; an agent can read where a project stands.
+  const yourReadiness = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Production readiness is set and signed off by the person, not by an agent');
+    return req.body ?? {};
+  };
+  api.get('/readiness', wrap(() => readiness.list()));
+  api.get('/readiness/template', wrap(() => readiness.templateView()));
+  api.put('/readiness/template', wrap((req) => readiness.setTemplate(yourReadiness(req))));
+  api.get('/readiness/:project', wrap((req) => readiness.view(readiness.project(req.params.project).key)));
+  api.get('/readiness/:project/markdown', wrap((req) => ({ markdown: readiness.markdown(req.params.project) })));
+  api.put('/readiness/:project', wrap((req) => readiness.change(req.params.project, yourReadiness(req))));
+  api.post('/readiness/:project/run', wrap((req) => (yourReadiness(req), readiness.start(req.params.project))));
+  api.post('/readiness/:project/fix', wrap((req) => readiness.fix(req.params.project, String(yourReadiness(req).key ?? ''))));
   api.post('/ops/fix', wrap((req) => (yourOps(req), ops.fix(String(req.body?.key ?? '')))));
   api.post('/ops/dismiss', wrap((req) => (yourOps(req), ops.dismiss(String(req.body?.key ?? '')))));
   api.get('/runbooks', wrap(() => runbooks.list()));

@@ -13518,3 +13518,166 @@ test('docs review: one run at a time, not deleted while it runs, and a run cut o
   assert.match(after.get(r.id).runs[0].error, /Stopped when the app restarted/);
   assert.equal(after.get(r.id).running, false);
 });
+
+test('readiness: the list parsed with its marks, problems refused, the app checks from facts, the verdict', async () => {
+  const { parseTemplate, appCheck, verdictOf, DEFAULT_TEMPLATE, keyOf } = await import('../src/readiness.js');
+  const def = parseTemplate(DEFAULT_TEMPLATE);
+  assert.deepEqual(def.problems, []);
+  assert.ok(def.areas.length >= 6 && def.areas.every((a) => a.items.length));
+  const t = parseTemplate('# Title\n<!-- a comment\n- not an item -->\nLoose item\n## Ops\n- [person] On-call named\n- [app:ci] CI green\n- [should, app:file:docs/RUN.md] A run doc\n1. [x] Logs have request ids\n- [app:nope, wat] Bad marks\n- On-call named');
+  assert.deepEqual(t.areas.map((a) => a.name), ['General', 'Ops']);
+  const ops = t.areas[1].items;
+  assert.deepEqual(ops.map((i) => [i.how, i.check, i.level]), [['person', null, 'must'], ['app', 'ci', 'must'], ['app', 'file:docs/RUN.md', 'should'], ['agent', null, 'must'], ['agent', null, 'must'], ['agent', null, 'must']]);
+  assert.equal(ops[3].text, 'Logs have request ids');
+  assert.equal(ops[5].key, `${keyOf('On-call named')}-2`, 'a repeated item gets its own key');
+  assert.equal(t.problems.length, 2);
+  assert.match(t.problems[0], /"app:nope" is not a mark/);
+  assert.match(parseTemplate('- [app:file:../etc/passwd] x').problems[0], /not a mark/, 'no file outside the repository');
+
+  const off = appCheck('ci', { ops: { ci: { on: false } } });
+  assert.equal(off.outcome, 'unverified');
+  assert.equal(appCheck('ci', { ops: { ci: { on: true, checkedAt: 1, open: [] } } }).outcome, 'pass');
+  assert.equal(appCheck('ci', { ops: { ci: { on: true, checkedAt: 1, open: [{ title: 'CI failing on main: test' }] } } }).outcome, 'fail');
+  assert.equal(appCheck('security', { ops: { security: { on: true, checkedAt: 1, open: [{ severity: 'medium', title: 'm' }] } } }).outcome, 'pass', 'only critical and high fail it');
+  assert.equal(appCheck('health', { health: [] }).outcome, 'unverified');
+  assert.equal(appCheck('health', { health: [{ url: 'https://a', ok: false }] }).outcome, 'fail');
+  assert.equal(appCheck('health', { health: [{ url: 'https://a', ok: true }] }).outcome, 'pass');
+  assert.equal(appCheck('bugs', { bugs: ['Crash on save'] }).outcome, 'fail');
+  assert.equal(appCheck('runbook', { runbooks: 0 }).outcome, 'fail');
+  assert.equal(appCheck('file:CHANGELOG.md', { dir: '/x', exists: () => true }).outcome, 'pass');
+  assert.equal(appCheck('file:CHANGELOG.md', {}).outcome, 'unverified');
+
+  const v = (o) => verdictOf(o.map(([outcome, level]) => ({ outcome, level })));
+  assert.equal(v([['pass', 'must'], ['skipped', 'must']]).verdict, 'ready');
+  assert.equal(v([['pass', 'must'], ['fail', 'should']]).verdict, 'exceptions');
+  assert.equal(v([['waiting', 'must'], ['pass', 'should']]).verdict, 'not-ready');
+  assert.equal(v([['na', 'must']]).verdict, 'not-ready', "the agent saying it doesn't apply is not a pass: a person skips it");
+});
+
+test('readiness: the agent\'s evidence looked for in the repository, sign-offs, skips, project items, a gap to the backlog', async () => {
+  const { Readiness, evidenceIn } = await import('../src/readiness.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'amgr-ready-'));
+  const dir = path.join(tmp, 'repo');
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/server.js'), "app.get('/healthz', (req, res) => res.send('ok'));\nconst timeout = 5000;\n");
+  fs.writeFileSync(path.join(tmp, 'secret.txt'), 'top secret line\n');
+  assert.equal(evidenceIn(dir, { file: 'src/server.js', quote: "app.get('/healthz'" }), true);
+  assert.equal(evidenceIn(dir, { file: 'src/server.js', quote: 'retries: 3' }), false);
+  assert.equal(evidenceIn(dir, { file: '../secret.txt', quote: 'top secret line' }), false, 'nothing outside the repository');
+  assert.equal(evidenceIn(dir, { file: path.join(tmp, 'secret.txt'), quote: 'top secret line' }), false);
+
+  const file = path.join(tmp, 'readiness.md');
+  fs.writeFileSync(file, '## Reliability\n- The service has a health endpoint\n- Calls have timeouts and bounded retries\n- [should] There is a load test\n- [person] Rollback plan tried\n- [app:file:CHANGELOG.md, should] A changelog\n## Quality\n- [app:bugs] No serious bugs');
+  const store = { data: {}, save() {} };
+  const tasks = [];
+  let asked = null;
+  let reply = null;
+  const r = new Readiness({
+    store,
+    file,
+    projects: () => [{ key: 'k1', shortcut: 'web', name: 'Web' }],
+    dirOf: () => dir,
+    facts: async () => ({ bugs: [] }),
+    check: async (prompt, cwd) => ((asked = { prompt, cwd }), reply),
+    queue: async (p, title) => (tasks.push([p.key, title]), { id: 't1' }),
+  });
+  reply = JSON.stringify({
+    summary: 'A small web service.',
+    items: [
+      { key: 'the-service-has-a-health-endpoint', status: 'met', note: 'GET /healthz', evidence: [{ file: 'src/server.js', line: 1, quote: "app.get('/healthz', (req, res) => res.send('ok'));" }] },
+      { key: 'calls-have-timeouts-and-bounded-retries', status: 'met', note: 'Retries are bounded', evidence: [{ file: 'src/server.js', line: 2, quote: 'retries: 3' }] },
+      { key: 'there-is-a-load-test', status: 'na', note: 'Internal tool' },
+    ],
+  });
+  r.start('web');
+  assert.throws(() => r.start('web'), /being checked now/);
+  await r.done;
+  assert.equal(asked.cwd, dir);
+  assert.match(asked.prompt, /- the-service-has-a-health-endpoint: The service has a health endpoint/);
+  assert.doesNotMatch(asked.prompt, /Rollback plan/, 'a [person] item is not asked of the agent');
+  let res = r.view('k1').runs[0].result;
+  const by = (k) => res.items.find((i) => i.key.startsWith(k));
+  assert.equal(by('the-service').outcome, 'pass');
+  assert.equal(by('calls-have').outcome, 'unverified', '"met" with evidence that is not in the file');
+  assert.equal(by('calls-have').evidence[0].found, false);
+  assert.equal(by('there-is').outcome, 'na');
+  assert.equal(by('rollback').outcome, 'waiting');
+  assert.equal(by('a-changelog').outcome, 'fail');
+  assert.equal(by('no-serious').outcome, 'pass');
+  assert.equal(res.verdict, 'not-ready');
+  assert.equal(r.status('k1').open, 2);
+  assert.match(r.markdown('web'), /# Production readiness: Web[\s\S]*Not ready[\s\S]*`src\/server.js:2` \*\(not found as quoted\)\*/);
+
+  // Signed off and skipped by words of the item: the result moves without asking the agent again.
+  asked = null;
+  assert.throws(() => r.change('web', { signoff: { key: 'rollback' } }), /a note or a link/);
+  assert.throws(() => r.change('web', { signoff: { key: 'health endpoint', note: 'x' } }), /Only \[person\] items/);
+  assert.throws(() => r.change('web', { skip: { a: 'why' } }), /names \d+ items/);
+  r.change('web', { extra: '- Rollback is scripted' });
+  assert.throws(() => r.change('web', { skip: { rollback: 'x' } }), /names 2 items/);
+  r.change('web', { signoff: { key: 'rollback', note: 'tried' } });
+  assert.ok(r.own({ key: 'k1' }).signoffs['rollback-plan-tried'], 'to sign off, the [person] item of the two');
+  r.change('web', { extra: '', signoff: { key: 'rollback', remove: true } });
+  r.change('web', { signoff: { key: 'rollback', note: 'Rolled back in staging on 1 Dec', link: 'https://wiki/rollback' } });
+  r.change('web', { skip: { 'timeouts and bounded': 'Makes no outbound calls' } });
+  res = r.view('k1').runs[0].result;
+  assert.equal(by('rollback').outcome, 'pass');
+  assert.match(by('rollback').detail, /Signed off by you on \d{4}-\d{2}-\d{2}: Rolled back in staging/);
+  assert.equal(by('calls-have').outcome, 'skipped');
+  assert.equal(res.verdict, 'exceptions', 'only should items open');
+  assert.equal(asked, null);
+  r.change('web', { skip: { 'calls-have-timeouts-and-bounded-retries': null } });
+  res = r.view('k1').runs[0].result;
+  assert.equal(by('calls-have').outcome, 'unverified', 'unskipped: back to what the agent found');
+
+  // A gap handed to an agent; a person's item or a passed one is not.
+  const got = await r.fix('web', 'changelog');
+  assert.match(got.title, /^Production readiness \(Reliability\): A changelog\. Now: No CHANGELOG.md/);
+  assert.deepEqual(tasks[0][0], 'k1');
+  await assert.rejects(r.fix('web', 'rollback'), /signs this one off/);
+  await assert.rejects(r.fix('web', 'health endpoint'), /already passed/);
+
+  // The project's own items, and the organization's list replaced and refused when wrong.
+  r.change('web', { extra: '## Payments\n- [person] PCI review signed off' });
+  assert.ok(r.items({ key: 'k1' }).some((i) => i.own && i.area === 'Payments'));
+  assert.throws(() => r.change('web', { extra: '- [app:wat] x' }), /not a mark/);
+  assert.throws(() => r.setTemplate({ text: '- [app:wat] x' }), /not a mark/);
+  assert.throws(() => r.setTemplate({ text: '<!-- nothing -->' }), /no items/);
+  r.setTemplate({ text: '## Only\n- [person] One thing' });
+  assert.equal(r.templateView().areas[0].items.length, 1);
+  r.setTemplate({ reset: true });
+  assert.equal(r.templateView().custom, false);
+  assert.equal(fs.existsSync(file), false);
+
+  // No repository here: the agent's items say so, the rest are still checked.
+  const r2 = new Readiness({ store: { data: {}, save() {} }, file, projects: () => [{ key: 'k2', name: 'Remote' }], dirOf: () => null, check: async () => assert.fail('not asked') });
+  r2.start('k2');
+  await r2.done;
+  const run = r2.view('k2').runs[0];
+  assert.match(run.error, /No copy of the repository/);
+  assert.ok(run.result.items.filter((i) => i.how === 'agent').every((i) => i.outcome === 'unverified'));
+  // Cut off by a restart.
+  const store3 = { data: {}, save() {} };
+  const r3 = new Readiness({ store: store3, file, projects: () => [{ key: 'k3', name: 'X' }], dirOf: () => dir, check: () => new Promise(() => {}) });
+  r3.start('k3');
+  const again = new Readiness({ store: store3, file, projects: () => [{ key: 'k3', name: 'X' }] });
+  assert.match(again.view('k3').runs[0].error, /Stopped when the app restarted/);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('readiness: the GA checklist counts its open items once a project is checked', async () => {
+  const { checklistFor } = await import('../src/milestones.js');
+  const f = { bugs: [], prs: [], failing: [], working: [], backlog: [], waiting: [] };
+  assert.equal(checklistFor('ga', f).some((i) => i.key === 'readiness'), false, 'not there without readiness facts');
+  assert.deepEqual(checklistFor('ga', { ...f, readiness: null }).find((i) => i.key === 'readiness').text, 'Production readiness not checked yet');
+  const open = checklistFor('ga', { ...f, readiness: { verdict: 'not-ready', open: 3, should: 1 } }).find((i) => i.key === 'readiness');
+  assert.deepEqual([open.ok, open.text, open.go], [false, '3 production readiness items open', 'readiness']);
+  assert.equal(checklistFor('ga', { ...f, readiness: { verdict: 'exceptions', open: 0, should: 2 } }).find((i) => i.key === 'readiness').text, 'Production readiness: ready with 2 exceptions');
+});
+
+test('readiness: the repository is read with Read, Grep and Glob not pre-approved, so reads stay inside it', async () => {
+  const { default: claude } = await import('../src/engines/claude.js');
+  const args = claude.repoReadArgs({}, { model: 'm' });
+  assert.deepEqual(args, ['-p', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'text', '--model', 'm']);
+  assert.equal(args.includes('--allowedTools'), false, 'pre-approved, Read would reach files outside the folder');
+});
