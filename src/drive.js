@@ -75,3 +75,86 @@ export function parseDrive(reply, keys) {
   const strings = (a) => (Array.isArray(a) ? a.map(String).filter(Boolean).slice(0, 50) : []);
   return { folderId, files, trashed: strings(data.trashed).filter((id) => ID.test(id)), errors: strings(data.errors).map((e) => e.slice(0, 300)) };
 }
+
+// Reading a Google Docs or Drive file someone links (Docs review, PRD review): the same connector,
+// a headless call that may use only the two Drive tools that read. The text is taken from what the
+// read tool returned (stream-json), not retyped by the model; its reply is the fallback.
+export const DRIVE_READ_TOOLS = ['mcp__claude_ai_Google_Drive__get_file_metadata', 'mcp__claude_ai_Google_Drive__read_file_content'];
+export const DRIVE_READ_START = 'Read a Google Drive file';
+
+/** The file id in a Google Docs, Sheets, Slides or Drive link; null when it is not one. */
+export function driveFileId(link) {
+  let u;
+  try {
+    u = new URL(String(link ?? '').trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || !/^(docs|drive)\.google\.com$/.test(u.hostname)) return null;
+  const id = u.pathname.match(/\/(?:document|spreadsheets|presentation|file|forms)\/(?:u\/\d+\/)?d\/([\w-]+)/)?.[1] ?? u.searchParams.get('id');
+  return id && ID.test(id) ? id : null;
+}
+
+/** The instructions for the headless call that reads one file. */
+export function driveReadPrompt(id) {
+  return [
+    `${DRIVE_READ_START} with your Google Drive tools. Do exactly this, without asking:`,
+    `1. Call get_file_metadata for the file with id "${id}", for its title.`,
+    `2. Call read_file_content for the same id.`,
+    '3. Reply with the title on the first line, a line with only ---, then the whole text read_file_content gave, exactly',
+    '   as it gave it: not summarized, shortened or reformatted.',
+    'If the file cannot be read, reply with one line: ERROR: and why (not found, no access, the connector is not linked).',
+  ].join('\n');
+}
+
+/** A tool result's text: a string, text blocks, or JSON with the content in a field. */
+function resultText(content) {
+  const s = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+  if (!/^\s*\{/.test(s)) return s;
+  try {
+    const o = JSON.parse(s);
+    for (const k of ['content', 'text', 'body', 'fileContent', 'markdown']) if (typeof o?.[k] === 'string') return o[k];
+    return s;
+  } catch {
+    return s;
+  }
+}
+
+/** The file's { title, text } from the call's stream-json output (or its plain reply). */
+export function driveReadFrom(stdout) {
+  const tools = new Map();
+  let read = '';
+  let title = '';
+  let reply = '';
+  for (const line of String(stdout ?? '').split('\n')) {
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    for (const b of Array.isArray(ev?.message?.content) ? ev.message.content : []) {
+      if (b?.type === 'tool_use') tools.set(b.id, String(b.name ?? ''));
+      if (b?.type === 'tool_result' && !b.is_error) {
+        const name = tools.get(b.tool_use_id) ?? '';
+        const t = resultText(b.content);
+        if (/read_file_content$/.test(name) && t.trim()) read = t;
+        if (/get_file_metadata$/.test(name)) {
+          try {
+            const m = JSON.parse(t);
+            title = String(m.title ?? m.name ?? '');
+          } catch {}
+        }
+      }
+    }
+    if (ev?.type === 'result' && typeof ev.result === 'string') reply = ev.result;
+  }
+  if (!reply && !read && !tools.size) reply = String(stdout ?? '');
+  const bad = reply.trim().match(/^ERROR:\s*(.+)/);
+  if (bad && !read) throw Object.assign(new Error(`Google Drive: ${bad[1].slice(0, 300)}`), { status: 400 });
+  const [head, ...rest] = reply.split(/^---\s*$/m);
+  const fromReply = rest.join('---').trim();
+  const text = (read.trim().length >= fromReply.length * 0.9 ? read : fromReply).trim();
+  if (!text) throw Object.assign(new Error('Google Drive returned no text for that file (is the Google Drive connector linked to your Claude account, and can it open the file?)'), { status: 400 });
+  return { title: (title || (rest.length ? head.trim().split('\n')[0] : '')).slice(0, 200), text };
+}

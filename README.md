@@ -30,6 +30,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Checks as video, and with a flag on and off.** `agentmgr look --video` records an agent's check of its page, and `--flag` looks at it with a feature flag forced on and then off.
 - **Agents and you.** One weekly report of the pull requests merged by agents, by you with an AI assistant and by you by hand, and the ones you reviewed.
 - **Snippets.** Text you keep adding to requests (where to deploy, where the code lives, how to add an AI assistant), saved once and ticked onto new agents' requests, by itself for every agent or some projects.
+- **Ways of thinking.** Critical thinking, systems thinking and thinking differently, ticked onto new agents' instructions, or applied to one already running with **Think** beside Explain: a review aside, then **Send to the agent** to have it weigh them.
 - **Updates for the people who asked.** When an agent finishes or opens a pull request, a short Slack message, a short email and the details they point to are written for you to read, change and send.
 - **Alerts, in Slack and on the phone.** A Slack message, a notification on the phone, or both, when an agent needs input, finishes a backlog item, or fails.
 - **Priority.** Mark agents P0–P3. P0 and P1 are highlighted, and lists sort by priority.
@@ -56,6 +57,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **AI News.** The frontier labs' latest releases in one list, newest first: Claude Platform, Claude Code, the OpenAI API and the Gemini API from their release notes, and the other top labs from a daily web search. Each is summarized in a sentence or two, with its links.
 - **MCP servers and tools.** See every MCP server Claude Code has in a folder (yours, the project's, claude.ai connectors and plugins) with its tools, sign in to the ones that need it, and run any tool directly, through Claude Code, or in an agent's session.
 - **Human vs AI.** It splits the open questions about the work into the top 5 that need your judgment and the ones a model can answer from the evidence. It answers those, then a second model double-checks every answer.
+- **Docs review.** A PRD, design doc or RFC, spec or runbook reviewed on its own, before anyone builds from it: pasted, attached as a file (PDF, Word, Markdown) or read from a Google Docs or Drive link. Every finding quotes the doc, checked by the app, and says what to write instead; where it contradicts itself, what it leaves out, questions for its author, and a verdict.
 - **PRD review.** A PRD checked against the work done: each requirement with the code and tests that show it, found in the files by the app; what the code does otherwise than the PRD expects, and where the PRD contradicts itself, first; checks from first principles on the requirements, design and code; the PRD lines nothing checks; and what PRDs often leave unsaid (metrics, alerts, error states).
 - **4D review.** A finished job scored on the AI Fluency framework's four Ds (Delegation, Description, Discernment, Diligence), with what showed each, and your request rewritten as it could have been, with the corrections it would have saved.
 - **Review changes.** Each agent's diff file by file, line comments sent back to the agent as one message, then **Commit all** and **Push & open PR**, without leaving the page.
@@ -583,6 +585,21 @@ Some things go into request after request: where to deploy, where the code is ke
 - **From the command line.** `agentmgr snippets add Deploy --text "Deploy to Railway with its CLI" --projects shop` (or `--always`, or `--file deploy.md`), `agentmgr snippets` lists them, and `agentmgr snippets rm Deploy` removes one. `agentmgr add "…" --with Deploy` adds one by name; without `--with`, those set for the project go in, and `--no-snippets` adds none.
 - **Kept** in `~/.agentmanager/snippets.json`, at most 50 of up to 4,000 characters each. Only you set them: an agent's own calls to change them are refused.
 - **Not the same as** [ground rules](#ground-rules-your-own-rules-for-every-agent), which are short rules given to every agent with its instructions, or [playbooks](#playbooks), which save a whole request to run again.
+
+## Ways of thinking: critical, systems, differently
+
+Three lenses an agent can apply to its work:
+
+| Lens | It asks |
+| --- | --- |
+| **Critical thinking** | What does the plan rest on, and was it checked or assumed? What would prove it wrong? What is the strongest other reading of the request? |
+| **Systems thinking** | What does the change touch beyond the lines edited: callers, data, jobs, other services, people? What happens further away or later: retries, caches, load, scale? Where does it break first? |
+| **Thinking differently** | What is the request for? Is there a different way to that outcome: invert it, remove instead of add, change the constraint, reuse what exists? What gives the most for the least? |
+
+- **On new agents.** In New agents, **Think it through** has a tick for each. Ticked, they go in the agent's instructions for the whole task: while it plans and again before it calls the work done. It says in its final summary what they changed, or that they changed nothing. `"lenses": ["critical"]` in config.json ticks some for every agent you start yourself; `agentmgr add "…" --think systems,critical` from the command line.
+- **On an agent already running.** **Think** in its Brief, beside Explain, reviews its work so far through the lenses: what it rests on, what it touches, another way, then **What to do differently** (at most five points). Like Explain, it is a separate one-off call, so the agent is not interrupted. The lenses it was started with are used, else all three; tick others and **Think again**.
+- **Send to the agent.** Asks the agent to weigh the lenses and the review's points in its own session: check each against the code, make those that hold up, say which it is not making and why, and ask you before changing the task's direction. A stopped agent is resumed for it.
+- **From the command line.** `agentmgr think <agent> [--lens systems]` prints the review; `--send` sends it.
 
 ## Ground rules: your own rules for every agent
 
@@ -2257,7 +2274,7 @@ The sources are what the app measured (status, pull requests and their checks, f
 
 Requirements get lost between the PRD and the code (the metrics a monitoring page was to report, an alert, an empty state) and are found late. **PRD review**, under Review in the sidebar (`agentmgr prd-review <project> <prd.md> [--ref <branch>] [--hint "where the work is"]`), checks a PRD against the work done and gives a checklist with the evidence for each line.
 
-1. **You give** the PRD (paste it, drop a PDF, Word, Markdown, text or HTML file, or give a link: a Jira issue or a Confluence page), the project, and the branch, tag or commit the work is on (its base branch by default), with any hint of where the work is. A design or architecture doc is optional (`--design <file>`).
+1. **You give** the PRD (paste it, drop a PDF, Word, Markdown, text or HTML file, or give a link: a Google Docs or Drive file, a Jira issue or a Confluence page), the project, and the branch, tag or commit the work is on (its base branch by default), with any hint of where the work is. A design or architecture doc is optional (`--design <file>`).
 2. **An agent** in a checkout of its own at that ref changes nothing. It turns every statement of the PRD into a checklist item, quoting the PRD word for word, and looks for each in the code: the files and lines that do it, quoted exactly, and the tests that check it. Each is **Met**, **Differs**, **Partial**, **Missing**, **Unclear** (too vague to check, or done outside the repository) or **Not for code**, with what is missing and how to check it.
 3. **Inconsistencies come first.** **Differs** is work that is there but not as the PRD expects: another threshold, metric name, receiver, order, default or wording. It shows what the PRD expects beside what the code does, with the code as evidence: an alert at 5% to Slack where the PRD says 2% to PagerDuty. Where the PRD contradicts itself, both statements are quoted.
 4. **From first principles**, beyond what the PRD lists, in three layers:
@@ -2275,6 +2292,44 @@ Requirements get lost between the PRD and the code (the metrics a monitoring pag
    - every line of the PRD that states something (a bullet, a numbered line, a table row, a sentence with must, should, shall or will, and any sentence outside the problem, context, goals and open questions sections) that no item quotes is listed under **PRD lines no item checks**, so a requirement passed over can't go missing quietly.
 
 The result opens on the inconsistencies when there are any, else on the gaps. **Copy** and **Download .md** give the checklist as Markdown. **Fix the gaps** starts an agent of the project on what differs (to do what the PRD expects, asking first if it thinks the PRD is wrong), the missing, partial and not shown items, with their PRD quotes, and the design and code findings the code shows, high and medium; **Check again** runs it anew and says which items got better or worse since the last check. One review runs at a time, within its cost limit ($3 by default). A PDF or Word file is read on this computer, with nothing sent anywhere: on macOS with PDFKit and `textutil`; elsewhere with `pdftotext` and `unzip` when installed (a `.docx` only). A scanned PDF has no text to read: paste its text. A link is read from your Atlassian site with the token in Settings → Jira, and only from that site: a Confluence page's body, or a Jira issue's PRD page (a field named PRD that links a page on the site), else its description (`agentmgr prd-review <project> OPS-123`).
+
+## Docs review: a doc checked before anyone builds from it
+
+A gap in a PRD or a design doc is cheapest to fix while it is still a doc. **Docs review**, under Review in the sidebar (`agentmgr doc-review <file or link>`), reviews a document on its own, with no code: a PRD, a design doc, RFC or ADR, a tech or API spec, a runbook, or any other doc.
+
+- **Give the doc** in one of three ways:
+  - paste it;
+  - attach its file, or drop it on the form (PDF, Word, Markdown, text or HTML, read on this computer as in [PRD review](#prd-review-the-requirements-checked-against-the-work));
+  - give a link and press **Read it**: a **Google Docs or Google Drive** file, a Confluence page or a Jira issue.
+- **Optionally say:**
+  - what kind of doc it is (or let the reviewer tell);
+  - who reads it;
+  - what to look hardest at;
+  - any [ways of thinking](#ways-of-thinking-critical-systems-differently).
+- **One call** to the engine that writes the agents' documents reviews it two ways:
+  - against what a doc of its kind needs (a PRD: success metrics with their window, testable requirements, error and empty states, rollout; a design doc: the options weighed, failure modes, scale, migration, rollback; a runbook: steps exact enough to run, how to check each, when to stop);
+  - from first principles: clear, complete, correct, consistent, measurable, feasible, in scope, for its readers.
+- **What you get:**
+  - a verdict (**Ready**, **Revise first** or **Rethink**) and a summary;
+  - where the doc contradicts itself, with both statements;
+  - findings, worst first: each quotes the doc, says what is wrong, and says what to write instead (the sentence or number, not "clarify this"). A finding a lens led to says so;
+  - what it leaves out, questions for its author, and what works.
+- **The app checks the reviewer**, with no model:
+  - every quote must be in the doc (case, spacing, quote marks and Markdown aside; "…" may stand for left-out words);
+  - a finding whose quote isn't there is marked **not found in the doc as quoted**;
+  - a contradiction is shown only when both statements are in the doc.
+- **After you change the doc:** **Changed doc…** takes it as it is now (pasted, attached or read again), and **Review again** reviews it anew. Either way the result says how many findings are gone, new or still there.
+- **Copy** and **Download .md** give the review as Markdown.
+
+**Google Docs and Drive links**, here and in PRD review, are read through the Google Drive connector of your Claude account, as [Publish to Google Drive](#review-changes) writes. The app holds no Google credentials. The call may use only the two Drive tools that read, file details and content, and the text is taken from what the read tool returned, not retyped by the model. It needs the Google Drive connector linked to your Claude account, and the file open to that account. For a PDF in Drive, the connector reads up to its first 80 pages; attach the file for a longer one.
+
+```bash
+agentmgr doc-review rfc.md --kind design --for "the platform team" --lens systems
+agentmgr doc-review https://docs.google.com/document/d/…/edit
+agentmgr doc-review                    # the reviews
+agentmgr doc-review --show <id>        # one as Markdown
+agentmgr doc-review --again <id> rfc.md
+```
 
 ## 4D review: how the job went, and the request it could have been
 

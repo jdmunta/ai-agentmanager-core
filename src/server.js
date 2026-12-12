@@ -87,6 +87,7 @@ import { checkRunner, sandboxStatus, patchSandbox } from './sandbox.js';
 import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
 import { forProject, Snippets } from './snippets.js';
+import { cleanLenses, LENS_KEYS, LENSES } from './lenses.js';
 import { Vault } from './vault.js';
 import { Shares } from './share.js';
 import { PageNotes } from './pagenotes.js';
@@ -124,6 +125,8 @@ import { Support } from './support.js';
 import { ghBin, leadingJiraKey } from './tracker.js';
 import { BugHunts, failingTests } from './bughunt.js';
 import { PrdReviews, textOf } from './prdreview.js';
+import { DocReviews } from './docreview.js';
+import { driveFileId } from './drive.js';
 import { documentText } from './doctext.js';
 import { ModuleBenchmarks } from './benchmarks.js';
 import { Evals, readTail, stateHash } from './eval.js';
@@ -276,6 +279,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     });
   // PRD review (prdreview.js): a PRD checked against the work, item by item with its evidence.
   const prdReviews = new PrdReviews({ manager, store, log: (m) => console.log(`[agentmgr] ${m}`) });
+  // Docs review (docreview.js): a document reviewed on its own, its quotes checked against it.
+  const docReviews = new DocReviews({ manager, store, log: (m) => console.log(`[agentmgr] ${m}`) });
+  docReviews.onChange = (id) => broadcast({ t: 'docreview', id });
   const hunts = new BugHunts({ manager, store, judge: manager.judge, git: huntGit, log: (m) => console.log(`[agentmgr] ${m}`) });
   hunts.startTimer();
   // Micro benchmarks of the modules where speed matters, for the Jira issues that change them.
@@ -1001,6 +1007,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // ?background=1 starts the work and returns at once (watch the agent's events for the result).
   const bg = (req) => req.query.background === '1' || req.body?.background === true;
   api.post('/agents/:id/explain', wrap((req) => (bg(req) ? manager.summarizeInBackground(req.params.id, ['explain']) : manager.explain(req.params.id))));
+  // Think (lenses.js): its work reviewed with ways of thinking, aside like Explain; Send asks the agent itself.
+  api.get('/lenses', wrap(() => ({ list: LENS_KEYS.map((key) => ({ key, ...LENSES[key], on: cleanLenses(manager.config.lenses).includes(key) })) })));
+  api.post('/agents/:id/think', wrap((req) => manager.think(req.params.id, req.body?.lenses, { background: bg(req) })));
+  api.post('/agents/:id/think/send', wrap((req) => manager.sendThinking(req.params.id, req.body?.lenses)));
   api.post('/agents/:id/insights', wrap((req) => (bg(req) ? manager.summarizeInBackground(req.params.id, ['insights']) : manager.insights(req.params.id))));
   // Kept private (private.js): yours to set and to lift, never the agent's.
   api.post('/agents/:id/private', wrap((req) => {
@@ -2597,10 +2607,13 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.get('/prd-reviews/:id', wrap((req) => prdReviews.get(req.params.id)));
   // A PRD from a Jira issue or a Confluence page on your Atlassian site (jira.js prdFromLink).
-  api.post('/prd-reviews/link', wrap(async (req) => {
-    const got = await prdFromLink(req.body?.url);
+  // A Google Docs or Drive link is read through the Drive connector of your Claude account instead.
+  const docFromLink = async (url) => {
+    if (driveFileId(url)) return { ...(await manager.readDriveDoc(url)), viaIssue: null };
+    const got = await prdFromLink(url);
     return { title: got.title, from: got.from, viaIssue: got.viaIssue ?? null, text: got.html ? textOf('page.html', got.html) : got.text };
-  }));
+  };
+  api.post('/prd-reviews/link', wrap((req) => docFromLink(req.body?.url)));
   // A dropped PDF or Word file's text, read here (doctext.js); the name comes in the query.
   api.post('/prd-reviews/text', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req) => ({ name: String(req.query.name ?? ''), text: await documentText(String(req.query.name ?? ''), req.body) })));
   api.get('/prd-reviews/:id/markdown', wrap((req) => ({ markdown: prdReviews.markdown(req.params.id) })));
@@ -2608,6 +2621,15 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/prd-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a PRD review at a cost'), prdReviews.start({ id: req.params.id }))));
   api.put('/prd-reviews/:id', wrap((req) => (prdOnly(req, 'Changing a PRD review'), prdReviews.update(req.params.id, req.body ?? {}))));
   api.delete('/prd-reviews/:id', wrap((req) => (prdOnly(req, 'Deleting a PRD review'), prdReviews.remove(req.params.id))));
+  // Docs reviews: started and removed by the person; an agent may read them.
+  api.get('/doc-reviews', wrap(() => docReviews.list()));
+  api.get('/doc-reviews/:id', wrap((req) => docReviews.get(req.params.id)));
+  api.get('/doc-reviews/:id/markdown', wrap((req) => ({ markdown: docReviews.markdown(req.params.id) })));
+  api.post('/doc-reviews/link', wrap((req) => (prdOnly(req, 'Reading a doc from a link'), docFromLink(req.body?.url))));
+  api.post('/doc-reviews/text', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req) => ({ name: String(req.query.name ?? ''), text: await documentText(String(req.query.name ?? ''), req.body) })));
+  api.post('/doc-reviews', wrap((req) => (prdOnly(req, 'Starting a docs review'), docReviews.start(req.body ?? {}))));
+  api.post('/doc-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a docs review'), docReviews.start({ ...(req.body ?? {}), id: req.params.id }))));
+  api.delete('/doc-reviews/:id', wrap((req) => (prdOnly(req, 'Deleting a docs review'), docReviews.remove(req.params.id))));
   api.post('/prd-reviews/:id/fix', wrap((req) => (prdOnly(req, 'Starting an agent on the gaps'), prdReviews.fixGaps(req.params.id))));
   api.post('/findings/set', wrap((req) => hunts.set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [], req.body?.status, { until: req.body?.until ?? null })));
   api.post('/findings/:id/fix', wrap((req) => hunts.fix(req.params.id)));

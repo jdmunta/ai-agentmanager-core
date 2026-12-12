@@ -13396,3 +13396,102 @@ test('snippets: checked, found by name, those for a project, and the text added 
   assert.deepEqual(s.remove('Deploy'), { removed: d.id });
   assert.throws(() => s.remove('Deploy'), /No such snippet/);
 });
+
+test('lenses: named any way, the instruction for a new agent, the review prompt, its suggestions and the message to send', async () => {
+  const { cleanLenses, lensesPrompt, thinkPrompt, suggestionsOf, lensMessage } = await import('../src/lenses.js');
+  assert.deepEqual(cleanLenses('systems, Critical'), ['critical', 'systems'], 'known ones, in their order');
+  assert.deepEqual(cleanLenses(['differently', 'Thinking differently']), ['strategic']);
+  assert.deepEqual(cleanLenses('all'), ['critical', 'systems', 'strategic']);
+  assert.deepEqual([cleanLenses(null), cleanLenses(''), cleanLenses([])], [[], [], []]);
+  assert.throws(() => cleanLenses('lateral'), /No lens named lateral \(one of critical, systems, strategic, or all\)/);
+  assert.equal(lensesPrompt([]), '');
+  const p = lensesPrompt(['critical', 'strategic']);
+  assert.match(p, /^Think this task through with these[\s\S]*Critical thinking:\n- Name the assumptions[\s\S]*Thinking differently:\n- Before building, say what the request is for/);
+  assert.doesNotMatch(p, /Systems thinking/);
+  assert.match(p, /say in a line or two what this changed/);
+  const t = thinkPrompt({ intent: 'Add a cache', status: 'status: running', digest: 'd', repo: 'r', briefMarkdown: '' }, ['systems']);
+  assert.match(t, /### Systems thinking\n- \*\*Touches:\*\*[\s\S]*### What to do differently\nA numbered list of at most 5/);
+  assert.doesNotMatch(t, /### Critical thinking/);
+  assert.match(t, /<intent>\nAdd a cache\n<\/intent>[\s\S]*<brief>\n\(none yet\)\n<\/brief>$/);
+  const review = '### Critical thinking\n- **Rests on:** x\n### What to do differently\n1. Check the cache limit\n2) Say who reads it\n- Drop the retry\n';
+  assert.deepEqual(suggestionsOf(review), ['Check the cache limit', 'Say who reads it', 'Drop the retry']);
+  assert.deepEqual(suggestionsOf('### What to do differently\nNothing: the approach holds.'), []);
+  assert.deepEqual(suggestionsOf('### Critical thinking\n1. not this'), [], 'only from its own section');
+  const m = lensMessage(['critical'], review);
+  assert.match(m, /^Step back and look at your work so far with this:\n\nCritical thinking:[\s\S]*A separate review of your work suggested:\n1\. Check the cache limit\n2\. Say who reads it\n3\. Drop the retry\n\nCheck each against the code before acting/);
+  assert.match(lensMessage(['critical', 'systems']), /with these:[\s\S]*Systems thinking:[\s\S]*Say what this changes, make the changes that hold up/);
+});
+
+test('docs review: quotes checked against the doc, findings ranked, contradictions only when both are in it, Markdown', async () => {
+  const { docReviewFrom, docReviewPrompt, docReviewMarkdown, quoteIn, sinceOf } = await import('../src/docreview.js');
+  const doc = '# Checkout\n\n- Payments **must** settle within “2 seconds”.\n- Payments must settle within 5 seconds at peak.\nRefunds go out the same day, by the finance team.';
+  assert.equal(quoteIn(doc, 'payments must settle within "2 seconds".'), true, 'case, Markdown emphasis and quote marks aside');
+  assert.equal(quoteIn(doc, 'Refunds go out … by the finance team'), true, 'an ellipsis stands for left-out words');
+  assert.equal(quoteIn(doc, 'Refunds go out by the finance team'), false, 'words left out without saying so');
+  assert.equal(quoteIn(doc, 'ok'), false, 'too short to mean anything');
+  const p = docReviewPrompt({ title: 'Checkout', kind: 'design', audience: 'platform team', focus: 'rollout', lenses: ['systems'], text: doc });
+  assert.match(p, /It is a Design doc, RFC or ADR\. Check it has what one needs:\n- the context/);
+  assert.match(p, /Its readers: platform team[\s\S]*look hardest at: rollout[\s\S]*<document title="Checkout">\n# Checkout/);
+  assert.match(p, /with the lens key \(systems\):\n\nSystems thinking:/);
+  assert.match(docReviewPrompt({ title: 'x', kind: 'auto', text: 'y' }), /First decide what kind of document it is[\s\S]*- runbook: when to use it/);
+  const res = docReviewFrom(
+    {
+      kind: 'design',
+      verdict: 'maybe',
+      findings: [
+        { severity: 'low', area: 'clarity', quote: 'Something else', issue: 'Not there' },
+        { severity: 'high', area: 'measurable', lens: 'systems', quote: 'Payments must settle within 2 seconds', issue: 'No window', suggestion: 'p95 over a day' },
+        { severity: 'odd', area: 'odd', lens: 'critical', quote: '', issue: 'No rollback' },
+        { severity: 'high', quote: 'x', issue: '' },
+      ],
+      contradictions: [
+        { what: 'Two settle times', quotes: ['Payments must settle within 2 seconds', 'within 5 seconds at peak'] },
+        { what: 'Invented', quotes: ['Payments must settle within 2 seconds', 'never said'] },
+        { what: 'One side', quotes: ['Payments must settle within 2 seconds'] },
+      ],
+      missing: [{ what: 'Rollback', severity: 'high' }, { why: 'no what' }],
+      questions: ['Who owns it?', ''],
+      strengths: ['Short'],
+    },
+    doc,
+    { lenses: ['systems'] },
+  );
+  assert.equal(res.verdict, 'revise', 'an unknown verdict is revise');
+  assert.deepEqual(
+    res.findings.map((f) => [f.id, f.severity, f.area, f.lens, f.quoted]),
+    [['F1', 'high', 'measurable', 'systems', true], ['F2', 'medium', 'clarity', null, null], ['F3', 'low', 'clarity', null, false]],
+    'high first; a lens not asked for is dropped; an empty issue is no finding',
+  );
+  assert.deepEqual(res.counts, { high: 1, medium: 1, low: 1, notFound: 1 });
+  assert.deepEqual(res.contradictions.map((c) => c.what), ['Two settle times'], 'both statements in the doc, or none');
+  assert.deepEqual([res.missing.length, res.questions], [1, ['Who owns it?']]);
+  const since = sinceOf(res, { findings: res.findings.slice(1) });
+  assert.deepEqual([since.fixed.map((f) => f.issue), since.added, since.kept], [['No window'], 0, 2]);
+  const md = docReviewMarkdown({ title: 'Checkout', source: { from: 'https://docs.google.com/document/d/abc123/edit' }, runs: [{ result: res }] });
+  assert.match(md, /^# Docs review: Checkout\n\nRead from https:\/\/docs\.google\.com/);
+  assert.match(md, /\*\*Revise first\*\* · Design doc, RFC or ADR · 1 high, 1 medium, 1 low/);
+  assert.match(md, /### F1 · High · Measurable and testable · Systems thinking\n\n> Payments must settle within 2 seconds\n\nNo window\n\n\*\*Write instead:\*\* p95 over a day/);
+  assert.match(md, /> Something else \*\(not found in the doc as quoted\)\*/);
+  assert.match(md, /## What it leaves out\n\n- \*\*Rollback\*\* \(high\)\n\n## Questions for the author\n\n1\. Who owns it\?/);
+});
+
+test('google drive: the file id in a link, and the text from the read tool, not as retyped', async () => {
+  const { driveFileId, driveReadFrom, driveReadPrompt } = await import('../src/drive.js');
+  assert.equal(driveFileId('https://docs.google.com/document/d/1AbC_dEf-123/edit?tab=t.0'), '1AbC_dEf-123');
+  assert.equal(driveFileId('https://docs.google.com/spreadsheets/u/1/d/1AbC_dEf-123/edit'), '1AbC_dEf-123');
+  assert.equal(driveFileId('https://drive.google.com/file/d/1AbC_dEf-123/view'), '1AbC_dEf-123');
+  assert.equal(driveFileId('https://drive.google.com/open?id=1AbC_dEf-123'), '1AbC_dEf-123');
+  assert.deepEqual([driveFileId('http://docs.google.com/document/d/1AbC_dEf-123'), driveFileId('https://evil.example/document/d/1AbC_dEf-123'), driveFileId('ABC-1'), driveFileId('https://docs.google.com/document/d/x')], [null, null, null, null]);
+  assert.match(driveReadPrompt('1AbC_dEf-123'), /^Read a Google Drive file[\s\S]*get_file_metadata for the file with id "1AbC_dEf-123"/);
+  const ev = (o) => JSON.stringify(o);
+  const out = [
+    ev({ type: 'system', subtype: 'init' }),
+    ev({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'mcp__claude_ai_Google_Drive__get_file_metadata' }, { type: 'tool_use', id: 'b', name: 'mcp__claude_ai_Google_Drive__read_file_content' }] } }),
+    ev({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: ev({ title: 'Checkout RFC' }) }, { type: 'tool_result', tool_use_id: 'b', content: [{ type: 'text', text: ev({ content: 'Full text\nline two' }) }] }] } }),
+    ev({ type: 'result', result: 'Checkout RFC\n---\nFull text' }),
+  ].join('\n');
+  assert.deepEqual(driveReadFrom(out), { title: 'Checkout RFC', text: 'Full text\nline two' });
+  assert.deepEqual(driveReadFrom('My doc\n---\nIts text'), { title: 'My doc', text: 'Its text' }, 'a plain reply');
+  assert.throws(() => driveReadFrom(ev({ type: 'result', result: 'ERROR: no access' })), /Google Drive: no access/);
+  assert.throws(() => driveReadFrom(ev({ type: 'result', result: '' })), /returned no text/);
+});

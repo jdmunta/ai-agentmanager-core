@@ -162,8 +162,9 @@ export default {
   },
 
   /** A one-shot call that may use only these connector (MCP) tools: none of Claude Code's own. */
-  connectorArgs: (config, { model, tools } = {}) => {
-    const args = ['-p', '--tools', '', '--allowedTools', tools.join(','), '--no-session-persistence', '--output-format', 'text'];
+  connectorArgs: (config, { model, tools, stream } = {}) => {
+    // `stream`: every event as JSON (the tools' own results too), for a reader that wants them as they were.
+    const args = ['-p', '--tools', '', '--allowedTools', tools.join(','), '--no-session-persistence', ...(stream ? ['--output-format', 'stream-json', '--verbose'] : ['--output-format', 'text'])];
     if (model) args.push('--model', model);
     return args;
   },

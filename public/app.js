@@ -12,6 +12,7 @@ import { initReady } from '/ready.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initSnippets } from '/snippets.js';
+import { initLenses } from '/lenses.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
 import { openCopy, pasteInto } from '/termclip.js';
@@ -61,6 +62,7 @@ import { initDesigns } from '/designs.js';
 import { initReviews } from '/reviews.js';
 import { initBugHunt } from '/bughunt.js';
 import { initPrdReview } from '/prdreview.js';
+import { initDocReview } from '/docreview.js';
 import { drawDiagram } from '/diagram.js';
 import { initValue } from '/value.js';
 import { initQuality } from '/quality.js';
@@ -424,6 +426,8 @@ const bugsUi = initBugHunt({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms,
 $('#bugs-btn').onclick = () => bugsUi.open();
 const prdUi = initPrdReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#prd-btn').onclick = () => prdUi.open();
+const docUi = initDocReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
+$('#docs-btn').onclick = () => docUi.open();
 // Value: what the delivered work is worth, for you and for management.
 const valueUi = initValue({ api, $, esc, toast: (m, ms) => toast(m, ms), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#value-btn').onclick = () => valueUi.open();
@@ -688,6 +692,39 @@ function explainBox(a) {
         ? `${stale ? '<p class="hint">The brief has changed since this explanation; use <b>Explain again</b> to refresh it.</p>' : ''}
            ${clamp(a, 'explain', md(ex.markdown))}
            <p class="hint explain-foot">Explained ${ago(ex.at)}. ${listenHtml(`explain:${a.id}`, { title: 'Read the explanation aloud' })}</p>`
+        : ''}
+    </div>`;
+  return { button, box };
+}
+
+/** Think (lenses.js): its work reviewed with ways of thinking, aside; Send to the agent has it weigh them itself. */
+const LENS_SHORT = { critical: 'Critical', systems: 'Systems', strategic: 'Differently' };
+const thinkTicks = new Map(); // agent id -> the lenses you ticked, kept across redraws
+document.addEventListener('change', (e) => {
+  if (!e.target.matches?.('input[data-think-lens]')) return;
+  const box = e.target.closest('.thinking');
+  const id = selectedId;
+  if (box && id) thinkTicks.set(id, [...box.querySelectorAll('input[data-think-lens]:checked')].map((i) => i.dataset.thinkLens));
+});
+function thinkBox(a) {
+  const t = a.thinking;
+  const label = t?.pending ? 'Thinking it through…' : t?.markdown ? 'Think again' : 'Think';
+  const button = `<button class="small" data-act="think" ${t?.pending ? 'disabled' : ''}
+    title="Its work so far through critical thinking, systems thinking and thinking differently, with what to do differently. A separate one-off call: the agent is not interrupted until you send it">${label}</button>`;
+  const started = a.lenses?.length ? `<span class="hint">started with ${a.lenses.map((k) => LENS_SHORT[k] ?? k).join(', ')}</span>` : '';
+  if (!t?.markdown && !t?.error) return { button, box: '' };
+  const on = new Set(thinkTicks.get(a.id) ?? (t.lenses?.length ? t.lenses : Object.keys(LENS_SHORT)));
+  const stale = t.markdown && a.brief?.updatedAt && t.briefUpdatedAt !== a.brief.updatedAt;
+  const box = `<div class="explain thinking">
+      <div class="snippet-row lens-row"><span>Lenses</span>${Object.entries(LENS_SHORT)
+        .map(([k, l]) => `<label class="check snippet-chip"><input type="checkbox" data-think-lens="${k}" ${on.has(k) ? 'checked' : ''} /> ${l}</label>`)
+        .join('')}${started}</div>
+      ${t.error ? `<p class="error">Couldn't think it through: ${esc(t.error)}</p>` : ''}
+      ${t.markdown
+        ? `${stale ? '<p class="hint">The brief has changed since; <b>Think again</b> for the latest.</p>' : ''}
+           ${clamp(a, 'think', md(t.markdown))}
+           <p class="hint explain-foot">Thought through ${ago(t.at)}.${t.sentAt ? ` Sent to the agent ${ago(t.sentAt)}.` : ''}
+             <button class="small primary" data-act="think-send" title="Ask the agent to weigh these lenses and the suggestions above in its session: it checks each against the code, makes those that hold, and asks you before changing direction">Send to the agent</button></p>`
         : ''}
     </div>`;
   return { button, box };
@@ -1282,11 +1319,12 @@ function briefPanel(a) {
   if (noRepo(a)) return '';
   const b = a.brief;
   const ex = explainBox(a);
+  const th = thinkBox(a);
   const rv = reviewBox(a);
   const ins = insightsBox(a);
   if (!b) {
     return `<div class="card brief">
-      <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${rv.button}</span></h3>
+      <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
       ${noRepo(a) ? '' : autonomyRow(a, esc)}
@@ -1296,6 +1334,7 @@ function briefPanel(a) {
       ${resultsCard(a)}
       ${ins.box}
       ${ex.box}
+      ${th.box}
       ${roundsBox(a)}
       ${rv.box}
       <p class="hint">Problem, solution, diagram and checks appear here once the agent writes its brief.
@@ -1308,7 +1347,7 @@ function briefPanel(a) {
         .join('')}</ul>`
     : '<p class="hint">No checks yet.</p>';
   return `<div class="card brief">
-    <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${rv.button}</span></h3>
+    <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
     ${noRepo(a) ? '' : autonomyRow(a, esc)}
@@ -1318,6 +1357,7 @@ function briefPanel(a) {
     ${resultsCard(a)}
     ${ins.box}
     ${ex.box}
+    ${th.box}
     ${roundsBox(a)}
       ${rv.box}
     <div class="brief-grid">
@@ -4875,6 +4915,22 @@ $('#detail-body').addEventListener('click', async (e) => {
         toast('Publishing to Google Drive: the documents appear in its folder in a minute or two');
       });
       break;
+    case 'think':
+    case 'think-send': {
+      const ticked = [...(btn.closest('.card')?.querySelectorAll('input[data-think-lens]:checked') ?? [])].map((i) => i.dataset.thinkLens);
+      const lenses = btn.closest('.card')?.querySelector('input[data-think-lens]') ? ticked : undefined;
+      if (lenses && !lenses.length) return toast('Tick at least one lens');
+      btn.disabled = true;
+      if (btn.dataset.act === 'think') {
+        btn.textContent = 'Thinking it through…';
+        act(async () => upsert(await api('POST', `/agents/${a.id}/think`, { lenses })));
+      } else
+        act(async () => {
+          upsert(await api('POST', `/agents/${a.id}/think/send`, { lenses }));
+          toast('Sent to the agent: it weighs them in its session');
+        });
+      break;
+    }
     case 'explain':
       btn.disabled = true;
       btn.textContent = 'Explaining…';
@@ -5040,6 +5096,7 @@ $('#recent-bar').addEventListener('click', (e) => {
 const dialog = $('#new-dialog');
 const newFiles = attachBox({ slot: $('#new-attach'), form: $('#new-form'), paste: $('#new-form').intents, esc, toast });
 const newSnippets = initSnippets({ api, $, esc, toast });
+const newLenses = initLenses({ api, $, esc });
 function renderProjectOptions() {
   $('#project-options').innerHTML = projectsState
     .map((p) => `<option value="${esc(p.shortcut)}">${esc(p.name)}${p.repo ? ` · ${esc(p.repo)}` : p.dir ? ` · ${esc(p.dir)}` : ''}</option>`)
@@ -5060,6 +5117,7 @@ function openNewDialog(mode = 'now') {
   loadIsolation();
   syncWhen();
   newSnippets.open();
+  newLenses.open();
   dialog.showModal();
   dialog.querySelector('textarea').focus();
 }
@@ -5072,6 +5130,7 @@ function syncWhen() {
   dialog.querySelector('.intent-split').hidden = when === 'race' || when === 'team';
   // Snippets go on agents' requests, not a race's or a team's.
   $('#new-snippets').hidden = when === 'race' || when === 'team';
+  $('#new-lenses').hidden = when === 'race' || when === 'team';
   syncIntentPlaceholder();
   syncIntentCount();
 }
@@ -5286,6 +5345,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       skills: f.get('skills') || undefined,
       mcp: f.get('mcp') || undefined,
       snippets: newSnippets.chosen(),
+      lenses: newLenses.chosen(),
       guess: f.get('guessFinish') || f.get('guessHours') || f.get('guessReview') ? { finish: f.get('guessFinish') || undefined, hours: f.get('guessHours') || undefined, review: f.get('guessReview') || undefined } : undefined,
       ...containerChoice(e.target),
     });
@@ -5563,6 +5623,8 @@ function handleEvent(msg) {
     teams.set(msg.team.id, msg.team);
   } else if (msg.t === 'team-removed') {
     teams.delete(msg.id);
+  } else if (msg.t === 'docreview') {
+    docUi.changed();
   } else if (msg.t === 'value') {
     valueUi.changed();
   } else if (msg.t === 'quality') {
