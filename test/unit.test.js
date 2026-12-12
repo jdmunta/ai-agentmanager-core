@@ -685,6 +685,8 @@ test('engines: Claude Code behind the adapter builds the same arguments as befor
   assert.throws(() => engineOf('__proto__'), /Unknown engine/);
   assert.deepEqual(claude.sessionArgs({ sessionId: 's1', resume: false, name: 'fix-it', prompt: 'Fix it' }), ['--session-id', 's1', '--name', 'fix-it', '--', 'Fix it']);
   assert.deepEqual(claude.sessionArgs({ sessionId: 's1', resume: true }), ['--resume', 's1']);
+  assert.deepEqual(claude.sessionArgs({ sessionId: 's1', resume: true, name: 'renamed' }), ['--resume', 's1', '--name', 'renamed'], 'a resume takes the name as it is now');
+  assert.equal(claude.renameCommand('New\n name '), '/rename New name');
   assert.deepEqual(claude.optionArgs({ permissionMode: 'default' }), []);
   assert.deepEqual(claude.optionArgs({ permissionMode: 'plan', model: 'opus', writableDir: '/b', instructions: 'X' }), [
     '--permission-mode', 'plan', '--model', 'opus', '--add-dir', '/b', '--allowedTools', 'Write(//b/**)', 'Edit(//b/**)', '--append-system-prompt', 'X',
