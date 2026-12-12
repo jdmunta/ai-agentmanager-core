@@ -13681,3 +13681,37 @@ test('readiness: the repository is read with Read, Grep and Glob not pre-approve
   assert.deepEqual(args, ['-p', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'text', '--model', 'm']);
   assert.equal(args.includes('--allowedTools'), false, 'pre-approved, Read would reach files outside the folder');
 });
+
+test('redaction: tokens in URLs, headers, query strings, JSON and known vault values masked; the rest of the line kept', async () => {
+  const { redact, rememberSecret, forgetSecrets, installLogRedaction, failureLine } = await import('../src/redact.js');
+  const gh = `ghp_${'a'.repeat(36)}`;
+  const cases = [
+    [`git push failed: fatal: unable to access 'https://x-access-token:${gh}@github.com/o/r.git/'`, "fatal: unable to access 'https://[redacted]@github.com/o/r.git/'"],
+    ['curl -H "Authorization: Bearer abcdefghijklmnop123"', 'Authorization: Bearer [redacted]'],
+    ['GET https://api.example.com/v1/items?id=4&access_token=s3cr3tvalue&x=1', '?id=4&access_token=[redacted]&x=1'],
+    ['body {"client_secret": "hunter2hunter2", "name": "web"}', '{"client_secret": "[redacted]", "name": "web"}'],
+    [`npm error token npm_${'B'.repeat(36)} expired`, 'npm error token [redacted] expired'],
+    [`slack xoxb-${'1'.repeat(24)} said no`, 'slack [redacted] said no'],
+    ['password=letmein123 and pwd=abc', 'password=[redacted] and pwd=[redacted]'],
+  ];
+  for (const [input, want] of cases) assert.ok(redact(input).includes(want), `${input}\n→ ${redact(input)}`);
+  for (const plain of ['[agentmgr] ops: health key=health:k1:https://a.example', 'sorted by key=name', 'the token expired', 'https://github.com/o/r/pull/12']) assert.equal(redact(plain), plain, 'ordinary lines are left alone');
+  rememberSecret('vault-value-123456');
+  rememberSecret('short');
+  assert.equal(redact('env DB=vault-value-123456 short'), 'env DB=[redacted] short');
+  forgetSecrets();
+  assert.equal(redact('vault-value-123456'), 'vault-value-123456');
+  // Installed on a console: every string and error printed through it is redacted.
+  const out = [];
+  const con = { log: (...a) => out.push(a), info: (...a) => out.push(a), warn: (...a) => out.push(a), error: (...a) => out.push(a) };
+  installLogRedaction(con);
+  installLogRedaction(con);
+  con.log(`[agentmgr] clone https://u:${gh}@github.com/o/r`, 3);
+  con.error(new Error(`gh failed with ${gh}`));
+  assert.equal(out[0][0], '[agentmgr] clone https://[redacted]@github.com/o/r');
+  assert.equal(out[0][1], 3);
+  assert.match(out[1][0], /^Error: gh failed with \[redacted\]\n\s+at /);
+  // An API failure's line: method, path without the query, the agent, the stack.
+  const line = failureLine({ method: 'POST', baseUrl: '/api', path: '/readiness/web/run', headers: { 'x-agentmgr-agent': 'a1' } }, new Error('EISDIR: illegal operation'), 500);
+  assert.match(line, /^\[agentmgr\] POST \/api\/readiness\/web\/run failed \(500\) for agent a1: Error: EISDIR: illegal operation\n\s+at /);
+});

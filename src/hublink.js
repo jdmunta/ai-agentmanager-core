@@ -11,6 +11,8 @@ import { paths } from './config.js';
 import { challengePayload, checkHubUrl, fleetState, isTailscaleHost, projectRef, PROTOCOL } from './fleet.js';
 import { ENGINES, installed } from './engines/index.js';
 import { agentFor, runAction, terminalPermission } from './hubactions.js';
+import { redact } from './redact.js';
+
 
 const LINK = () => path.join(paths.home, 'hub-link.json');
 const AUDIT = () => path.join(paths.home, 'hub-audit.log');
@@ -43,7 +45,7 @@ function writeLink(link) {
 
 export function audit(line) {
   try {
-    fs.appendFileSync(AUDIT(), `${now()} ${line}\n`, { mode: 0o600 });
+    fs.appendFileSync(AUDIT(), `${now()} ${redact(line)}\n`, { mode: 0o600 });
   } catch {}
 }
 

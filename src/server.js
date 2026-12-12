@@ -127,6 +127,7 @@ import { BugHunts, failingTests } from './bughunt.js';
 import { PrdReviews, textOf } from './prdreview.js';
 import { DocReviews } from './docreview.js';
 import { Readiness } from './readiness.js';
+import { failureLine, installLogRedaction } from './redact.js';
 import { driveFileId } from './drive.js';
 import { documentText } from './doctext.js';
 import { ModuleBenchmarks } from './benchmarks.js';
@@ -168,6 +169,8 @@ const REPORT_PATH = '/api/agentkit/report';
 const NO_REPO_KINDS = new Set(['general', 'assistant']);
 
 export async function startServer({ port = PORT, host = HOST, evalTimer = true } = {}) {
+  // Secrets kept out of the log: everything the daemon prints is redacted (redact.js).
+  installLogRedaction();
   ensureHome();
   const config = loadConfig();
   const store = new Store(paths.state);
@@ -983,7 +986,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     try {
       res.json(await fn(req, res));
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message });
+      const status = err.status || 500;
+      // A failure of the app's own (not a refusal it meant): in the log with where it happened and its stack.
+      if (status >= 500) console.error(failureLine(req, err, status));
+      res.status(status).json({ error: err.message });
     }
   };
   const fail = (status, message) => Object.assign(new Error(message), { status });

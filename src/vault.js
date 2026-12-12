@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.js';
+import { rememberSecret } from './redact.js';
 
 const SERVICE = 'agentmgr';
 export const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -115,6 +116,7 @@ export class Vault {
     if (!v) throw err(400, 'The value is empty');
     if (v.length > 16_384) throw err(400, 'That value is too long for a secret');
     this.store.set(n, v);
+    rememberSecret(v);
     Object.assign(this.entry(n), { hasValue: true, setAt: new Date().toISOString() });
     this.save();
     return this.list().find((s) => s.name === n);
@@ -159,6 +161,7 @@ export class Vault {
     if (!this.allowed(n, agentId, projectKey)) throw err(403, `${n} is not allowed for this agent: ask with agentmgr secret request ${n}`);
     const v = this.store.get(n);
     if (v === null) throw err(404, `${n} has no value kept any more`);
+    rememberSecret(v);
     this.data.secrets[n].usedAt = new Date().toISOString();
     this.save();
     this.log(`secret ${n} read by agent ${agentId}`);
@@ -171,7 +174,7 @@ export class Vault {
     for (const [n, e] of Object.entries(this.data.secrets)) {
       if (!e.hasValue || !(e.agents.includes(agentId) || (projectKey && e.projects.includes(projectKey)))) continue;
       const v = this.store.get(n);
-      if (v !== null) env[n] = v;
+      if (v !== null) (env[n] = v), rememberSecret(v);
     }
     return env;
   }

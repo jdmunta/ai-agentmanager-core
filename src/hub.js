@@ -17,6 +17,8 @@ import { WebSocketServer } from 'ws';
 import { challengePayload, fleetState, fleetUrls, isLoopback, isTailscaleHost, PROTOCOL } from './fleet.js';
 import { HubBacklog } from './hubbacklog.js';
 import { Plugins } from './plugins.js';
+import { installLogRedaction, redact } from './redact.js';
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -129,6 +131,8 @@ export async function startHub({
   log = (m) => console.log(`[hub] ${m}`),
   plugins = null,
 } = {}) {
+  // Secrets kept out of the hub's log too (redact.js).
+  installLogRedaction();
   // Sign-in methods, request policies, audit listeners and routes from plugins (src/plugins.js).
   plugins ??= await new Plugins({ log }).load(
     String(process.env.AGENTMGR_HUB_PLUGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -499,7 +503,7 @@ export async function startHub({
   const auditFile = path.join(home, 'audit.log');
   const audit = (line) => {
     try {
-      fs.appendFileSync(auditFile, `${now()} ${line}\n`, { mode: 0o600 });
+      fs.appendFileSync(auditFile, `${now()} ${redact(line)}\n`, { mode: 0o600 });
     } catch {}
   };
 
