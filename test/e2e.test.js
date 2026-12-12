@@ -194,6 +194,10 @@ test('agent lifecycle: spawn, track, terminal, close, resume, fresh session', as
   assert.match(received[0].backlog, /fake-claude ready new/);
   ws.send(JSON.stringify({ t: 'i', d: 'hi' }));
   await waitFor(() => received.some((m) => m.t === 'o' && m.d.includes('echo:hi')));
+  // Renamed while it runs: the session is renamed too, once it is idle (Remote Control shows the new name).
+  const renamed = await call('PATCH', `/agents/${a1.id}`, { name: 'Renamed  while\nrunning' });
+  assert.equal(renamed.body.name, 'Renamed while running');
+  await waitFor(() => received.some((m) => m.t === 'o' && m.d.includes('echo:/rename Renamed while running')), 15000, 'the session renamed');
   // Its size comes with the replay, and every viewer hears when it changes (Watch draws it as it is).
   assert.ok(received[0].cols > 0 && received[0].rows > 0, JSON.stringify({ cols: received[0].cols, rows: received[0].rows }));
   const viewer = new WebSocket(`ws://127.0.0.1:${port}/ws/term/${a1.id}`);

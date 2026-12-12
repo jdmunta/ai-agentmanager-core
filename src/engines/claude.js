@@ -79,12 +79,19 @@ export default {
     return [...extra, ...this.optionArgs({ permissionMode, model, writableDir, instructions, agents, allowedTools }), ...this.sessionArgs({ sessionId, resume, name, prompt })];
   },
 
-  /** A new session under the ID we chose, or a resumed one; prompt is the first (or next) message. */
+  /**
+   * A new session under the ID we chose, or a resumed one; prompt is the first (or next) message.
+   * The name goes on a resume too: the session takes the agent's name as it is now (renamed in the
+   * app while it was stopped), in the prompt box, /resume and Remote Control.
+   */
   sessionArgs({ sessionId, resume, name, prompt }) {
-    const args = resume ? ['--resume', sessionId] : ['--session-id', sessionId, '--name', name];
+    const args = resume ? ['--resume', sessionId, ...(name ? ['--name', name] : [])] : ['--session-id', sessionId, '--name', name];
     if (prompt) args.push('--', prompt);
     return args;
   },
+
+  /** What renames a running session: typed into it, as a person would. */
+  renameCommand: (name) => `/rename ${String(name).replace(/\s+/g, ' ').trim()}`,
 
   sessionFile: (cwd, sessionId) => transcriptPath(cwd, sessionId),
   hasSession: (cwd, sessionId) => fs.existsSync(transcriptPath(cwd, sessionId)),

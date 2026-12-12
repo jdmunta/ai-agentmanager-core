@@ -2930,7 +2930,14 @@ export class AgentManager extends EventEmitter {
     if ('name' in fields) {
       const name = String(fields.name ?? '').trim();
       if (!name) throw bad('Name is required');
-      allowed.name = name.slice(0, 80);
+      allowed.name = name.replace(/\s+/g, ' ').slice(0, 80);
+      // A running session is renamed too (Claude Code: /rename, once it is idle), so its prompt box,
+      // /resume and Remote Control show the new name; a stopped one takes it when it next starts.
+      const cmd = allowed.name !== agent.name && !agent.desktop && this.runtimes.get(agent.id)?.pty ? engineOf(agent).renameCommand?.(allowed.name) : null;
+      if (cmd) {
+        if (!this.outbox.has(agent.id)) this.outbox.set(agent.id, []);
+        this.outbox.get(agent.id).push({ text: cmd, source: 'system', at: now() });
+      }
     }
     // The request as recorded; the session only hears about a change when told.
     if ('intent' in fields) {
