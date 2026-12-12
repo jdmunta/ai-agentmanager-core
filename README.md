@@ -58,6 +58,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **MCP servers and tools.** See every MCP server Claude Code has in a folder (yours, the project's, claude.ai connectors and plugins) with its tools, sign in to the ones that need it, and run any tool directly, through Claude Code, or in an agent's session.
 - **Human vs AI.** It splits the open questions about the work into the top 5 that need your judgment and the ones a model can answer from the evidence. It answers those, then a second model double-checks every answer.
 - **Docs review.** A PRD, design doc or RFC, spec or runbook reviewed on its own, before anyone builds from it: pasted, attached as a file (PDF, Word, Markdown) or read from a Google Docs or Drive link. Every finding quotes the doc, checked by the app, and says what to write instead; where it contradicts itself, what it leaves out, questions for its author, and a verdict.
+- **Production readiness.** Each project checked against your organization's list of what a service needs before production (observability, reliability, security, quality, operations, release), editable for your organization and per project. The app checks what it already knows (CI, security alerts, health URLs, bugs), a read-only agent shows the file and line each item rests on (the app checks the line is there), and a person signs off the rest. Ready, ready with exceptions, or not ready; a gap goes to an agent as a task.
 - **PRD review.** A PRD checked against the work done: each requirement with the code and tests that show it, found in the files by the app; what the code does otherwise than the PRD expects, and where the PRD contradicts itself, first; checks from first principles on the requirements, design and code; the PRD lines nothing checks; and what PRDs often leave unsaid (metrics, alerts, error states).
 - **4D review.** A finished job scored on the AI Fluency framework's four Ds (Delegation, Description, Discernment, Diligence), with what showed each, and your request rewritten as it could have been, with the corrections it would have saved.
 - **Review changes.** Each agent's diff file by file, line comments sent back to the agent as one message, then **Commit all** and **Push & open PR**, without leaving the page.
@@ -2330,6 +2331,44 @@ agentmgr doc-review                    # the reviews
 agentmgr doc-review --show <id>        # one as Markdown
 agentmgr doc-review --again <id> rfc.md
 ```
+
+## Production readiness: checked, not assumed
+
+Before a service goes to production, most organizations have a list: logs and alerts, health checks, timeouts, a rollback plan, no open critical vulnerabilities, an on-call owner, a runbook. **Readiness**, under Plan in the sidebar (`agentmgr readiness`), checks a project against that list, item by item, and says what each answer rests on.
+
+**Your list.** It starts from a default (observability, reliability, security, quality, operations, release) and is yours to change for your organization: **Your list** in the page, `agentmgr readiness --set-list readiness.md`, or by hand in `~/.agentmanager/readiness.md`. A `## Area` heading, then one item a line. A project can add items of its own (*This project's own items*) and skip ones that don't apply, with the reason, which shows in the report.
+
+**How each item is checked**, set by its marks:
+
+| Mark | Checked by |
+| --- | --- |
+| *(none)* | An agent: one read-only Claude Code call in the repository (Read, Grep and Glob, nothing else, and only inside the repository) answers each item with evidence: the file, the line, and that line quoted. The app opens the file and looks for the line; "met" with evidence that isn't there counts as **not verified**. |
+| `[app:ci]`, `[app:security]`, `[app:deps]`, `[app:health]` | The app, from Ops: CI on the default branch, open critical and high security alerts, dependencies, the health URLs you set. |
+| `[app:bugs]`, `[app:prs]`, `[app:runbook]`, `[app:file:path]` | The app: critical and high bugs open, open pull requests with failing checks, a runbook written for the project, a file in the repository. |
+| `[person]` | Someone signs it off, with a note or a link (an on-call rota, a rollback tried in staging). |
+| `[should]` | Worth having but not blocking; combines with the others: `[person, should]`. |
+
+```markdown
+## Reliability
+- Calls to other services and databases have timeouts, and retries are bounded
+- [app:health] The deployed service answers its health checks
+- [person] There is a rollback plan, and it has been tried
+- [person, should] It has been load-tested at the expected peak
+```
+
+**The result** is the app's, not the model's: **Ready** when every item passed or was skipped with a reason, **Ready with exceptions** when only `[should]` items are open, otherwise **Not ready**. Each item shows what it rests on; an open one can go to an agent as a backlog task (**Give to an agent**, `--fix <item>`), and an agent saying an item doesn't apply leaves it for you to skip. Signing off or skipping updates the result without checking again; **Check again** shows what moved since the last check. A project's GA date (Plan → Dates) counts its open required items. Copy or download the result as Markdown to share it.
+
+```bash
+agentmgr readiness                         # where each project stands
+agentmgr readiness web --check             # check it now (an agent reads the repository: a few minutes)
+agentmgr readiness web                     # the latest result, as Markdown
+agentmgr readiness web --sign on-call --note "Platform rota in PagerDuty"
+agentmgr readiness web --skip "load-tested" --note "Internal tool, 20 users"
+agentmgr readiness web --fix "timeouts"    # give the gap to an agent
+agentmgr readiness --list > readiness.md   # your list, to edit and --set-list back
+```
+
+An item is named by its key or by words of it that name only that one. The list, sign-offs and skips are the person's: an agent's own calls to change them are refused.
 
 ## 4D review: how the job went, and the request it could have been
 
