@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.126.0 (2026-12-12)
+
+- **Production readiness check.** A new Readiness page (under Plan in the sidebar, or `agentmgr readiness`) checks a project item by item against your organization's production readiness list, kept in `~/.agentmanager/readiness.md` and starting from a default of 27 items across Observability, Reliability, Security, Quality, Operations and Release. Items are checked by a read-only agent that must quote the file and line as evidence, by the app from Ops, Bugs, PRs, Runbooks or the repository, or by a person's sign-off; projects can add or skip items with a reason. The app gives the verdict (Ready, Ready with exceptions, or Not ready), sends gaps to an agent as backlog tasks, counts open items in the GA date's checklist, and lets you copy or download the report as Markdown.
+
 ## 1.125.1 (2026-12-11)
 
 - **Renaming an agent renames its Claude session.** Renaming an agent in the app now also renames its Claude Code session, so the prompt box, `/resume` and the Remote Control session shown in the Claude apps show the new name. A running agent is renamed once it is idle, without starting a turn. A stopped agent takes the new name when it next starts. Agents open in the Claude desktop app are not renamed.
