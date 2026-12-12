@@ -1440,6 +1440,33 @@ test('Skills: the skills Claude Code has here with their scripts flagged, one re
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('Skills from photos: a draft from two screenshots read with its pictures, the reference one marked, and New agent with it fills the skill in', { skip }, async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const files = [];
+  for (const name of ['login.png', 'settings.png']) files.push((await (await fetch(`${base}/api/skills/drafts/upload?name=${name}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: png })).json()).path);
+  const d = await api('POST', '/skills/drafts', { files, note: 'Turning on two-factor sign-in' });
+  for (let i = 0; i < 100 && (await api('GET', `/skills/drafts/${d.id}`)).status === 'reading'; i++) await sleep(100);
+  await js(`document.querySelector('#skills-btn').click()`);
+  await until(`document.querySelector('[data-draft-row="${d.id}"]')`, 'the draft in Skills');
+  assert.match(await js(`document.querySelector('[data-learn-box] summary').textContent`), /From photos or a video/);
+  assert.match(await js(`document.querySelector('[data-draft-row="${d.id}"]').textContent.replace(/\\s+/g, ' ')`), /fake-from-pictures ?ready to read ?2 files, 2 pictures/);
+  await js(`document.querySelector('[data-draft-open="${d.id}"]').click()`);
+  await until(`document.querySelectorAll('.skills-frames img').length === 2 && [...document.querySelectorAll('.skills-frames img')].every((i) => i.complete && i.naturalWidth === 1)`, 'its pictures shown');
+  assert.equal(await js(`document.querySelectorAll('.skills-frames a.is-ref').length`), 1, 'the reference picture marked');
+  assert.equal(await js(`document.querySelector('.skills-draft-md h1').textContent`), 'Fake from pictures');
+  assert.match(await js(`document.querySelector('.skills-use').textContent.replace(/\\s+/g, ' ')`), /Keep it.*with its 1 picture.*Add skill.*Use it now.*Give to agent.*New agent with it/);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#skills-dialog').scrollWidth <= document.querySelector('#skills-dialog').clientWidth + 1`), 'the draft fits a phone');
+  await width(1600);
+  await js(`document.querySelector('[data-draft-act="new"]').click()`);
+  await until(`document.querySelector('#new-dialog').open`, 'New agents');
+  assert.match(await js(`document.querySelector('#new-form').skills.value`), new RegExp(`skill-drafts/${d.id}/skill/fake-from-pictures$`));
+  assert.equal(await js(`document.querySelector('#new-form').skills.closest('details').open`), true);
+  await js(`document.querySelector('#new-form').skills.value = ''; document.querySelector('#new-dialog').close()`);
+  await api('DELETE', `/skills/drafts/${d.id}`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('Board: agents as cards by where their work stands, resumed and closed from it; a lane of ports for each in its detail and in OS', { skip }, async () => {
   const running = async (id) => {
     for (let i = 0; i < 100 && (await api('GET', '/agents')).find((v) => v.id === id)?.status !== 'running'; i++) await sleep(100);

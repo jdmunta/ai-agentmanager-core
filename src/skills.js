@@ -712,7 +712,7 @@ export class Skills {
    * Write a proposed skill (from an agent's brief) to a place. One already there is kept unless
    * `replace`. In a project whose policy asks for pull requests, it is one.
    */
-  async add({ place = 'personal', folder, description, body, replace = false, from = null, by = null } = {}) {
+  async add({ place = 'personal', folder, description, body, replace = false, from = null, files = [], by = null } = {}) {
     const p = this.place(place);
     if (!NAME.test(String(folder ?? ''))) throw err(400, 'A skill needs a name of letters, digits, dots and dashes');
     if (!String(body ?? '').trim()) throw err(400, 'The skill has no steps');
@@ -726,6 +726,12 @@ export class Skills {
       const dir = path.join(target.dir, folder);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'SKILL.md'), skillText({ folder, description, body }));
+      // Files that go with it (the pictures a skill from photos keeps as reference): only under reference/.
+      for (const f of files ?? []) {
+        if (!/^reference\/[\w.-]+$/.test(String(f.name)) || !fs.existsSync(f.from)) continue;
+        fs.mkdirSync(path.join(dir, 'reference'), { recursive: true });
+        fs.copyFileSync(f.from, path.join(dir, f.name));
+      }
       return {};
     });
     // Written from an agent's proposal: no longer the repository's version, if it was one.

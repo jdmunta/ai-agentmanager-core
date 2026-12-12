@@ -1613,9 +1613,13 @@ export async function main(argv) {
 
   program
     .command('skills [action] [arg] [names...]')
-    .description("Claude Code's Agent Skills here: ls (default), show <id>, look <repo>, add <repo> <names...>, check <id>, update <id>, rm <id>, drift, fix <id>, check-all, accept <agent>, dismiss <agent>, history [n], policy")
+    .description("Claude Code's Agent Skills here: ls (default), show <id>, look <repo>, add <repo> <names...>, check <id>, update <id>, rm <id>, drift, fix <id>, check-all, accept <agent>, dismiss <agent>, history [n], policy; from photos and videos: learn <files...>, drafts, draft <id>, keep <id>, give <id> <agent>, drop <id>")
     .option('--to <place>', 'where to add: personal (default) or project:<shortcut>; for accept, its project unless given', 'personal')
-    .option('--replace', 'accept: replace a skill with the same name')
+    .option('--replace', 'accept, keep: replace a skill with the same name')
+    .option('--note <text>', 'learn: what the photos or video show, in your words')
+    .option('--name <name>', 'learn: the name for the skill')
+    .option('--no-references', 'keep: leave the reference pictures out of the skill')
+    .option('--no-wait', 'learn: start the draft and return')
     .option('--json', 'print JSON')
     .action(async (action = 'ls', arg, names, opts) => {
       await daemon();
@@ -1660,6 +1664,62 @@ export async function main(argv) {
         console.log(`Agent proposals: ${policy.proposals === true ? 'on' : policy.proposals === false ? 'off' : policy.proposals.join(', ')}`);
         console.log(`Install from:    ${policy.sources === true ? 'any repository' : policy.sources === false ? 'nowhere' : policy.sources.join(', ')}`);
         return;
+      }
+      // Skills from photos and videos (skillmedia.js): a draft read from them, then kept, given or dropped.
+      const draftLine = (d) => `${d.id}  ${(d.status === 'ready' ? green : d.status === 'failed' ? yellow : dim)(d.status.padEnd(8))} ${d.skill ? bold(d.skill.folder) : dim(d.name ?? '(not named yet)')}  ${dim(`${d.media.length} file${d.media.length === 1 ? '' : 's'}, ${d.frames.length} picture${d.frames.length === 1 ? '' : 's'}${d.added ? ` · added as ${d.added.id}${d.added.pr ? ` (${d.added.pr})` : ''}` : ''}${d.error ? ` · ${d.error}` : ''}`)}`;
+      const showDraft = (d) => {
+        if (opts.json) return out(d);
+        console.log(draftLine(d));
+        if (!d.skill) return;
+        console.log(dim(`When to use: ${d.skill.description ?? ''}`));
+        for (const r of d.skill.references ?? []) console.log(dim(`Reference: ${r.file} — ${r.what}`));
+        console.log(`\n${d.skill.body.trimEnd()}\n`);
+        if (d.secrets?.length) console.log(yellow(`It contains what looks like ${d.secrets[0]}: not added until that is out`));
+        console.log(dim(`Folder: ${d.folder}\nKeep it: agentmgr skills keep ${d.id} [--to project:<shortcut>]  ·  give it to an agent: agentmgr skills give ${d.id} <agent>  ·  a new agent with it: agentmgr add "<task>" --skill ${d.folder}`));
+      };
+      if (action === 'learn') {
+        const files = [arg, ...names].filter(Boolean).map((f) => path.resolve(expandHome(f)));
+        if (!files.length) throw new Error('Give the photos or videos: agentmgr skills learn shot1.png shot2.png --note "what they show"');
+        const staged = [];
+        for (const f of files) {
+          if (!fs.existsSync(f)) throw new Error(`No such file: ${f}`);
+          const res = await fetch(`${BASE}/api/skills/drafts/upload?name=${encodeURIComponent(path.basename(f))}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-agentmgr': '1' }, body: fs.readFileSync(f) });
+          const b = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(`Could not send ${f}: ${b.error || `HTTP ${res.status}`}`);
+          staged.push(b.path);
+        }
+        let d = await api('POST', '/skills/drafts', { files: staged, note: opts.note, name: opts.name, place: opts.to });
+        if (!opts.wait) return opts.json ? out(d) : console.log(`${draftLine(d)}\n${dim(`agentmgr skills draft ${d.id} shows it when it is read`)}`);
+        if (!opts.json) process.stderr.write(dim('Looking at the pictures…\n'));
+        while (d.status === 'reading') {
+          await new Promise((r) => setTimeout(r, 3000));
+          d = await api('GET', `/skills/drafts/${d.id}`);
+        }
+        if (d.status === 'failed') process.exitCode = 1;
+        return showDraft(d);
+      }
+      if (action === 'drafts') {
+        const list = await api('GET', '/skills/drafts');
+        if (opts.json) return out(list);
+        if (!list.length) return console.log(dim('No drafts. agentmgr skills learn <photos or videos> --note "what they show" makes one'));
+        for (const d of list) console.log(draftLine(d));
+        return;
+      }
+      if (['draft', 'keep', 'give', 'drop', 'relearn'].includes(action)) {
+        if (!arg) throw new Error(`agentmgr skills ${action} needs a draft's id (agentmgr skills drafts lists them)`);
+        const at = `/skills/drafts/${encodeURIComponent(arg)}`;
+        if (action === 'draft') return showDraft(await api('GET', at));
+        if (action === 'relearn') return showDraft(await api('POST', `${at}/again`, {}));
+        if (action === 'drop') return (await api('DELETE', at), opts.json ? out({ ok: true }) : console.log(`Put away ${arg}`));
+        if (action === 'keep') {
+          const r = await api('POST', `${at}/add`, { place: process.argv.includes('--to') ? opts.to : undefined, replace: Boolean(opts.replace), references: opts.references !== false });
+          if (opts.json) return out(r);
+          return console.log(r.via === 'pr' ? `${green('✓')} Pull request opened for ${r.id}: ${r.pr ?? '(no address returned)'}` : `${green('+')} ${r.id} ${dim(r.dir)}`);
+        }
+        if (!names[0]) throw new Error('agentmgr skills give <draft> <agent>');
+        const r = await api('POST', `${at}/give`, { agent: names[0] });
+        if (opts.json) return out(r);
+        return console.log(`${green('✓')} Given to ${names[0]}${r.told ? dim(': told where it is') : dim(': it gets it when it starts')}`);
       }
       if (!arg) throw new Error(`agentmgr skills ${action} needs ${['look', 'add'].includes(action) ? 'a repository' : "a skill's id (see agentmgr skills)"}`);
       if (action === 'show') {

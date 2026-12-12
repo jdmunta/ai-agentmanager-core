@@ -487,7 +487,19 @@ const holdUi = initHold({ api, $, ago: (t) => ago(t), toast: (m, ms) => toast(m,
 initDictate({ toast: (m, ms) => toast(m, ms) });
 const readyUi = initReady({ api, esc, ago: (t) => ago(t), toast: (m, ms) => toast(m, ms) });
 $('#usage-btn').onclick = () => usageUi.open();
-const skillsUi = initSkills({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), openAgent: (id) => select(id) });
+const skillsUi = initSkills({
+  api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), openAgent: (id) => select(id),
+  // Agents a skill drafted from photos can be given to: not the assistant, not one in a container.
+  agentsList: () => [...agents.values()].filter((a) => a.kind !== 'assistant' && a.isolation !== 'container' && a.status !== 'done').sort((x, y) => String(x.name).localeCompare(String(y.name))),
+  // New agents, with the drafted skill filled in under Skills and MCP servers.
+  newAgent: (folder, description) => {
+    openNewDialog('now');
+    const f = $('#new-form');
+    f.skills.value = [f.skills.value.trim(), folder].filter(Boolean).join('\n');
+    f.skills.closest('details').open = true;
+    if (!f.intents.value.trim() && description) f.intents.placeholder = `A task for the skill: ${description}`;
+  },
+});
 $('#skills-btn').onclick = () => skillsUi.open();
 // MCP: the MCP servers and tools Claude Code has in a folder, and running one.
 const mcpUi = initMcp({ api, $, esc, ago, md: (t) => md(t), toast: (m, ms) => toast(m, ms), agents: () => [...agents.values()] });
@@ -5632,6 +5644,8 @@ function handleEvent(msg) {
     docUi.changed();
   } else if (msg.t === 'readiness') {
     readinessUi.changed();
+  } else if (msg.t === 'skilldrafts') {
+    skillsUi.changed(msg.id);
   } else if (msg.t === 'value') {
     valueUi.changed();
   } else if (msg.t === 'quality') {
