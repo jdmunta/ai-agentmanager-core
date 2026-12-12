@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.126.0 (2026-12-11)
+
+- **Renaming an agent renames its Claude session.** When you rename an agent, the new name now reaches Claude Code: its prompt box, `/resume` and the Remote Control session shown in the Claude apps. A running agent is renamed once it is idle, without starting a turn. A stopped agent takes the new name when it next starts. Agents open in the Claude desktop app are left alone.
+
 ## 1.125.0 (2026-12-11)
 
 - **Docs review.** Review a PRD, design doc or RFC, spec or runbook on its own, before anyone builds from it, by pasting it, attaching it (PDF, Word, Markdown, text, HTML), or reading it from a Google Docs or Drive link, a Confluence page or a Jira issue. You get a verdict, contradictions, findings that quote the doc with what to write instead, what's left out, questions for the author, and what works; the app checks every quote is in the doc and shows a contradiction only when both statements are in it. **Review again** says which findings are gone, new or still there, and the CLI has `agentmgr doc-review`.
