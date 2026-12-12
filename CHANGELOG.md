@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.125.0 (2026-12-11)
+
+- **Docs review.** Review a PRD, design doc or RFC, spec or runbook on its own, before anyone builds from it, by pasting it, attaching it (PDF, Word, Markdown, text, HTML), or reading it from a Google Docs or Drive link, a Confluence page or a Jira issue. You get a verdict, contradictions, findings that quote the doc with what to write instead, what's left out, questions for the author, and what works; the app checks every quote is in the doc and shows a contradiction only when both statements are in it. **Review again** says which findings are gone, new or still there, and the CLI has `agentmgr doc-review`.
+- **Ways of thinking for agents.** When adding an agent you can tick Critical thinking, Systems thinking and Thinking differently to put them in its instructions, and its final summary says what they changed; `"lenses"` in config.json ticks some by default. CLI: `agentmgr add --think <lenses>`.
+- **Think.** In a running agent's brief, Think reviews its work so far with those lenses in a separate one-off call, without touching the agent's session. **Send to the agent** asks it to check each suggestion against the code and to ask before changing direction. CLI: `agentmgr think <agent> [--lens …] [--send]`.
+- **Google Drive links.** Google Docs and Drive links are read through the Drive connector of your Claude account, so the app holds no Google credentials, and the call may only use `get_file_metadata` and `read_file_content`.
+
 ## 1.124.0 (2026-12-10)
 
 - **Only the tests a change touches.** Agents can now run just the test files that reach a change through imports (JS/TS, Python, Go), paths named in strings, or names, with the test command narrowed for npm/pnpm/yarn/bun, node --test, Jest, Vitest, Mocha, pytest, go test, or a `{files}` template in config. The whole suite still runs when the change reaches everything (manifests, lock files, config, CI) or no test is seen reaching it; review rounds use the narrowed command while fixing and the whole suite once before done, night watch and flaky hunts use it too, and `agentmgr tests-for [dir] [--run]` shows or runs the picked tests.
