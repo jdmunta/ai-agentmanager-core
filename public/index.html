@@ -50,6 +50,7 @@
         <button id="issues-btn" title="Jira: every issue an agent works on, with its Jira status, pull request and agent, the ones waiting for your review first">Jira <span id="issues-count" class="badge ready"></span></button>
         <button id="bugs-btn" title="Bugs: background hunts in a project or folder, and what they found, checked and worst first">Bugs <span id="bugs-count" class="badge"></span></button>
         <button id="prd-btn" title="PRD review: a product requirements document checked against the work done, item by item, with the code and tests that show each and the gaps">PRD review</button>
+        <button id="docs-btn" title="Docs review: a PRD, design doc, RFC, spec or runbook reviewed on its own before anyone builds from it. Paste it, attach the file, or give a Google Docs or Drive link">Docs review</button>
         <button id="actions-btn" title="Actions: what's asked of you in Slack and in meeting notes, found by the assistant; decide on each one">Actions <span id="actions-count" class="badge ready"></span></button>
         <span class="nav-group" aria-hidden="true">Plan</span>
         <button id="decide-btn" title="Decide: what waits for you with its options and a recommendation, your standing decisions and what was decided for you, the backlog by impact, dates at risk as choices, and a look back at past decisions">Decide <span id="decide-count" class="badge"></span></button>
@@ -310,6 +311,7 @@
         </label>
         <div id="new-attach"></div>
         <div id="new-snippets"></div>
+        <div id="new-lenses"></div>
         <div class="row">
           <label>
             Git repository URL
@@ -522,6 +524,9 @@
     </dialog>
     <dialog id="prd-dialog" class="issues-dialog" aria-label="PRD review">
       <div id="prd-body"></div>
+    </dialog>
+    <dialog id="docreview-dialog" class="issues-dialog" aria-label="Docs review">
+      <div id="docreview-body"></div>
     </dialog>
     <dialog id="reviews-dialog" class="issues-dialog" aria-label="Reviews">
       <div id="reviews-body"></div>

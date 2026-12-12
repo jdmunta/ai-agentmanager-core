@@ -346,6 +346,7 @@ export async function main(argv) {
     .option('--mcp <config>', 'MCP servers for it only: a JSON file like .mcp.json, or its JSON (Claude Code); repeat for more', collect)
     .option('--with <snippet>', 'add a saved snippet to each request (see agentmgr snippets); repeat for more. Without it, those set for the project go in', collect)
     .option('--no-snippets', 'add no snippets, not even those set for the project')
+    .option('--think <lenses>', 'ways of thinking in its instructions: critical, systems, differently, or all (default: "lenses" in config)')
     .option('--no-start', 'create without launching')
     .option('-a, --attach', 'attach to the agent after launch (single intent only)')
     .action(async (intents, opts, cmd) => {
@@ -379,6 +380,7 @@ export async function main(argv) {
         demoPage: opts.demoPage || undefined,
         benchmarks: opts.benchmarks || undefined,
         snippets: opts.snippets === false ? [] : opts.with?.length ? opts.with : undefined,
+        lenses: opts.think ?? undefined,
         ...extrasOf(opts),
       });
       for (const a of created) console.log(`${green('+')} ${bold(a.name)} ${dim(a.id)}  session ${cyan(a.sessionId)}${a.snippets?.length ? dim(`  with ${a.snippets.join(', ')}`) : ''}`);
@@ -524,6 +526,25 @@ export async function main(argv) {
       process.stderr.write(dim('Explaining… (a separate Claude call; the agent is not interrupted)\n'));
       const res = await api('POST', `/agents/${a.id}/explain`);
       process.stdout.write(`${res.explanation.markdown}\n`);
+    });
+
+  program
+    .command('think')
+    .description("Review the agent's work so far with ways of thinking: critical, systems, differently (a separate call; the agent is not interrupted). --send asks the agent itself to weigh them")
+    .argument('<agent>')
+    .option('--lens <list>', 'critical, systems, differently, or all (default: those it was started with, else all)')
+    .option('--send', "send them to the agent, with the last review's suggestions when it used the same lenses")
+    .action(async (ref, opts) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const lenses = opts.lens ?? undefined;
+      if (opts.send) {
+        await api('POST', `/agents/${a.id}/think/send`, { lenses });
+        return console.log(`${green('✓')} Sent to ${bold(a.name)}: it weighs them in its session`);
+      }
+      process.stderr.write(dim('Thinking it through… (a separate call; the agent is not interrupted)\n'));
+      const res = await api('POST', `/agents/${a.id}/think`, { lenses });
+      process.stdout.write(`${res.thinking.markdown}\n`);
     });
 
   program
@@ -768,6 +789,45 @@ export async function main(argv) {
       const prd = linked ? linked.text : await read(file);
       const r = await api('POST', '/prd-reviews', { project: project.replace(/^@/, ''), prd, prdName: linked ? linked.from : file === '-' ? '' : path.basename(file), design: o.design ? await read(o.design) : '', designName: o.design ? path.basename(o.design) : '', ref: o.ref ?? '', hint: o.hint ?? '', title: o.title || linked?.title || '', maxUsd: Number(o.maxUsd) });
       console.log(`${green('✓')} ${r.agent.name} is checking ${bold(r.review.title)} against @${r.review.project}${r.review.ref ? ` at ${r.review.ref}` : ''} ${dim(`(up to $${r.review.maxUsd}; agentmgr prd-review --show ${r.review.id} when it is done)`)}`);
+    });
+
+  program
+    .command('doc-review')
+    .description('Review a document on its own, before anyone builds or decides from it: a PRD, a design doc or RFC, a tech or API spec, a runbook. Every finding quotes the doc (the app checks the quote is there) and says what to write instead; contradictions, what it leaves out, questions for its author, and a verdict. Without a file: the reviews, or one with --show')
+    .argument('[file]', 'the doc: a PDF, Word, text, Markdown or HTML file, - for stdin, or a link: Google Docs or Drive (read through the Google Drive connector of your Claude account), a Confluence page or a Jira issue')
+    .option('--kind <kind>', 'prd, design, spec, runbook, other (default: told from the doc)')
+    .option('--for <readers>', 'who reads it')
+    .option('--focus <text>', 'what to look hardest at')
+    .option('--lens <list>', 'ways of thinking too: critical, systems, different, or all')
+    .option('--title <text>', 'a name for it (default: its title)')
+    .option('--show <id>', 'print a review as Markdown')
+    .option('--again <id>', 'review it again (with [file]: the doc as it is now)')
+    .action(async (file, o) => {
+      await daemon();
+      if (o.show) return process.stdout.write((await api('GET', `/doc-reviews/${o.show}/markdown`)).markdown);
+      if (!file && !o.again) {
+        const { reviews, verdicts } = await api('GET', '/doc-reviews');
+        if (!reviews.length) return console.log(dim('No docs reviews yet: agentmgr doc-review <file or link>'));
+        for (const r of reviews) {
+          const res = r.runs.find((x) => x.result)?.result;
+          console.log(`${r.id}  ${bold(r.title)}  ${r.running ? 'reviewing now' : res ? `${verdicts[res.verdict]}: ${res.counts.high} high, ${res.counts.medium} medium, ${res.counts.low} low` : r.runs[0]?.error ?? 'not reviewed'}`);
+        }
+        return;
+      }
+      let doc = {};
+      if (file) {
+        if (/^https?:\/\//.test(file) || /^[A-Z][A-Z0-9]+-\d+$/.test(file)) {
+          const got = await api('POST', '/doc-reviews/link', { url: file });
+          console.log(dim(`read ${got.from}`));
+          doc = { text: got.text, from: got.from, title: got.title };
+        } else {
+          const { documentText } = await import('./doctext.js');
+          doc = { text: file === '-' ? fs.readFileSync(0, 'utf8') : await documentText(path.basename(file), fs.readFileSync(file)), name: file === '-' ? '' : path.basename(file) };
+        }
+      }
+      const body = { ...doc, ...(o.title ? { title: o.title } : {}), ...(o.kind ? { kind: o.kind } : {}), ...(o.for ? { audience: o.for } : {}), ...(o.focus ? { focus: o.focus } : {}), ...(o.lens ? { lenses: o.lens } : {}) };
+      const r = o.again ? await api('POST', `/doc-reviews/${o.again}/run`, body) : await api('POST', '/doc-reviews', body);
+      console.log(`${green('✓')} Reviewing ${bold(r.title)} ${dim(`(agentmgr doc-review --show ${r.id} when it is done)`)}`);
     });
 
   program

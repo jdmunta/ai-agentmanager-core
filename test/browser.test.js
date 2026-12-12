@@ -187,7 +187,7 @@ test('the top bar fits the window: the view buttons that do not fit go into More
       menuOk: document.querySelector('#menu-btn').getBoundingClientRect().right <= innerWidth,
     })`);
     assert.ok(r.page <= w, `${w}px: the page is ${r.page}px wide`);
-    assert.equal(r.inRow + r.inMore, 27, `${w}px: every view button is in the row or in More`);
+    assert.equal(r.inRow + r.inMore, 28, `${w}px: every view button is in the row or in More`);
     assert.ok(r.newOk && r.menuOk, `${w}px: New agents and the account menu are on screen`);
     if (w >= 1024) assert.ok(r.inRow >= 3, `${w}px: only ${r.inRow} buttons in the row`);
   }
@@ -239,7 +239,7 @@ test('three columns: the views at the left in groups, back in the top bar by the
   const nav = () => js(`(() => { const n = document.querySelector('#top-nav'); const r = n.getBoundingClientRect(); const l = document.querySelector('.layout').getBoundingClientRect();
     return { fixed: getComputedStyle(n).position === 'fixed', left: Math.round(r.left), list: Math.round(l.left) >= Math.round(r.right), groups: [...n.querySelectorAll('.nav-group')].filter((g) => g.offsetHeight).map((g) => g.textContent),
       buttons: n.querySelectorAll(':scope > button').length, more: !document.querySelector('#top-more').hidden }; })()`);
-  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 27, more: false });
+  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 28, more: false });
   // The button by the logo puts them in the top bar (with More), remembered; and back.
   await js(`document.querySelector('#nav-toggle').click()`);
   await sleep(300);
@@ -2592,6 +2592,64 @@ test('Snippets in New agents: saved text ticked onto each request, those for eve
   assert.equal(a.intent, 'Add a status page\n\n## Code home\n\nKeep the code in github.com/acme.\n\n## Deploy\n\nDeploy to Railway.');
   await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
   for (const s of (await api('GET', '/snippets')).list) await fetch(`${base}/api/snippets/${s.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+});
+
+test('Ways of thinking: ticked in New agents onto its instructions; Think in its Brief reviews it aside, and Send has it weigh them', { skip }, async () => {
+  const dir = path.join(home, 'lens-folder');
+  fs.mkdirSync(dir, { recursive: true });
+  const form = `document.querySelector('#new-form')`;
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`document.querySelectorAll('#new-lenses input[data-lens]').length === 3`, 'a tick for each lens');
+  assert.deepEqual(await js(`[...document.querySelectorAll('#new-lenses label')].map((l) => [l.textContent.trim(), l.querySelector('input').checked])`), [['Critical', false], ['Systems', false], ['Differently', false]]);
+  await js(`(() => { ${form}.intents.value = 'Add a rate limit'; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.start.checked = false; document.querySelector('#new-lenses input[data-lens="systems"]').click(); })()`);
+  await js(`${form}.requestSubmit()`);
+  await until(`!document.querySelector('#new-dialog').open`, 'created');
+  const a = (await api('GET', '/agents')).find((x) => x.intent === 'Add a rate limit');
+  assert.deepEqual(a.lenses, ['systems']);
+  // Think in its Brief: the review, with the lens it was started with.
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('.brief [data-act="think"]')`, 'Think beside Explain');
+  await js(`document.querySelector('.brief [data-act="think"]').click()`);
+  await until(`document.querySelector('.thinking h3')`, 'the review', 20_000);
+  assert.deepEqual(await js(`[...document.querySelectorAll('.thinking h3')].map((h) => h.textContent)`), ['Systems thinking', 'What to do differently']);
+  assert.deepEqual(await js(`[...document.querySelectorAll('.thinking input[data-think-lens]')].map((i) => [i.dataset.thinkLens, i.checked])`), [['critical', false], ['systems', true], ['strategic', false]]);
+  assert.match(await js(`document.querySelector('.thinking').textContent`), /started with Systems/);
+  // Another lens ticked, then sent: the agent is told those.
+  await js(`document.querySelector('.thinking input[data-think-lens="critical"]').click()`);
+  await js(`document.querySelector('.thinking [data-act="think-send"]').click()`);
+  await until(`/Sent to the agent/.test(document.querySelector('.thinking .explain-foot')?.textContent ?? '')`, 'when it was sent');
+  assert.ok((await api('GET', `/agents/${a.id}`)).thinking.sentAt);
+  await width(390);
+  assert.ok(await js(`document.querySelector('.thinking').getBoundingClientRect().right <= 390`), 'fits a phone');
+  await width(1600);
+  await fetch(`${base}/api/agents/${a.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+});
+
+test('Docs review: a Google Docs link read in, reviewed with lenses; findings with their quotes, the one not in the doc marked', { skip }, async () => {
+  await js(`document.querySelector('#docs-btn').click()`);
+  await until(`document.querySelector('#docreview-body [data-doc-act="new"]')`, 'the reviews');
+  await js(`document.querySelector('#docreview-body [data-doc-act="new"]').click()`);
+  await until(`document.querySelector('[data-doc-form]')`, 'the form');
+  assert.deepEqual(await js(`[...document.querySelectorAll('[data-doc-form] select[name="kind"] option')].map((o) => o.value)`), ['auto', 'prd', 'design', 'spec', 'runbook', 'other']);
+  await js(`(() => { const f = document.querySelector('[data-doc-form]'); f.link.value = 'https://docs.google.com/document/d/1DocFake_ui/edit'; f.querySelector('[data-doc-act="link"]').click(); })()`);
+  await until(`/Payments must settle/.test(document.querySelector('[data-doc-form] textarea').value)`, 'the doc read from Drive', 15_000);
+  assert.match(await js(`document.querySelector('[data-doc-name]').textContent`), /Read from https:\/\/docs\.google\.com\/document\/d\/1DocFake_ui\/edit · \d+ words/);
+  assert.equal(await js(`document.querySelector('[data-doc-form]').title.value`), 'Drive doc 1DocFake_ui');
+  await js(`(() => { const f = document.querySelector('[data-doc-form]'); f.querySelector('input[name="lens"][value="critical"]').click(); f.requestSubmit(); })()`);
+  await until(`document.querySelector('#docreview-body .prd-counts')`, 'the review', 20_000);
+  assert.match(await js(`document.querySelector('#docreview-body .prd-counts').textContent`), /Revise first · Design doc, RFC or ADR · 1 high · 1 medium · 1 low · 1 quote not found in the doc/);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#docreview-body .prd-list .prd-item')].map((li) => li.className)`), ['prd-item prd-differs-item', 'prd-item prd-sev-high', 'prd-item prd-sev-medium', 'prd-item prd-sev-low']);
+  assert.match(await js(`document.querySelector('#docreview-body .prd-sev-high').textContent`), /Critical thinking[\s\S]*Payments must settle within 2 seconds[\s\S]*Write instead: Say p95 over a day/);
+  assert.match(await js(`document.querySelector('#docreview-body .prd-sev-low').textContent`), /not found in the doc as quoted/);
+  await js(`document.querySelector('[data-doc-show="questions"]').click()`);
+  assert.match(await js(`document.querySelector('#docreview-body ol').textContent`), /Who owns the alert\?/);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#docreview-body .prd-counts').getBoundingClientRect().right <= 390`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#docreview-dialog').close()`);
+  for (const r of (await api('GET', '/doc-reviews')).reviews) await fetch(`${base}/api/doc-reviews/${r.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
 });
 
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {

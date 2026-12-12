@@ -213,6 +213,48 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       const notes = section('notes');
       return json({ humanHours: 8, savingsUsd: 500, revenueUsd: facts.pullRequests?.length ? 2000 : 0, strategic: 3, category: 'quality', summary: `Fake value for ${facts.name}${notes ? ' (with notes)' : ''}.`, confidence: 0.7, why: { hours: 'about a day', savings: 'fewer tickets', revenue: 'a customer ask', strategic: 'a notable capability' } });
     }
+    if (input.startsWith('Read a Google Drive file')) {
+      // Only the two Drive tools that read; the text comes back as the read tool's own result.
+      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, driveRead: true }) + '\n');
+      const tools = args[args.indexOf('--allowedTools') + 1] ?? '';
+      const id = input.match(/id "([^"]+)"/)?.[1];
+      if (args[args.indexOf('--tools') + 1] !== '' || /create_file|trash_file/.test(tools) || !/read_file_content/.test(tools) || !args.includes('stream-json')) return process.stdout.write('ERROR: wrong tools', () => process.exit(0));
+      if (id === 'missing-file-1') return process.stdout.write(JSON.stringify({ type: 'result', result: 'ERROR: not found' }) + '\n', () => process.exit(0));
+      const text = '# Checkout redesign\n\nPayments must settle within 2 seconds.\nPayments must settle within 5 seconds at peak.\nThe page should be fast.';
+      const lines = [
+        { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__claude_ai_Google_Drive__get_file_metadata', input: { fileId: id } }] } },
+        { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: JSON.stringify({ title: `Drive doc ${id}` }) }] } },
+        { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'mcp__claude_ai_Google_Drive__read_file_content', input: { fileId: id } }] } },
+        { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: JSON.stringify({ content: text }) }] }] } },
+        { type: 'result', result: `Drive doc ${id}\n---\n(retyped, shorter)` },
+      ];
+      return process.stdout.write(lines.map((l) => JSON.stringify(l)).join('\n') + '\n', () => process.exit(0));
+    }
+    if (input.startsWith('You are reviewing a document before people build')) {
+      // Docs review: a finding quoting the doc's first sentence, one quoting what it doesn't say, a
+      // contradiction from two of its lines and one invented; lenses asked for are echoed back.
+      const doc = input.match(/<document title="[^"]*">\n([\s\S]*)\n<\/document>/)?.[1] ?? '';
+      const lines = doc.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+      if (!ok || doc.includes('#failreview')) return process.exit(1);
+      const lens = input.match(/mark the findings they lead to with the lens key \(([^)]+)\)/)?.[1]?.split(', ')[0] ?? '';
+      return json({
+        kind: /runbook/i.test(doc) ? 'runbook' : 'design',
+        verdict: doc.includes('#ready') ? 'ready' : 'revise',
+        summary: `Fake review of ${lines.length} lines.`,
+        strengths: ['Says the problem first'],
+        findings: [
+          { severity: 'low', area: 'clarity', quote: 'Not a sentence of this doc at all', issue: 'Invented', suggestion: 'None' },
+          { severity: 'high', area: 'measurable', lens, quote: lines[0] ?? '', issue: 'No window for the number', suggestion: 'Say p95 over a day' },
+          { severity: 'medium', area: 'nonsense', quote: '', issue: 'No rollback said', suggestion: 'Add a rollback section' },
+        ],
+        contradictions: [
+          { what: 'Two settle times', quotes: [lines[0] ?? '', lines[1] ?? ''] },
+          { what: 'Made up', quotes: [lines[0] ?? '', 'Something it never says'] },
+        ],
+        missing: [{ what: 'Rollback', why: 'Nobody knows how to undo it', severity: 'high' }],
+        questions: ['Who owns the alert?'],
+      });
+    }
     if (input.startsWith('Publish documents to Google Drive')) {
       // Only the two Drive tools, none of Claude Code's own; reuse the folder it was given.
       fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, publish: true }) + '\n');
@@ -415,6 +457,15 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
     if (doc) {
       process.stdout.write(
         `# ${doc}: ${section('intent')}\n## Summary\n${ok ? 'Safe call.' : 'UNSAFE call.'}\n## Architecture\n\`\`\`mermaid\nflowchart LR\n  A --> B\n\`\`\`\n${doc === 'Documentation' ? '## API changes\n\`\`\`yaml\nopenapi: 3.0.3\ninfo:\n  title: Fake\n  version: 1.0.0\npaths: {}\n\`\`\`\n' : ''}`,
+        () => process.exit(0),
+      );
+      return;
+    }
+    if (input.startsWith("You are reviewing an AI coding agent's work so far")) {
+      // Think (lenses.js): a section per lens asked for, then what to do differently.
+      const lenses = [...input.split('<agent_status>')[0].matchAll(/^### (Critical thinking|Systems thinking|Thinking differently)$/gm)].map((m) => m[1]);
+      process.stdout.write(
+        `${lenses.map((l) => `### ${l}\n- ${ok ? 'Safe call' : 'UNSAFE'}: ${section('intent')}\n`).join('')}### What to do differently\n1. Check the cache limit against real traffic\n2. Say who else reads the table\n`,
         () => process.exit(0),
       );
       return;

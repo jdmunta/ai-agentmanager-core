@@ -68,6 +68,7 @@ import {
 // One-off summaries / documents built from an agent's live context.
 const SUMMARIES = {
   explain: { field: 'explanation', prompt: explainPrompt },
+  think: { field: 'thinking', run: 'runThink' },
   insights: { field: 'insights', prompt: insightsPrompt },
   ...Object.fromEntries(Object.keys(DOC_KINDS).map((k) => [k, { doc: k, prompt: (ctx) => docPrompt(k, ctx) }])),
   humanai: { doc: 'humanai', run: 'runHumanAi' },
@@ -199,8 +200,9 @@ import { notePulse, pulseKind, pulseRestart, pulseView, pulseWhy } from './pulse
 import { sizeParts } from './prsize.js';
 import { breakMessage, cleanRules, ruleBreaks, rulesPrompt } from './archrules.js';
 import { featureTests } from './untested.js';
+import { cleanLenses, lensesPrompt, lensMessage, thinkPrompt } from './lenses.js';
 import { flowMarks, flowPath, flowPrompt, loadFlowFile } from './planflow.js';
-import { DRIVE_DOCS, DRIVE_TOOLS, docUrl, driveHtml, drivePrompt, folderUrl, parseDrive } from './drive.js';
+import { DRIVE_DOCS, DRIVE_READ_TOOLS, DRIVE_TOOLS, docUrl, driveFileId, driveHtml, drivePrompt, driveReadFrom, driveReadPrompt, folderUrl, parseDrive } from './drive.js';
 import {
   bugFromRef,
   extractRefs,
@@ -824,6 +826,7 @@ export class AgentManager extends EventEmitter {
     skills,
     mcp,
     snippets,
+    lenses,
   }) {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
@@ -957,6 +960,11 @@ export class AgentManager extends EventEmitter {
         agent.intent = `${agent.intent}\n\n${add.text}`;
         agent.snippets = add.list.map((x) => x.name);
       }
+    }
+    // Ways of thinking (lenses.js), ticked or set in config for agents you start: in its instructions.
+    if (plainTask) {
+      const keys = cleanLenses(lenses ?? (!startedBy && !trigger ? this.config.lenses : null));
+      if (keys.length) agent.lenses = keys;
     }
     // The PR a reviewer reviews isn't its own: it stays "mentioned", so landing and the rest leave it alone.
     for (const pr of refs.prs) agent.prs[pr.url] = { ...pr, source: pr.url === agent.reviewing?.url ? 'mentioned' : 'intent' };
@@ -2261,6 +2269,8 @@ export class AgentManager extends EventEmitter {
     }
     // SPEC.md before changing code, and PLAN.md kept as it goes (unless the plan review asks for the plan).
     // A session building an agent keeps its analysis in the agent's folder instead.
+    // The ways of thinking ticked when it was started (lenses.js).
+    if (task && agent.lenses?.length) prompts.push(lensesPrompt(agent.lenses));
     if (task && this.config.specs !== false && !agent.builds && !agent.reviewing && !agent.hunting) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
       const dir = fs.realpathSync(briefDir(agent.id));
@@ -3959,6 +3969,38 @@ export class AgentManager extends EventEmitter {
   }
 
   /**
+   * Think: the agent's work so far reviewed with ways of thinking (lenses.js), in a separate
+   * one-off call like Explain. `lenses` (keys) picks them: those it was started with, else all.
+   */
+  think(ref, lenses, { background = false } = {}) {
+    const agent = this.mustGet(ref);
+    const keys = cleanLenses(lenses);
+    this.patch(agent.id, { thinkLenses: keys.length ? keys : agent.lenses?.length ? agent.lenses : cleanLenses('all') });
+    return background ? this.summarizeInBackground(agent.id, ['think']) : this.summarize(agent.id, 'think');
+  }
+
+  runThink(agent, ctx) {
+    const cur0 = this.store.get(agent.id) ?? agent;
+    const keys = cur0.thinkLenses?.length ? cur0.thinkLenses : cleanLenses('all');
+    return this.oneShot(agent, thinkPrompt(ctx, keys), this.writerFor(agent)).then((markdown) => {
+      const cur = this.store.get(agent.id);
+      if (!cur) return null;
+      return this.view(this.patch(agent.id, { thinking: { markdown, lenses: keys, at: now(), briefUpdatedAt: cur.brief?.updatedAt ?? null, pending: false, error: null, sentAt: null } }));
+    });
+  }
+
+  /** Send to the agent: weigh these lenses now, in its session, with the review's suggestions when there is one. */
+  sendThinking(ref, lenses) {
+    const agent = this.mustGet(ref);
+    const keys = cleanLenses(lenses);
+    const use = keys.length ? keys : agent.thinking?.lenses?.length ? agent.thinking.lenses : agent.lenses?.length ? agent.lenses : cleanLenses('all');
+    const fresh = agent.thinking?.markdown && String(agent.thinking.lenses) === String(use) ? agent.thinking.markdown : null;
+    this.tell(agent.id, lensMessage(use, fresh), { source: 'app' });
+    if (agent.thinking) this.patch(agent.id, { thinking: { ...agent.thinking, sentAt: now() } });
+    return this.view(this.store.get(agent.id));
+  }
+
+  /**
    * At most `summaryConcurrency` one-off Claude calls (documents, explain,
    * insights) at once; the rest wait. Resolves to a release function.
    */
@@ -4110,7 +4152,7 @@ export class AgentManager extends EventEmitter {
   }
 
   /** One tool-less, read-only call to an engine; resolves to its text output. */
-  oneShot(agent, text, { engine, model, timeoutMs = 300_000, tools, web, cwd = paths.home }) {
+  oneShot(agent, text, { engine, model, timeoutMs = 300_000, tools, web, stream, cwd = paths.home }) {
     // Some engines take the prompt as an argument instead of on stdin, and some need their extra
     // arguments after a subcommand (oneShotExtra: they place them). `tools`: Claude Code only, a
     // call that may use just these connector tools (and none of its own). `cwd`: where it runs, which
@@ -4121,7 +4163,7 @@ export class AgentManager extends EventEmitter {
     const args = web
       ? [...extra, ...engine.webArgs(this.config, { model, tools: web })]
       : tools
-      ? [...extra, ...engine.connectorArgs(this.config, { model, tools })]
+      ? [...extra, ...engine.connectorArgs(this.config, { model, tools, stream })]
       : engine.oneShotExtra ? engine.oneShotArgs(this.config, { model, prompt: text, extra }) : [...extra, ...engine.oneShotArgs(this.config, { model, prompt: text })];
     return new Promise((resolve, reject) => {
       const child = spawn(engine.bin(this.config), args, { cwd, env: this.childEnv(agent), stdio: ['pipe', 'pipe', 'pipe'] });
@@ -4429,6 +4471,17 @@ export class AgentManager extends EventEmitter {
     const r = parseDrive(reply, ['doc']);
     if (!r.files.doc) throw new Error(r.errors[0] ?? 'Google Drive returned no document (is the Google Drive connector linked to your Claude account?)');
     return { folderId: r.folderId, id: r.files.doc, url: docUrl(r.files.doc) };
+  }
+
+  /**
+   * A Google Docs or Drive file's { title, text, from }, read through the Google Drive connector of
+   * the Claude account (a call that may use only the two Drive tools that read).
+   */
+  async readDriveDoc(link) {
+    const id = driveFileId(link);
+    if (!id) throw Object.assign(new Error('Not a Google Docs or Google Drive file link'), { status: 400 });
+    const out = await this.oneShot({ id: 'drive' }, driveReadPrompt(id), { engine: engineOf('claude'), tools: DRIVE_READ_TOOLS, stream: true, timeoutMs: 300_000 });
+    return { ...driveReadFrom(out), from: String(link).trim() };
   }
 
   /**

@@ -8338,3 +8338,109 @@ test('snippets: saved text added to new agents\' requests, ticked or set for eve
   }
   assert.deepEqual((await call('GET', '/snippets')).body.list, []);
 });
+
+test('lenses: ticked on a new agent they reach its instructions; Think reviews one aside, and Send has it weigh them', async () => {
+  const { told, restore } = recordTold();
+  const ids = [];
+  try {
+    const list = (await call('GET', '/lenses')).body.list;
+    assert.deepEqual(list.map((l) => [l.key, l.short, l.on]), [['critical', 'Critical', false], ['systems', 'Systems', false], ['strategic', 'Differently', false]]);
+    assert.match((await call('POST', '/agents', { intent: 'x', start: false, lenses: ['lateral'] })).body.error, /No lens named lateral/);
+    // Ticked: in its instructions at every launch; none ticked, none.
+    const [a] = (await call('POST', '/agents', { intent: 'Add a cache', start: false, lenses: ['systems', 'critical'] })).body;
+    const [b] = (await call('POST', '/agents', { intent: 'Plain', start: false })).body;
+    ids.push(a.id, b.id);
+    assert.deepEqual([a.lenses, b.lenses ?? null], [['critical', 'systems'], null]);
+    assert.match(manager.launchOptions(manager.get(a.id)).instructions, /Think this task through with these[\s\S]*Critical thinking:[\s\S]*Systems thinking:/);
+    assert.doesNotMatch(manager.launchOptions(manager.get(b.id)).instructions, /Think this task through/);
+    // Set in config: on agents you start, not on a trigger's.
+    manager.config.lenses = ['strategic'];
+    try {
+      assert.equal((await call('GET', '/lenses')).body.list.find((l) => l.key === 'strategic').on, true);
+      const [c] = (await call('POST', '/agents', { intent: 'Defaults', start: false })).body;
+      const [d] = (await call('POST', '/agents', { intent: 'None ticked', start: false, lenses: [] })).body;
+      ids.push(c.id, d.id);
+      assert.deepEqual([c.lenses, d.lenses ?? null], [['strategic'], null]);
+    } finally {
+      delete manager.config.lenses;
+    }
+    // Think: the lenses it was started with, by default, in a separate call; the agent isn't started.
+    const th = await call('POST', `/agents/${a.id}/think`, {});
+    assert.equal(th.status, 200, JSON.stringify(th.body));
+    assert.match(th.body.thinking.markdown, /^### Critical thinking\n- Safe call: Add a cache\n### Systems thinking\n[\s\S]*### What to do differently\n1\. Check the cache limit/);
+    assert.deepEqual([th.body.thinking.lenses, th.body.thinking.pending, th.body.runtime.running], [['critical', 'systems'], false, false]);
+    // Others named: only those.
+    const only = (await call('POST', `/agents/${b.id}/think`, { lenses: ['differently'] })).body.thinking;
+    assert.match(only.markdown, /^### Thinking differently\n/);
+    assert.doesNotMatch(only.markdown, /Critical thinking/);
+    // Send: the lenses and the review's suggestions, to the agent itself.
+    const sent = (await call('POST', `/agents/${a.id}/think/send`, {})).body;
+    assert.match(told.at(-1), /^Step back and look at your work so far with these:[\s\S]*A separate review of your work suggested:\n1\. Check the cache limit against real traffic\n2\. Say who else reads the table/);
+    assert.ok(sent.thinking.sentAt, 'when it was sent');
+    // Other lenses than the review's: those, without its suggestions.
+    await call('POST', `/agents/${a.id}/think/send`, { lenses: ['strategic'] });
+    assert.match(told.at(-1), /with this:\n\nThinking differently:/);
+    assert.doesNotMatch(told.at(-1), /A separate review/);
+  } finally {
+    restore();
+    for (const id of ids) await call('DELETE', `/agents/${id}`);
+  }
+});
+
+test('docs review: a Google Drive link read through the connector, the doc reviewed with its quotes checked, again with the changed doc', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  // A Google Docs link: read with only the Drive tools that read, the text as the read tool gave it.
+  const link = 'https://docs.google.com/document/d/1DocFake_abc/edit';
+  const got = await call('POST', '/doc-reviews/link', { url: link });
+  assert.equal(got.status, 200, JSON.stringify(got.body));
+  assert.equal(got.body.title, 'Drive doc 1DocFake_abc');
+  assert.match(got.body.text, /^# Checkout redesign\n\nPayments must settle within 2 seconds\./);
+  assert.equal(got.body.from, link);
+  const read = readLog(process.env.FAKE_CLAUDE_LOG).filter((l) => l.driveRead).at(-1);
+  assert.match(read.args[read.args.indexOf('--allowedTools') + 1], /^mcp__claude_ai_Google_Drive__get_file_metadata,mcp__claude_ai_Google_Drive__read_file_content$/);
+  // The PRD review's Read it takes the same links.
+  assert.match((await call('POST', '/prd-reviews/link', { url: link })).body.text, /settle within 5 seconds/);
+  assert.match((await call('POST', '/doc-reviews/link', { url: 'https://docs.google.com/document/d/missing-file-1/edit' })).body.error, /Google Drive: not found/);
+  assert.equal((await call('POST', '/doc-reviews/link', { url: link }, asAgent)).status, 403);
+  // Reviewed: the finding that quotes the doc stands, the invented one is marked, the invented contradiction dropped.
+  assert.match((await call('POST', '/doc-reviews', { text: '' })).body.error, /Paste the doc/);
+  assert.match((await call('POST', '/doc-reviews', { text: 'x', kind: 'poem' })).body.error, /No kind of doc named poem/);
+  assert.equal((await call('POST', '/doc-reviews', { text: 'x' }, asAgent)).status, 403, "starting one is the person's");
+  const r = await call('POST', '/doc-reviews', { text: got.body.text, from: got.body.from, title: got.body.title, lenses: ['systems'], audience: 'payments team' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.title, r.body.running, r.body.source.from, r.body.lenses, 'text' in r.body], ['Drive doc 1DocFake_abc', true, link, ['systems'], false]);
+  const done = await waitFor(async () => {
+    const x = (await call('GET', `/doc-reviews/${r.body.id}`)).body;
+    return x.running ? null : x;
+  }, 15000, 'the review is done');
+  const res = done.runs[0].result;
+  assert.ok(res, JSON.stringify(done.runs[0]));
+  assert.deepEqual([res.verdict, res.kind, res.counts], ['revise', 'design', { high: 1, medium: 1, low: 1, notFound: 1 }]);
+  assert.deepEqual(res.findings.map((f) => [f.severity, f.quoted, f.lens]), [['high', true, 'systems'], ['medium', null, null], ['low', false, null]]);
+  assert.deepEqual(res.contradictions.map((c) => c.what), ['Two settle times']);
+  const md = (await call('GET', `/doc-reviews/${r.body.id}/markdown`)).body.markdown;
+  assert.match(md, /^# Docs review: Drive doc 1DocFake_abc\n\nRead from https:\/\/docs\.google\.com[\s\S]*### F1 · High · Measurable and testable · Systems thinking/);
+  // Again, with the changed doc: how the findings moved.
+  const again = await call('POST', `/doc-reviews/${r.body.id}/run`, { text: '# Checkout redesign\n\nPayments settle within 2 seconds at p95 over a day.\nRefunds are out of scope.' });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  const second = await waitFor(async () => {
+    const x = (await call('GET', `/doc-reviews/${r.body.id}`)).body;
+    return x.running ? null : x;
+  }, 15000, 'the second review is done');
+  assert.equal(second.runs.length, 2);
+  assert.match(second.text, /p95 over a day/);
+  assert.equal(second.source.from, link, 'still the link it came from');
+  assert.equal(second.runs[0].result.since.fixed.length, 1, 'the finding on the old first line is gone');
+  // A failed review says why, and the list shows it.
+  const bad = (await call('POST', '/doc-reviews', { text: 'Broken #failreview', title: 'Broken' })).body;
+  const failed = await waitFor(async () => {
+    const x = (await call('GET', `/doc-reviews/${bad.id}`)).body;
+    return x.running ? null : x;
+  }, 15000, 'the failed review is done');
+  assert.match(failed.runs[0].error, /one-shot call failed/);
+  const list = (await call('GET', '/doc-reviews')).body;
+  assert.deepEqual(list.reviews.map((x) => x.title).slice(0, 2), ['Broken', 'Drive doc 1DocFake_abc']);
+  assert.equal(list.lenses.systems, 'Systems thinking');
+  for (const id of [bad.id, r.body.id]) assert.equal((await call('DELETE', `/doc-reviews/${id}`)).status, 200);
+  assert.equal((await call('GET', `/doc-reviews/${bad.id}`)).status, 404);
+});
