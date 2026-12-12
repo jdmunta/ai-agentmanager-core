@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.127.0 (2026-12-12)
+
+- **Skills from photos and videos.** Turn photos and screen recordings into reusable skills: frames are taken from videos with ffmpeg (HEIC photos are converted too), and a read-only Claude Code drafts a skill from them, keeping real frames as reference files. From the draft you can edit it, read the pictures again, put it away, add it as a skill, give it to a running agent, or start a new agent with it. Use "From photos or a video" in Skills or `agentmgr skills learn <files...>` with `drafts`, `draft`, `keep`, `give`, `drop` and `relearn`; agents can create drafts, but only a person can edit, add, give or delete them.
+
 ## 1.126.1 (2026-12-12)
 
 - **Secrets masked in logs.** The daemon's and hub's console output and both audit logs now hide credentials in URLs, Bearer/Basic/token headers, secret query parameters and key=value pairs, secret fields in JSON, known key formats, and any vault value once it has been set or read. The rest of each line is kept as before.
