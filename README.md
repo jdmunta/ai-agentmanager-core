@@ -2773,7 +2773,7 @@ In config.json: `"news": { "enabled": true, "sources": ["claude-platform", "clau
 
 ## Configuration
 
-State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shared clones, `workspaces/` for worktrees). The state file as it was at each of the last three starts is kept as `state.json.bak`, `.bak.1` and `.bak.2`, and `daemon.log` is kept to about 10 MB (the part before is `daemon.log.1`). Set `AGENTMGR_HOME` or `AGENTMGR_PORT` to change the location or port. Optional `~/.agentmanager/config.json`:
+State lives in `~/.agentmanager/` (`state.json`, `daemon.log`, `repos/` for shared clones, `workspaces/` for worktrees). The state file as it was at each of the last three starts is kept as `state.json.bak`, `.bak.1` and `.bak.2`, and `daemon.log` is kept to about 10 MB (the part before is `daemon.log.1`). An API call that fails with the app's own error is logged there with its method, path (never the query) and stack, and everything written to the log is redacted first: tokens in URLs, `Authorization` headers, query strings and JSON fields, GitHub, Slack, npm, Anthropic, OpenAI and other API keys, and the values of the secrets you keep in Agent Manager, each replaced by `[redacted]` with the rest of the line kept. The hub's log and both audit logs are redacted the same way. Set `AGENTMGR_HOME` or `AGENTMGR_PORT` to change the location or port. Optional `~/.agentmanager/config.json`:
 
 ```json
 {
