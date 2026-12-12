@@ -44,6 +44,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Reverse engineer.** Name a target (an app's folder, a binary, a website) and what you want to understand, in the **Reverse** tab beside an agent's session: the agent investigates with [REA](https://github.com/morluto/rea)'s tools and keeps a report with animated diagrams of how it works, the evidence, what could not be determined, and a plan to build your own version.
 - **Security audit.** **🛡 Security audit** in an agent's detail (or the **Security** tab of the split, or `agentmgr audit`) has the agent audit the code in its session: it maps where untrusted input comes in, follows it through the code, runs the project's own dependency audit, and checks every finding a second time before listing it. The report beside the session has the attack surface as an animated diagram, findings by severity with evidence and a fix, what was checked and found sound, and what was not covered. It changes no code until you press **Fix findings**. It finds what a careful reader finds; it does not replace a penetration test.
 - **Skills.** **Skills…** in the menu (or `agentmgr skills`) lists the Agent Skills Claude Code has here, yours and each project's, with which agents used them. Add more from a git repository (`anthropics/skills`, or any https address): you see what it offers first, with each skill's scripts flagged, then pick. A skill added here remembers its repository and commit, so **Check** says when a newer version is there and **Update** brings it; one you edited says so.
+- **Skills from photos and videos.** Show how something is done instead of writing it down: screenshots of each step, a photo of a whiteboard or a device, or a screen recording, with a line on what they show. An agent looks at them and drafts the skill. You read it, then keep it (yours or a project's), give it to an agent that is working, or start a new agent with it. [More](#skills-from-photos-and-videos).
 - **Board.** **Board** in the top bar (or `B`, `#board`): every agent as a card in the column for where its work stands: starting, working, needs you, waiting, in review, done, closed. Cards move by themselves; drag one onto **Closed** to close its session, or from Closed onto **Waiting** to resume it.
 - **Lanes.** Every agent gets a range of ports and a name ending no other agent has, in its environment and its instructions, so dev servers and test databases of agents working side by side don't collide. **OS** shows what each open session listens on (`agentmgr lanes`).
 - **Ops.** **Ops** in the top bar (or `agentmgr ops`) keeps the product up by itself: your deployed app's URLs every 5 minutes, CI on the default branch, Dependabot alerts, dependencies behind, stale pull requests, Jira issues for you and reviews waiting on you. New findings go to your alerts, serious ones to Today, and **Fix** hands one to an agent. See [Ops](#ops-keeping-the-product-up).
@@ -251,6 +252,7 @@ agentmgr decisions [project] [--md]           # the decision log; --add "<questi
 agentmgr debt <project> --scan                # the tech debt radar: files that change often and are hard to read
 agentmgr audit <agent> --start                # security audit in its session (a scope in words, --fix "1 and 3"; no arguments: the report)
 agentmgr skills                               # Claude Code's skills here (look <repo>, add <repo> <names...>, check|update|rm <id>)
+agentmgr skills learn shot1.png demo.mov --note "what they show"   # a skill drafted from photos and a video (drafts, draft|keep|drop <id>, give <id> <agent>)
 agentmgr lanes                                # every agent's own ports and name ending (--off, --port off, --base, --size)
 agentmgr rounds [agent]                       # review rounds before a pull request: the settings, or an agent's rounds (--start, --again, --open, --stop)
 agentmgr screen                               # this computer's screen in the page, from the phone too: on or off (--on, --off), who is viewing
@@ -794,6 +796,34 @@ Each answer is **Holds**, **No**, **Not applicable** or **Not checked**. A "hold
 - **Ask it to fix these.** One tap sends the agent just the answers that say No and the ones the facts contradict, asking it to fix them and answer again (`agentmgr self-review <agent> --send`). Only you can send it.
 - **What it feeds.** Read first counts a No, and more so a "holds" the facts contradict. An agent started before 1.73 was never asked for a self-review, so a missing one is not counted against it; one started before 1.74 was not asked about Conventions.
 - **Off:** `"selfReview": false` in config.json.
+
+## Skills from photos and videos
+
+Much of what a team knows is easier to show than to write: the steps in an admin console, how a device is set up, a diagram on a whiteboard. Show it, and an agent writes it up as a skill that every agent after it can follow.
+
+- **What you give.** In **Skills…**, open **From photos or a video**: photos and screenshots (PNG, JPEG, GIF, WebP, and an iPhone's HEIC), or a screen recording (MOV, MP4, WebM and more), up to 20 files and 1 GB in all. On a phone this opens the camera roll or the camera. Add a line on what they show, the task and anything that isn't on screen, and pick whether it is for you or for a project. From the CLI: `agentmgr skills learn step1.png step2.png demo.mov --note "How we rotate the API key" [--name rotate-api-key] [--to project:<shortcut>]`.
+- **How it is read.** Frames are taken evenly through each video with `ffmpeg` (at most 30 pictures in all). Without `ffmpeg`, photos still work and a video says it needs it (`brew install ffmpeg` on a Mac). A Claude Code session that can only read, and only the folder of those pictures, opens them in order and writes the skill:
+  - a name, and when to use it;
+  - the steps, with what was clicked, typed or run;
+  - how to know it worked, and what goes wrong.
+
+  It writes only what the pictures show or you said, marks a gap between two pictures as "not shown", and puts a placeholder where a password, key or personal detail was on screen. It may keep up to 6 pictures beside the skill as reference (`reference/<picture>`), for an agent to compare against.
+- **The draft.** Each draft shows its pictures, with the reference ones marked, and the skill as it would be written. You can:
+  - **Edit** the name, when to use it or the steps;
+  - **Read again** for a new draft;
+  - **Put away**, which deletes its pictures.
+
+  Text that looks like a key keeps it from being added until you edit it out. Pictures kept as reference are kept as they are, so look at them before you add the skill to a shared repository.
+- **Keep it.** **Add skill** writes `.claude/skills/<name>/SKILL.md`, with its reference pictures, to your own skills or a project's. It goes through the [skill policy](#skill-policy-history-and-pull-requests): a pull request where projects ask for one, and recorded in History. Every agent gets it from then on.
+- **Use it now.** **Give to agent** copies it for one agent that is working, and tells the agent at once where the skill is. Nobody else gets it. **New agent with it** opens New agents with the skill filled in under **Skills and MCP servers**. From the CLI: `agentmgr skills give <draft> <agent>`, or `agentmgr add "<task>" --skill <folder>` with the folder `agentmgr skills draft <id>` prints.
+- **Who decides.** An agent may draft a skill from pictures (`POST /api/skills/drafts`), but only you can edit, keep, give or put one away. Drafts are kept in `~/.agentmanager/skill-drafts/`, the last 50.
+- **API:**
+  - `POST /api/skills/drafts/upload?name=` (the raw file);
+  - `POST /api/skills/drafts` (`files`, `note`, `name`, `place`);
+  - `GET /api/skills/drafts[/:id]`;
+  - `PATCH /api/skills/drafts/:id`;
+  - `POST /api/skills/drafts/:id/add|give|again`;
+  - `DELETE /api/skills/drafts/:id`.
 
 ## Skills kept up
 

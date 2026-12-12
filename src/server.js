@@ -111,6 +111,7 @@ import { leanSettings, leanStats, leanSweep } from './lean.js';
 import { laneOf, laneSettings, listeners, previewPorts, processes } from './lanes.js';
 import { LocalModels } from './localmodels.js';
 import { Skills } from './skills.js';
+import { SkillDrafts } from './skillmedia.js';
 import { Milestones } from './milestones.js';
 import { Decisions } from './decisions.js';
 import { Debt } from './debt.js';
@@ -667,6 +668,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     openPr: async ({ dir, branch, base, title, body }) => git.run(ghBin(), ['pr', 'create', '--head', branch, '--base', base, '--title', title, '--body', body], { cwd: dir, timeout: 120_000 }),
     projects: () => manager.listProjects().filter((p) => p.dir).map((p) => ({ key: p.shortcut ?? p.key, name: p.name ?? p.shortcut, dir: p.dir })),
     sessions: () => manager.store.list().filter((a) => engineOf(a).id === 'claude' && a.workdir && a.sessionId).map((a) => ({ id: a.id, name: a.name, file: engineOf(a).sessionFile(a.workdir, a.sessionId) })),
+  });
+  // Skills from what you show: photos and screen recordings drafted into a skill by a read-only Claude Code (skillmedia.js).
+  const skillDrafts = new SkillDrafts({
+    store,
+    skills,
+    // Read-only, in the draft's folder: it opens the pictures there and nothing else.
+    look: (prompt, dir) => manager.oneShot(null, prompt, { ...manager.writerFor({ engine: 'claude' }), repoRead: true, cwd: dir, timeoutMs: 900_000 }),
+    give: (agent, dir) => manager.addExtras(agent, { skills: [dir] }),
+    onChange: (id) => broadcast({ t: 'skilldrafts', id }),
+    log: (m) => console.log(`[agentmgr] ${m}`),
   });
   // Runbooks for the support team, from a release ticket, an epic, or the code changes of a time frame (runbooks.js).
   const runbooks = new Runbooks({
@@ -2364,6 +2375,33 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     await skills.checkAll();
     return pushDrift();
   }));
+  // Skills from photos and videos: anyone may draft one; adding it, giving it to an agent or putting it away is the person's.
+  api.post(
+    '/skills/drafts/upload',
+    express.raw({ type: () => true, limit: '500mb' }),
+    wrap((req) => {
+      if (!Buffer.isBuffer(req.body) || !req.body.length) throw fail(400, 'Empty file');
+      return manager.stageUpload(req.query.name, req.body);
+    }),
+  );
+  api.get('/skills/drafts', wrap(() => skillDrafts.list()));
+  api.post('/skills/drafts', wrap(async (req) => skillDrafts.create({ ...(req.body ?? {}), by: req.headers['x-agentmgr-agent'] ? { agent: String(req.headers['x-agentmgr-agent']) } : { person: (await me) || null, from: viewer(req) } })));
+  api.get('/skills/drafts/:id', wrap((req) => skillDrafts.one(req.params.id)));
+  api.get('/skills/drafts/:id/frame/:file', (req, res) => {
+    try {
+      res.type(req.params.file.endsWith('.png') ? 'image/png' : req.params.file.endsWith('.gif') ? 'image/gif' : req.params.file.endsWith('.webp') ? 'image/webp' : 'image/jpeg').sendFile(skillDrafts.frame(req.params.id, req.params.file));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
+  });
+  api.post('/skills/drafts/:id/again', wrap((req) => skillDrafts.again(req.params.id)));
+  api.patch('/skills/drafts/:id', wrap(async (req) => (await skillBy(req, 'Changing a skill draft'), skillDrafts.edit(req.params.id, req.body ?? {}))));
+  api.post('/skills/drafts/:id/add', wrap(andDrift(async (req) => skillDrafts.add(req.params.id, { place: req.body?.place, replace: req.body?.replace === true, references: req.body?.references !== false, by: await skillBy(req, 'Adding a skill') }))));
+  api.post('/skills/drafts/:id/give', wrap(async (req) => {
+    yourAttach(req);
+    return skillDrafts.give(req.params.id, String(req.body?.agent ?? ''));
+  }));
+  api.delete('/skills/drafts/:id', wrap(async (req) => (await skillBy(req, 'Putting a skill draft away'), skillDrafts.dismiss(req.params.id))));
   // An agent's proposed skill: add it (to its project, or yours) or put it off. The person's call.
   const proposalOf = (req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Adding a skill is for the person, not an agent');

@@ -2872,3 +2872,19 @@ body.held .toast { bottom: 76px; }
 .prd-item.prr-pass { border-left-color: var(--green); }
 .prd-item.prr-fail { border-left-color: var(--red); }
 .prd-item.prr-unverified, .prd-item.prr-waiting, .prd-item.prr-na { border-left-color: var(--yellow); }
+/* Skills from photos and videos (skills.js, src/skillmedia.js) */
+.skills-learn { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
+.skills-learn summary { cursor: pointer; }
+.skills-learn form { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0; }
+.skills-learn .skills-add-actions { flex-wrap: wrap; }
+.skills-learn .skills-add-actions input { flex: 1; min-width: 140px; }
+.skills-drafts { margin: 8px 0 0; }
+.skills-frames { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 8px; margin: 0 0 8px; }
+.skills-frames a { flex: 0 0 auto; border: 2px solid transparent; border-radius: 6px; }
+.skills-frames a.is-ref { border-color: var(--accent, var(--green)); }
+.skills-frames img { display: block; height: 96px; width: auto; border-radius: 4px; }
+.skills-draft-md { border-top: 1px solid var(--border); padding: 8px 0 0; }
+.skills-use { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding: 10px 0 0; margin: 10px 0 0; }
+.skills-use .skills-add-actions { flex-wrap: wrap; }
+.skills-draft-edit { display: flex; flex-direction: column; gap: 8px; }
+.skills-draft-edit textarea { font-family: var(--mono, monospace); font-size: 12px; }

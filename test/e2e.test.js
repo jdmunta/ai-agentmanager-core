@@ -8496,3 +8496,72 @@ test('production readiness: your list, a project checked by the app and a read-o
   await call('PUT', '/readiness/template', { reset: true });
   assert.equal(fs.existsSync(path.join(home, 'readiness.md')), false);
 });
+
+test('skills from photos and a video: a read-only agent drafts it from the pictures, you edit and keep it with a reference picture, give it to a working agent, put it away', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const send = async (name, body) => {
+    const r = await fetch(`${base}/api/skills/drafts/upload?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body });
+    assert.equal(r.status, 200);
+    return (await r.json()).path;
+  };
+  const files = [await send('step one.png', png), await send('step two.png', png)];
+  // A screen recording, when ffmpeg is here to make one (and to take frames from it).
+  let video = false;
+  try {
+    const v = path.join(home, 'how.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=10', '-pix_fmt', 'yuv420p', v]);
+    files.push(await send('how.mp4', fs.readFileSync(v)));
+    video = true;
+  } catch {}
+  assert.match((await call('POST', '/skills/drafts', { files: [path.join(home, 'notes.txt')] })).body.error, /Not a photo or a video/);
+  const d0 = (await call('POST', '/skills/drafts', { files, note: 'How we file a bug', place: 'personal' })).body;
+  assert.equal(d0.status, 'reading', JSON.stringify(d0));
+  const d = await waitFor(async () => {
+    const x = (await call('GET', `/skills/drafts/${d0.id}`)).body;
+    return x.status === 'reading' ? null : x;
+  }, 30000, 'the draft is read');
+  assert.equal(d.status, 'ready', d.error);
+  assert.equal(d.skill.folder, 'fake-from-pictures');
+  assert.deepEqual(d.frames.slice(0, 2), ['01-step_one.png', '02-step_two.png']);
+  if (video) {
+    const shots = d.frames.filter((f) => /^03-how-00m0\d\.\ds\.jpg$/.test(f));
+    assert.ok(shots.length >= 2, d.frames.join(', '));
+    for (const f of d.frames) assert.ok(fs.existsSync(path.join(home, 'skill-drafts', d0.id, 'frames', f)), `${f} is there`);
+  }
+  // Read-only, in the folder of the pictures, and only real pictures kept as reference.
+  const ask = readLog(process.env.FAKE_CLAUDE_LOG).filter((l) => l.skillMedia).at(-1);
+  assert.equal(fs.realpathSync(ask.cwd), fs.realpathSync(path.join(home, 'skill-drafts', d0.id, 'frames')));
+  assert.deepEqual(d.skill.references.map((r) => r.file), ['01-step_one.png']);
+  assert.match(d.skill.body, /Look at 02-step_two\.png/);
+  const pic = await fetch(`${base}/api/skills/drafts/${d0.id}/frame/01-step_one.png`, { headers: { 'x-agentmgr': '1' } });
+  assert.deepEqual([pic.status, pic.headers.get('content-type')], [200, 'image/png']);
+  assert.equal((await fetch(`${base}/api/skills/drafts/${d0.id}/frame/..%2Fmedia%2F01-step_one.png`, { headers: { 'x-agentmgr': '1' } })).status, 404);
+  // Yours to change and keep, not an agent's.
+  assert.equal((await call('PATCH', `/skills/drafts/${d0.id}`, { description: 'x' }, asAgent)).status, 403);
+  assert.equal((await call('PATCH', `/skills/drafts/${d0.id}`, { folder: 'file-a-bug', description: 'When a bug is to be filed' })).body.skill.folder, 'file-a-bug');
+  assert.equal((await call('POST', `/skills/drafts/${d0.id}/add`, { place: 'personal' }, asAgent)).status, 403);
+  const kept = await call('POST', `/skills/drafts/${d0.id}/add`, { place: 'personal' });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  const skillDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'skills', 'file-a-bug');
+  assert.match(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /^---\nname: file-a-bug\ndescription: "When a bug is to be filed"\n---\n\n# Fake from pictures/);
+  assert.ok(fs.existsSync(path.join(skillDir, 'reference', '01-step_one.png')));
+  assert.ok((await call('GET', '/skills/history?limit=5')).body.some((e) => e.id === 'personal/file-a-bug' && e.action === 'added'));
+  // Given to an agent that is working: it has the skill, and is told.
+  const dir = path.join(home, 'skillmedia-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const [a] = (await call('POST', '/agents', { intent: 'File the login bug', dir })).body;
+  await waitFor(async () => (await agentNow(a.id)).status === 'running', 15000, 'running');
+  assert.equal((await call('POST', `/skills/drafts/${d0.id}/give`, { agent: a.id }, asAgent)).status, 403);
+  const given = await call('POST', `/skills/drafts/${d0.id}/give`, { agent: a.id });
+  assert.equal(given.status, 200, JSON.stringify(given.body));
+  assert.equal(given.body.told, true);
+  assert.deepEqual(given.body.attached.skills.map((s) => s.name), ['file-a-bug']);
+  // Put away, with its pictures.
+  assert.equal((await call('DELETE', `/skills/drafts/${d0.id}`, undefined, asAgent)).status, 403);
+  assert.equal((await call('DELETE', `/skills/drafts/${d0.id}`)).status, 200);
+  assert.equal(fs.existsSync(path.join(home, 'skill-drafts', d0.id)), false);
+  assert.equal((await call('GET', '/skills/drafts')).body.some((x) => x.id === d0.id), false);
+  await call('DELETE', '/skills?id=personal%2Ffile-a-bug');
+  await call('DELETE', `/agents/${a.id}`);
+});

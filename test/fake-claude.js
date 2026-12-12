@@ -255,6 +255,17 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
         questions: ['Who owns the alert?'],
       });
     }
+    if (input.startsWith('You are writing an Agent Skill (a SKILL.md')) {
+      // A skill from photos and videos: read-only tools in the draft's folder, where the pictures are.
+      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, skillMedia: true }) + '\n');
+      if (args[args.indexOf('--tools') + 1] !== 'Read,Grep,Glob' || args.includes('--allowedTools')) return process.stdout.write('ERROR: wrong tools', () => process.exit(0));
+      const files = [...input.matchAll(/^- (\S+\.(?:jpg|png|gif|webp)): /gm)].map((m) => m[1]).filter((f) => fs.existsSync(f));
+      if (!files.length) return process.stdout.write('Name: none', () => process.exit(0));
+      return process.stdout.write(
+        [`Name: Fake from pictures`, 'When to use: When a test shows pictures of a task', `Reference: ${files[0]} — the first screen`, 'Reference: not-a-frame.jpg — made up', '', '# Fake from pictures', '', 'Repeats what the pictures show.', '', '## Steps', ...files.map((f, i) => `${i + 1}. Look at ${f}`), '', '## Check', 'It worked.', '', '## Watch out', 'Nothing.'].join('\n'),
+        () => process.exit(0),
+      );
+    }
     if (input.startsWith('You are checking whether') && input.includes('ready for production')) {
       // Production readiness: read-only tools in the repository. The first item met with the first
       // line of README.md as evidence, the second met with a line that isn't there, the rest not met.

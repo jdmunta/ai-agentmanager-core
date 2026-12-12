@@ -13715,3 +13715,86 @@ test('redaction: tokens in URLs, headers, query strings, JSON and known vault va
   const line = failureLine({ method: 'POST', baseUrl: '/api', path: '/readiness/web/run', headers: { 'x-agentmgr-agent': 'a1' } }, new Error('EISDIR: illegal operation'), 500);
   assert.match(line, /^\[agentmgr\] POST \/api\/readiness\/web\/run failed \(500\) for agent a1: Error: EISDIR: illegal operation\n\s+at /);
 });
+
+test('skills from photos and videos: frames through a video, the prompt, the answer parsed with only real pictures as reference, a draft read, edited and added', async () => {
+  const { frameTimes, frameBudget, mediaKind, mediaPrompt, parseDraft, SkillDrafts, stamp } = await import('../src/skillmedia.js');
+  assert.deepEqual([stamp(0), stamp(3.45), stamp(3.95), stamp(75.25)], ['00m00.0s', '00m03.4s', '00m03.9s', '01m15.2s'], 'two frames in a second named apart');
+  const { Skills } = await import('../src/skills.js');
+  assert.deepEqual(frameTimes(10, 4), [1.25, 3.75, 6.25, 8.75]);
+  assert.deepEqual(frameTimes(1, 10), [0.25, 0.75], 'no closer than half a second');
+  assert.deepEqual(frameTimes(NaN, 5), [0]);
+  assert.equal(frameBudget(4, 2), 13);
+  assert.equal(frameBudget(40, 1), 2, 'a video always gets a couple');
+  assert.equal(frameBudget(3, 0), 0);
+  assert.deepEqual(['a.PNG', 'b.heic', 'c.mov', 'd.txt'].map(mediaKind), ['image', 'image', 'video', null]);
+  const prompt = mediaPrompt({ frames: [{ file: '01-a.png', what: 'photo a.png' }, { file: '02-v-00m03.0s.jpg', what: 'v.mov at 00:03' }], note: 'Filing a bug', name: null, project: 'web' });
+  assert.match(prompt, /^You are writing an Agent Skill \(a SKILL\.md/);
+  assert.match(prompt, /- 01-a\.png: photo a\.png\n- 02-v-00m03\.0s\.jpg: v\.mov at 00:03/);
+  assert.match(prompt, /Filing a bug[\s\S]*project: web[\s\S]*Never copy a password/);
+  const answer = ['Name: File a bug', 'When to use: When a bug is to be filed', 'Reference: 01-a.png — the form', 'Reference: `02-v-00m03.0s.jpg`', 'Reference: ../../etc/passwd — no', 'Reference: made-up.png — no', '', '# File a bug', '', '## Steps', '1. Open the form'].join('\n');
+  const p = parseDraft(answer, ['01-a.png', '02-v-00m03.0s.jpg']);
+  assert.equal(p.folder, 'file-a-bug');
+  assert.equal(p.description, 'When a bug is to be filed');
+  assert.deepEqual(p.references.map((r) => r.file), ['01-a.png', '02-v-00m03.0s.jpg'], 'only pictures that are there');
+  assert.doesNotMatch(p.body, /Reference:/);
+  assert.match(p.body, /^# File a bug/);
+  assert.equal(parseDraft('Name: none', []), null);
+  assert.equal(parseDraft('```markdown\n' + answer + '\n```', ['01-a.png']).folder, 'file-a-bug', 'a fenced answer is read too');
+
+  // A draft: the photo looked at in its own folder, the skill written with its reference, added to your skills.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amgr-skillmedia-'));
+  const store = { data: {}, save() {} };
+  const personal = path.join(root, 'personal');
+  const skills = new Skills({ store, personal: () => personal, cache: path.join(root, 'cache') });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  fs.writeFileSync(path.join(root, 'shot.png'), png);
+  fs.writeFileSync(path.join(root, 'clip.mov'), 'not really a video');
+  const asked = [];
+  const changes = [];
+  const drafts = new SkillDrafts({
+    store,
+    skills,
+    dir: path.join(root, 'drafts'),
+    ffprobe: '/nonexistent/ffprobe',
+    look: async (prompt, dir) => (asked.push({ prompt, dir, there: fs.readdirSync(dir) }), 'Name: Read the screen\nWhen to use: When the screen is to be read\nReference: 01-shot.png — it\n\n# Read the screen\n\n## Steps\n1. Look. Token ghp_' + 'a'.repeat(36)),
+    give: async (agent, dir) => ({ agent, dir, told: true }),
+    onChange: (id) => changes.push(id),
+  });
+  assert.throws(() => drafts.create({ files: [path.join(root, 'notes.txt')] }), /Not a photo or a video/);
+  assert.throws(() => drafts.create({ files: [path.join(root, 'gone.png')] }), /No such file/);
+  assert.throws(() => drafts.create({}), /at least one/);
+  const d0 = drafts.create({ files: [path.join(root, 'shot.png')], note: 'Reading it' });
+  assert.equal(d0.status, 'reading');
+  await new Promise((r) => setTimeout(r, 50));
+  let d = drafts.one(d0.id);
+  assert.equal(d.status, 'ready', d.error);
+  assert.deepEqual(d.frames, ['01-shot.png']);
+  assert.equal(asked[0].dir, path.join(root, 'drafts', d0.id, 'frames'), 'it looked in the folder of the pictures');
+  assert.deepEqual(asked[0].there, ['01-shot.png'], 'only the pictures are there');
+  assert.match(asked[0].prompt, /\n- 01-shot\.png: photo shot\.png\n/);
+  assert.deepEqual(d.secrets.length > 0, true, 'a key in the text is flagged');
+  assert.ok(fs.existsSync(path.join(d.folder, 'SKILL.md')) && fs.existsSync(path.join(d.folder, 'reference', '01-shot.png')), 'a folder of its own, for an agent');
+  assert.throws(() => drafts.frame(d0.id, '../media/01-shot.png'), /No such picture/);
+  await assert.rejects(drafts.add(d0.id, { place: 'personal' }), /looks like/);
+  d = drafts.edit(d0.id, { body: '# Read the screen\n\n## Steps\n1. Look at reference/01-shot.png.' });
+  assert.deepEqual(d.secrets, []);
+  const added = await drafts.add(d0.id, { place: 'personal' });
+  assert.equal(added.id, 'personal/read-the-screen');
+  assert.match(fs.readFileSync(path.join(personal, 'read-the-screen', 'SKILL.md'), 'utf8'), /^---\nname: read-the-screen\ndescription: "When the screen is to be read"\n---\n\n# Read the screen/);
+  assert.ok(fs.existsSync(path.join(personal, 'read-the-screen', 'reference', '01-shot.png')), 'its reference picture with it');
+  assert.equal(drafts.one(d0.id).status, 'added');
+  const given = await drafts.give(d0.id, 'agent-1');
+  assert.deepEqual([given.agent, given.dir], ['agent-1', d.folder]);
+  // A video without ffmpeg: said plainly, photos still work.
+  const v = drafts.create({ files: [path.join(root, 'clip.mov')] });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.match(drafts.one(v.id).error, /ffmpeg, which is not on this computer/);
+  drafts.dismiss(v.id);
+  assert.equal(fs.existsSync(path.join(root, 'drafts', v.id)), false);
+  assert.deepEqual(drafts.list().map((x) => x.id), [d0.id]);
+  assert.ok(changes.includes(d0.id));
+  // One being read when the app stopped is not being read after.
+  store.data.skillDrafts[0].status = 'reading';
+  const again = new SkillDrafts({ store, skills, dir: path.join(root, 'drafts'), look: async () => '' });
+  assert.equal(again.one(d0.id).status, 'failed');
+});
