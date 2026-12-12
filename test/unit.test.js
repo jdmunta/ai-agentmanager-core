@@ -13495,3 +13495,24 @@ test('google drive: the file id in a link, and the text from the read tool, not 
   assert.throws(() => driveReadFrom(ev({ type: 'result', result: 'ERROR: no access' })), /Google Drive: no access/);
   assert.throws(() => driveReadFrom(ev({ type: 'result', result: '' })), /returned no text/);
 });
+
+test('docs review: one run at a time, not deleted while it runs, and a run cut off by a restart says so', async () => {
+  const { DocReviews } = await import('../src/docreview.js');
+  let release;
+  const store = { data: {}, save() {} };
+  const reviews = new DocReviews({ manager: {}, store, review: () => new Promise((r) => (release = r)) });
+  const r = reviews.start({ text: '# Plan\n\nShip it on Monday.' });
+  assert.deepEqual([r.title, r.running], ['Plan', true]);
+  assert.throws(() => reviews.start({ id: r.id }), /being reviewed now/);
+  assert.throws(() => reviews.remove(r.id), /being reviewed now/);
+  release(JSON.stringify({ verdict: 'ready', findings: [{ severity: 'low', quote: 'Ship it on Monday', issue: 'Which Monday?' }] }));
+  await reviews.done;
+  const done = reviews.get(r.id);
+  assert.deepEqual([done.running, done.runs[0].result.verdict, done.runs[0].result.findings[0].quoted], [false, 'ready', true]);
+  // Started again and the app stopped before it was done: said when it comes back.
+  reviews.start({ id: r.id, text: '# Plan\n\nShip it on the 14th.' });
+  assert.equal(reviews.get(r.id).title, 'Plan', 'it keeps its name');
+  const after = new DocReviews({ manager: {}, store, review: () => new Promise(() => {}) });
+  assert.match(after.get(r.id).runs[0].error, /Stopped when the app restarted/);
+  assert.equal(after.get(r.id).running, false);
+});

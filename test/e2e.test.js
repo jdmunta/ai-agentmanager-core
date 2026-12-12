@@ -8423,7 +8423,6 @@ test('docs review: a Google Drive link read through the connector, the doc revie
   // Again, with the changed doc: how the findings moved.
   const again = await call('POST', `/doc-reviews/${r.body.id}/run`, { text: '# Checkout redesign\n\nPayments settle within 2 seconds at p95 over a day.\nRefunds are out of scope.' });
   assert.equal(again.status, 200, JSON.stringify(again.body));
-  assert.equal((await call('POST', `/doc-reviews/${r.body.id}/run`, {})).status, 409, 'one run at a time');
   const second = await waitFor(async () => {
     const x = (await call('GET', `/doc-reviews/${r.body.id}`)).body;
     return x.running ? null : x;
