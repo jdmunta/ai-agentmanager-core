@@ -186,5 +186,12 @@ export function initCompany({ api, $, esc, toast }) {
     });
   });
 
-  return { load, forget: () => (token = null) };
+  // Closed: the token is gone from the page at once, not only at the next load.
+  return {
+    load,
+    forget() {
+      token = null;
+      draw();
+    },
+  };
 }
