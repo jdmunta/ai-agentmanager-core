@@ -1243,8 +1243,8 @@ input.inline { display: inline-block; width: 80px; padding: 1px 4px; }
 .burger { font-size: 15px; line-height: 1; opacity: 0.8; }
 .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; min-width: 240px; padding: 6px; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; }
 .menu[hidden] { display: none; }
-.menu > button { text-align: left; background: none; border: none; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: inherit; font: inherit; }
-.menu > button:hover, .menu > button:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.menu > button, .menu > a { text-align: left; text-decoration: none; background: none; border: none; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: inherit; font: inherit; }
+.menu > button:hover, .menu > button:focus-visible, .menu > a:hover, .menu > a:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .menu-me { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
 .settings-dialog .hint { margin: 0; }
@@ -2888,3 +2888,40 @@ body.held .toast { bottom: 76px; }
 .skills-use .skills-add-actions { flex-wrap: wrap; }
 .skills-draft-edit { display: flex; flex-direction: column; gap: 8px; }
 .skills-draft-edit textarea { font-family: var(--mono, monospace); font-size: 12px; }
+/* For a company, in Settings (company.js) */
+.company-part { border-top: 1px solid var(--border); padding: 8px 0; }
+.company-part:first-child { border-top: 0; }
+.company-part h4 { margin: 0 0 4px; }
+.company-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 12px; }
+.company-grid label { display: flex; flex-direction: column; gap: 2px; margin: 0; min-width: 0; }
+.company-grid input, .company-grid select, .company-grid textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.company-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; }
+.company-hooks { list-style: none; padding: 0; margin: 4px 0 8px; }
+.company-hooks li { padding: 6px 0; border-bottom: 1px dashed var(--border); overflow-wrap: anywhere; }
+.company-token code, .company-part code { overflow-wrap: anywhere; }
+.company-part .ok { color: var(--green); }
+.company-part .warn { color: var(--yellow); }
+/* The bugs dashboard, in the Jira window (bugboard.js) */
+.bb-scroll { border: 0; }
+.bb-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 0 0 12px; }
+.bb-tile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+.bb-tile b { font-size: 22px; }
+.bb-tile span { color: var(--muted, inherit); font-size: 12px; }
+.bb-tile.ok b { color: var(--green); }
+.bb-tile.warn b { color: var(--yellow); }
+.bb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 18px; margin: 0 0 12px; }
+.bb-part h4 { margin: 0 0 4px; }
+.bb-row { display: grid; grid-template-columns: minmax(0, 7em) 1fr auto; gap: 6px; align-items: center; font-size: 13px; }
+.bb-k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-n { font-variant-numeric: tabular-nums; }
+.bb-bar { display: block; height: 8px; background: color-mix(in srgb, var(--border) 60%, transparent); border-radius: 4px; overflow: hidden; }
+.bb-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.bb-pair { display: flex; flex-direction: column; gap: 2px; }
+.bb-created > span, .bb-key.bb-created { background: var(--yellow); }
+.bb-resolved > span, .bb-key.bb-resolved { background: var(--green); }
+.bb-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.bb-bugs { display: flex; flex-direction: column; }
+.bb-bug { padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.bb-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.bb-scope { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; }
+.bb-scope label { display: flex; flex-direction: column; gap: 2px; margin: 0; }

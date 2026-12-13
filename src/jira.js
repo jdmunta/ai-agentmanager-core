@@ -295,10 +295,40 @@ function detailOf(i, site) {
     links,
     description: descriptionText(f.description).trim().slice(0, 3000),
     comments,
+    // For the bugs dashboard (bugboard.js): who has it, when it came and went, and where it stands.
+    assignee: typeof f.assignee?.displayName === 'string' ? f.assignee.displayName.slice(0, 80) : null,
+    category: typeof f.status?.statusCategory?.key === 'string' ? f.status.statusCategory.key : null,
+    created: typeof f.created === 'string' ? f.created : null,
+    updated: typeof f.updated === 'string' ? f.updated : null,
+    resolved: typeof f.resolutiondate === 'string' ? f.resolutiondate : null,
   };
 }
 
-const DETAIL_FIELDS = ['summary', 'status', 'issuetype', 'priority', 'resolution', 'labels', 'components', 'fixVersions', 'parent', 'subtasks', 'issuelinks', 'description', 'comment'];
+const DETAIL_FIELDS = ['summary', 'status', 'issuetype', 'priority', 'resolution', 'labels', 'components', 'fixVersions', 'parent', 'subtasks', 'issuelinks', 'description', 'comment', 'assignee', 'created', 'updated', 'resolutiondate'];
+
+/**
+ * A change on your Jira site (Cloud's v3 API): { status, body }. Used to make a saved filter and a
+ * dashboard (bugboard.js), on the person's click. The token goes only to the site in Settings.
+ */
+export async function jiraWrite(method, apiPath, body, { jira = loadJira(), fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
+  if (!jira.site || !jira.token) throw Object.assign(new Error('Jira is not set up: add your site and API token in Settings → Jira'), { status: 400 });
+  if (!/^\/rest\/api\/3\/[\w/.-]+$/.test(apiPath)) throw Object.assign(new Error(`Not a Jira API path: ${apiPath}`), { status: 400 });
+  let res;
+  try {
+    res = await follow(fetchImpl, `${jira.site}${apiPath}`, { method, headers: { accept: 'application/json', 'content-type': 'application/json', authorization: authOf(jira) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    throw Object.assign(new Error(reasonOf(jira.site, null, e)), { status: 502 });
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {}
+  if (!res.ok) {
+    const said = [...(data?.errorMessages ?? []), ...Object.values(data?.errors ?? {})].join(' ').slice(0, 300);
+    throw Object.assign(new Error(said ? `Jira said: ${said}` : reasonOf(jira.site, res)), { status: res.status >= 500 ? 502 : res.status === 401 || res.status === 403 ? 403 : 400 });
+  }
+  return { status: res.status, body: data };
+}
 
 /**
  * The issues a JQL query finds, in full (see detailOf), up to `max`. Needs the site and token from

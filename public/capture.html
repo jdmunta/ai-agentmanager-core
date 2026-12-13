@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Capture" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="icon" href="/icons/icon.svg" />
+    <title>Capture</title>
+    <!-- Capture from anywhere (src/capture.js): a thought, a screenshot, a link, handed off in seconds. Add it to the Home Screen. -->
+    <style>
+      :root { --bg: #f4f5f7; --card: #fff; --fg: #1c2330; --muted: #667085; --border: #dde1e7; --accent: #3b5bdb; --ok: #2f9e44; --bad: #d64545; color-scheme: light dark; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #0d0f14; --card: #151821; --fg: #e6e8ee; --muted: #98a2b3; --border: #2a2f3a; --accent: #5c7cfa; --ok: #51cf66; --bad: #ff6b6b; } }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+      main { max-width: 560px; margin: 16px auto; }
+      h1 { font-size: 20px; margin: 8px 0 12px; display: flex; align-items: center; gap: 8px; }
+      h1 a { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--accent); text-decoration: none; }
+      .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 0 0 12px; }
+      textarea, select, input[type="text"] { width: 100%; font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+      textarea { min-height: 120px; resize: vertical; }
+      label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+      .files { font-size: 14px; color: var(--muted); margin: 6px 0 0; overflow-wrap: anywhere; }
+      .pick { display: inline-block; padding: 8px 12px; border: 1px dashed var(--border); border-radius: 8px; cursor: pointer; }
+      .pick input { display: none; }
+      .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; }
+      button { font: inherit; padding: 12px 8px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button:disabled { opacity: .45; cursor: default; }
+      .result { margin: 10px 0 0; font-size: 15px; min-height: 1.5em; overflow-wrap: anywhere; }
+      .result.ok { color: var(--ok); } .result.bad { color: var(--bad); }
+      .recent { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+      .recent li { padding: 6px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+      .recent li:first-child { border-top: 0; }
+      .muted { color: var(--muted); font-size: 14px; }
+      details summary { cursor: pointer; font-weight: 600; }
+      ol { padding-left: 20px; } ol li { margin: 6px 0; }
+      code { background: rgba(127, 127, 127, .15); padding: 1px 5px; border-radius: 4px; font-size: 13px; overflow-wrap: anywhere; }
+      .token { margin: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Capture <a href="/">Open the app</a></h1>
+      <div class="card">
+        <label for="text">What should be done? <span class="muted">(dictate with the keyboard's mic)</span></label>
+        <textarea id="text" placeholder="The checkout button does nothing on Safari. Or paste a Jira or GitHub link."></textarea>
+        <label>Photos, a screen recording or a file</label>
+        <label class="pick" for="files">＋ Add<input id="files" type="file" multiple accept="image/*,video/*,.heic,.pdf,.txt,.log,.md,.json" /></label>
+        <div class="files" id="file-list"></div>
+        <label for="project">Project</label>
+        <select id="project"><option value="">Loading…</option></select>
+        <div class="actions">
+          <button class="primary" data-action="backlog" title="A task for an agent to pick up when there is room">To backlog</button>
+          <button data-action="start" title="An agent starts on it now">Start now</button>
+          <button data-action="skill" title="Draft a skill from the photos or video" disabled>Make a skill</button>
+        </div>
+        <div class="result" id="result" role="status"></div>
+      </div>
+      <div class="card">
+        <div class="muted" style="margin-bottom: 6px">Captured lately</div>
+        <ul class="recent" id="recent"><li class="muted">Nothing yet.</li></ul>
+      </div>
+      <div class="card">
+        <details id="shortcut">
+          <summary>Send from any app: an iPhone Share Sheet shortcut</summary>
+          <p class="muted">Share a link, a screenshot or text from any app straight to your backlog. It needs a capture token (shown once) and this address to be reachable from the phone (remote access).</p>
+          <button id="make-token">Make a capture token</button>
+          <div id="token-box"></div>
+          <ol>
+            <li>Open <b>Shortcuts</b>, tap <b>+</b>, name it <b>Send to Agent Manager</b>. In its details (ⓘ), turn on <b>Show in Share Sheet</b>, for Text, URLs, Images and Files.</li>
+            <li>Add <b>Get Contents of URL</b>. URL: <code id="cap-url">…</code>. Method <b>POST</b>. Headers: <code>Authorization</code> = <code>Bearer &lt;your token&gt;</code>. Request Body: <b>File</b>, set to <b>Shortcut Input</b>.</li>
+            <li>Add <b>Show Notification</b> (or Show Result) with <b>Contents of URL</b>: it says what happened, like "Added to the backlog in web-shop".</li>
+            <li>Optional, for the Home Screen: before step 2, add <b>Dictate Text</b> when there is no Shortcut Input, so tapping it lets you speak a task.</li>
+          </ol>
+          <p class="muted">Change <code>action=backlog</code> to <code>start</code> to start an agent at once, or <code>skill</code> to draft a skill from a photo. Several photos: put step 2 inside <b>Repeat with Each</b>.</p>
+        </details>
+      </div>
+    </main>
+    <script type="module">
+      const $ = (q) => document.querySelector(q);
+      const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      const api = async (method, route, body) => {
+        const r = await fetch(`/api${route}`, { method, credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-agentmgr': '1' }, body: body === undefined ? undefined : JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        return d;
+      };
+      const remember = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+      let files = [];
+      const media = (f) => /^(image|video)\//.test(f.type) || /\.(heic|heif|mov|mp4|m4v|webm)$/i.test(f.name);
+      const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+      function drawFiles() {
+        $('#file-list').textContent = files.map((f) => `${f.name || 'photo'} (${size(f.size)})`).join(' · ');
+        $('[data-action="skill"]').disabled = !files.some(media);
+      }
+      $('#files').addEventListener('change', (e) => {
+        files = [...e.target.files];
+        drawFiles();
+      });
+      const url = () => `${location.origin}/api/capture/file?reply=text&action=backlog${$('#project').value ? `&project=${encodeURIComponent($('#project').value)}` : ''}`;
+      async function load() {
+        try {
+          const [projects, s] = await Promise.all([api('GET', '/projects'), api('GET', '/capture/settings')]);
+          const pick = remember.get('capture.project') || s.project || projects[0]?.shortcut || '';
+          $('#project').innerHTML = projects.length ? projects.map((p) => `<option value="${esc(p.shortcut)}" ${p.shortcut === pick ? 'selected' : ''}>${esc(p.name)} (@${esc(p.shortcut)})</option>`).join('') : '<option value="">No projects yet: add one in the app</option>';
+          drawRecent(s.recent);
+        } catch (e) {
+          $('#result').className = 'result bad';
+          $('#result').textContent = e.message;
+        }
+        $('#cap-url').textContent = url();
+      }
+      function drawRecent(list = []) {
+        $('#recent').innerHTML = list.length ? list.map((c) => `<li>${esc({ backlog: 'Backlog', start: 'Started', skill: 'Skill' }[c.action] ?? c.action)}: ${esc(c.what)}<br /><span class="muted">${esc(new Date(c.at).toLocaleString())}${c.files ? ` · ${c.files} file${c.files === 1 ? '' : 's'}` : ''}</span></li>`).join('') : '<li class="muted">Nothing yet.</li>';
+      }
+      $('#project').addEventListener('change', () => {
+        remember.set('capture.project', $('#project').value);
+        $('#cap-url').textContent = url();
+      });
+      document.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-action]');
+        if (!b) return;
+        const out = $('#result');
+        const text = $('#text').value.trim();
+        if (!text && !files.length) {
+          out.className = 'result bad';
+          return (out.textContent = 'Say what should be done, or add a photo.');
+        }
+        const buttons = [...document.querySelectorAll('[data-action]')];
+        buttons.forEach((x) => (x.disabled = true));
+        out.className = 'result';
+        try {
+          const staged = [];
+          for (const [i, f] of files.entries()) {
+            out.textContent = `Sending ${i + 1} of ${files.length}…`;
+            const r = await fetch(`/api/skills/drafts/upload?name=${encodeURIComponent(f.name || `photo-${i + 1}.jpg`)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream', 'x-agentmgr': '1' }, body: f });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || `Could not send ${f.name}`);
+            staged.push(d.path);
+          }
+          out.textContent = 'Sending…';
+          const r = await api('POST', '/capture', { text, project: $('#project').value, action: b.dataset.action, attachments: staged });
+          out.className = 'result ok';
+          out.textContent = `✓ ${r.message}`;
+          $('#text').value = '';
+          files = [];
+          $('#files').value = '';
+          drawFiles();
+          drawRecent((await api('GET', '/capture/settings').catch(() => ({}))).recent);
+        } catch (err) {
+          out.className = 'result bad';
+          out.textContent = err.message;
+        }
+        buttons.forEach((x) => (x.disabled = false));
+        drawFiles();
+      });
+      $('#make-token').addEventListener('click', async () => {
+        if ($('#token-box').textContent && !confirm('Make a new token? A shortcut using the old one stops working.')) return;
+        try {
+          const r = await api('POST', '/capture/token', {});
+          $('#token-box').innerHTML = `<p class="token">Your token, shown once: <code id="token">${esc(r.token)}</code></p><button id="copy-token">Copy token</button>`;
+          $('#copy-token').onclick = () => navigator.clipboard?.writeText(r.token).then(() => ($('#copy-token').textContent = 'Copied'), () => {});
+        } catch (e) {
+          $('#token-box').innerHTML = `<p class="result bad">${esc(e.message)}</p>`;
+        }
+      });
+      load();
+    </script>
+  </body>
+</html>

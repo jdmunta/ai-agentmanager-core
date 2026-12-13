@@ -87,6 +87,8 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
   - **Size and risk:** each pull request has a bar that grows with its lines changed (`+193 −12`), split into where those lines are: under a high-risk path (red, striped), other code, tests, docs, and lock files and the like. The high-risk paths are those marked in **Standards**; in a repository with none, paths that usually need a careful look (migrations, auth, payments, CI workflows, SQL) stand in, in yellow, marked as a guess (`⚠?`). Hover for the numbers and the paths. From the line counts GitHub gives; Reviews shows it too.
   - **What it changes:** a pull request at the level of features and components, the way Architecture's Logical view sees code: the features whose flow it changes (routes added or removed, the functions changed, new or gone, with their files and lines, and the callers) and the links between components that came, went or call other routes, drawn first as a small diagram (callers above, new links green, gone dotted, other routes yellow and named, components with functions changed outlined). A link it adds that breaks an architecture rule is said first and drawn red. Each feature it changes is marked **tested** or **no test**: a test reaches it when it calls one of its routes, or names one of its functions with the file that holds it, read from the tests at its head (a hint, not coverage). Its head commit is compared with the commit where it branched from the branch it targets, both read from git, so changes in the agent's folder that aren't in the pull request are left out. No model is called. **Post on the pull request** adds it as a comment, as you. Also `GET /api/agents/<id>/pr-impact?url=<pr>`, `POST /api/agents/<id>/pr-impact/post`.
 - **Triggers.** A label on a GitHub issue starts an agent for it, `/agent …` comments on an agent's pull request reach the agent, and a webhook starts agents from Jira automation or CI. No model watches, so no tokens are spent waiting.
+- **Bugs dashboard.** Shows your Jira bugs by priority, age, assignee and component, and created against resolved over 8 weeks. Each bug has the agent on it, or **Fix with an agent**; it copies as Markdown, and **Make it in Jira** makes the matching filter and dashboard in Jira. [More](#bugs-dashboard).
+- **Capture from anywhere.** Hand off a task in seconds: a dictated thought, a screenshot, a Jira or GitHub link. Use the capture page on your phone's Home Screen, the iPhone Share Sheet from any app, or `agentmgr capture "…"`. It goes to the backlog, or starts an agent now, or drafts a skill from the photos. [More](#capture-from-anywhere).
 - **For a company.** Connects to the tools a company already has. [More](#for-a-company-model-gateway-mcp-server-outgoing-webhooks).
   - **Model gateway:** every agent and the app's own model calls go through the company's gateway (LiteLLM, an internal proxy, Bedrock, Vertex AI), with the key kept in the vault.
   - **MCP server:** the company's own AI assistant, an IDE or other agents can see and start agents here through MCP.
@@ -247,6 +249,8 @@ agentmgr explain <agent>                      # full briefing: ask, status, plan
 agentmgr remote on | off | status | rotate    # phone / remote access (see below)
 agentmgr backlog add "ask" -r <repo> [-p 1]   # queue work; also: ls, start, accept, reopen, move, limit, pause
 agentmgr notify slack --webhook <url>         # Slack alerts; also: test, status, on, off, event <name> on|off
+agentmgr bugboard                             # Jira bugs at a glance with the agents on them (markdown, scope <JQL>, fix <KEY> [--start], jira)
+agentmgr capture "Fix the Safari checkout" -p web   # hand off a task in seconds (--start, --skill -f shot.png, --new-token, --default <project>, --status)
 agentmgr gateway set --url <https> --key-secret NAME   # your company's model gateway for every agent (show, off, test)
 agentmgr mcp-server                           # AI Agent Manager as an MCP server on stdio (--new-token for HTTP, --status, --off)
 agentmgr webhooks add <https> --events agent.pr,agent.attention --secret NAME   # outgoing webhooks (ls, test, on, off, rm, hosts)
@@ -1864,6 +1868,29 @@ agentmgr assistant pause                    # stop checking and close the sessio
 
 Settings live in `config.json` under `"assistant"`. A running assistant reads new watch lists and notes after **Pause** and **Turn on**.
 
+### Bugs dashboard
+
+**Bugs dashboard** in the Jira window (or `agentmgr bugboard`) shows your Jira bugs and what the agents are doing about them. It reads Jira with the site and token in Settings → Jira and changes nothing there.
+
+- **At a glance:** how many are open, unassigned, and with an agent on them. Then the open bugs by priority (in Jira's order), age, status, assignee and component, and bugs created against bugs resolved, week by week, over 8 weeks.
+- **Each open bug** shows the agent already on it, with its status and pull request. One counts when it is named after the bug or has the bug's key in its request. Otherwise there's **Fix with an agent** (to the backlog) or **Start now**, in the project you set for it.
+- **Which bugs:** **Scope** takes a JQL clause, such as `project = WEB` or `project in (WEB, API) AND labels = customer`; it is every bug you can see without one. `agentmgr bugboard scope "project = WEB" --to web` sets the scope and the project fixes go to.
+- **Copy** gives it as Markdown for Slack, a doc or a status update (`agentmgr bugboard markdown`).
+- **Make it in Jira** makes the same in your Jira site, after you confirm: a saved filter for the open bugs, and a dashboard with gadgets for the filter's results, the bugs by priority, created against resolved, and their average age.
+  - Both are private to you until you share them in Jira.
+  - Jira's API adds a gadget but not its settings, so in each gadget you choose the filter once; the app says which.
+  - A gadget Jira refuses is named, not hidden.
+  - Made again, the filter's query is brought up to date and the dashboard kept.
+  - `agentmgr bugboard jira`.
+- **API:**
+  - `GET /api/bugboard` (`?fresh=1` reads Jira again; otherwise a reading is kept for 5 minutes);
+  - `GET /api/bugboard/markdown`;
+  - `PUT /api/bugboard/settings` (`scope`, `project`);
+  - `POST /api/bugboard/fix` (`key`, `project`, `start`);
+  - `POST /api/bugboard/jira`.
+
+  Changes are the person's to make: an agent's own call is refused.
+
 ### Jira summary
 
 **Jira** in the top bar (or `i`) lists every Jira or Linear issue an agent works on (the ones started from an issue link, by you or the assistant), one row per agent. **Waiting for you** comes first, and its count shows on the button:
@@ -2546,6 +2573,46 @@ Every agent has the skills and MCP servers Claude Code has in its folder: yours,
   - A removed one is gone from its next start.
 - **Only you.** An agent can't give itself or another agent skills or MCP servers (403). Not yet for agents in a container.
 
+## Capture from anywhere
+
+The habit forms when handing work off is quicker than doing it yourself. Capture takes a task in a few seconds, from where you are, and puts it where you say.
+
+- **What it takes:**
+  - words, typed or dictated;
+  - a link: a Jira, GitHub or Linear issue names the task after the issue; any other link becomes "look at this and do what it needs";
+  - photos, screenshots, a screen recording or a file, which go with the task.
+- **Where it goes:**
+  - **To backlog** (the default): a task for an agent to pick up when there is room;
+  - **Start now:** an agent starts on it at once;
+  - **Make a skill:** photos or a video [drafted into a skill](#skills-from-photos-and-videos).
+
+  It goes to the project you pick. One you set with `agentmgr capture --default <shortcut>` is used when none is named.
+
+### On the phone: the capture page
+
+Open `/capture.html` (**Capture…** in the menu) and add it to the Home Screen. It is one box to type or dictate into, **＋ Add** for photos or a recording from the camera roll or the camera, the project, and three buttons. It shows what you captured lately. It needs the phone to reach AI Agent Manager, through [remote access](#phone-and-remote-access) or on the same network, and it uses the same sign-in as the app.
+
+### From any app: the iPhone Share Sheet
+
+A shortcut sends what you share from any app (a link from Safari or Jira, a screenshot, selected text) straight in, and shows one line back: "Added to the backlog in web-shop: …".
+
+1. Make a capture token: on the capture page, under **Send from any app**, or `agentmgr capture --new-token`. It is shown once, and a new one replaces the old.
+2. In **Shortcuts**, make a shortcut with **Show in Share Sheet** on, for Text, URLs, Images and Files.
+3. Add **Get Contents of URL** to post to `https://<your address>/api/capture/file?reply=text&action=backlog&project=<shortcut>`:
+   - header `Authorization: Bearer <token>`;
+   - request body **File**, set to the shortcut's input.
+4. Add **Show Notification** with its result.
+
+The capture page lists the same steps, with the address filled in. In the address, `action=start` starts an agent and `action=skill` drafts a skill from a photo. Text and links are read as the task; a photo, recording or file goes with it (`&text=…` adds words).
+
+### From a terminal or a script
+
+- `agentmgr capture "The Safari checkout button does nothing" -p web`, with `--start`, `-f screenshot.png` (repeatable), or `--skill -f how-to.mov`.
+- From a script: `POST /api/capture` with JSON `{ text, url, project, action, priority, name, attachments }`, or `files: [{ name, data }]` with base64 data. Or `POST /api/capture/file` with one file as the body.
+- `?reply=text` answers with one line.
+- A capture is the person's: an agent's own call is refused.
+- `agentmgr capture --status` shows the last captures.
+
 ## For a company: model gateway, MCP server, outgoing webhooks
 
 A company that builds its own AI development tools connects them to AI Agent Manager in three ways.
@@ -2554,6 +2621,13 @@ A company that builds its own AI development tools connects them to AI Agent Man
 - **Outgoing webhooks:** how its systems hear what happens here.
 
 Each is the person's to set. An agent can't set them, and an MCP client can't either.
+
+**Settings → For a company** sets all three on this computer, each with its own button, so it takes effect at once rather than on Save:
+- **Model gateway:** its kind, address, key, models and headers. The key typed there goes into the vault under the name you give it; **Test** asks it for a one-word answer.
+- **MCP server:** a token for the HTTP address, shown once with the `claude mcp add` command to copy.
+- **Outgoing webhooks:** add them, with their secret going into the vault, turn them on or off, test or remove them; each shows its last delivery.
+
+The section is hidden over remote access, since it handles keys. The CLI and API below do the same from anywhere the daemon is reachable.
 
 ### Model gateway
 

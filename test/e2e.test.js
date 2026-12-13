@@ -8681,3 +8681,115 @@ test('for a company: its model gateway used by the app\'s own model calls, outgo
   await call('DELETE', `/webhooks/out/${hook.id}`);
   sink.close();
 });
+
+test('capture from anywhere: words and a ticket link to the backlog, a Shortcut with a token sending text, a photo and a start, a skill from a photo; yours only', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  const dir = path.join(home, 'capture-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  assert.equal((await call('POST', '/projects', { shortcut: 'cap', dir })).status, 200);
+  assert.equal((await call('POST', '/capture', { text: 'x', project: 'cap' }, asAgent)).status, 403, 'not an agent\'s to capture into');
+  assert.match((await call('POST', '/capture', { text: 'Fix the login' })).body.error, /Name the project/);
+  // From the capture page: a ticket link, to the backlog.
+  const one = await call('POST', '/capture', { text: 'https://acme.atlassian.net/browse/WEB-12', project: 'cap' });
+  assert.equal(one.status, 200, JSON.stringify(one.body));
+  assert.match(one.body.message, /^Added to the backlog in .*Work on WEB-12/);
+  const item = (await call('GET', '/backlog')).body.items.find((i) => i.id === one.body.id);
+  assert.equal(item.title, 'Work on WEB-12: https://acme.atlassian.net/browse/WEB-12');
+  // A Shortcut: a token instead of the page's session; one file as the body; one line back.
+  assert.equal((await call('PUT', '/capture/settings', { project: 'cap' })).status, 200);
+  const { token } = (await call('POST', '/capture/token', {})).body;
+  assert.match(token, /^acap_/);
+  const shortcut = (query, body, type, t = token) => fetch(`${base}/api/capture/file?reply=text&${query}`, { method: 'POST', headers: { 'content-type': type, ...(t ? { authorization: `Bearer ${t}` } : {}) }, body });
+  const noToken = await shortcut('action=backlog', 'Fix it', 'text/plain', null);
+  assert.equal(noToken.status, 403, 'no token, no client header: refused');
+  assert.equal((await shortcut('action=backlog', 'Fix it', 'text/plain', 'acap_wrong')).status, 403);
+  const said = await shortcut('action=backlog', 'The checkout button does nothing on Safari', 'text/plain; charset=utf-8');
+  assert.equal(said.status, 200);
+  assert.equal(await said.text(), 'Added to the backlog in capture-repo: The checkout button does nothing on Safari');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const shot = await shortcut('action=backlog&text=This%20screen%20is%20broken&name=shot.png', png, 'image/png');
+  assert.equal(await shot.text(), 'Added to the backlog in capture-repo: This screen is broken');
+  const withShot = (await call('GET', '/backlog')).body.items.find((i) => i.title === 'This screen is broken');
+  assert.equal(withShot.attachments?.length, 1, 'the photo goes with it');
+  const started = await shortcut('action=start&title=safari-checkout', 'Make the checkout button work on Safari', 'text/plain');
+  assert.match(await started.text(), /^Started safari-checkout in capture-repo$/);
+  const agent = (await call('GET', '/agents')).body.find((a) => a.name === 'safari-checkout');
+  assert.ok(agent, 'the agent is there');
+  const skill = await shortcut('action=skill&name=steps.png', png, 'image/png');
+  assert.match(await skill.text(), /^Drafting a skill from 1 picture/);
+  const bad = await shortcut('action=merge', 'x', 'text/plain');
+  assert.deepEqual([bad.status, await bad.text()], [400, 'Not captured: action is one of backlog, start, skill']);
+  assert.deepEqual((await call('GET', '/capture/settings')).body.recent.slice(0, 4).map((r) => r.action), ['skill', 'start', 'backlog', 'backlog']);
+  // Its token stops working when turned off.
+  await call('DELETE', '/capture/token');
+  assert.equal((await shortcut('action=backlog', 'x', 'text/plain')).status, 403);
+  // The capture page is served.
+  const page = await fetch(`${base}/capture.html`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<title>Capture<\/title>/);
+  await call('DELETE', `/agents/${agent.id}`);
+  for (const d of (await call('GET', '/skills/drafts')).body) await call('DELETE', `/skills/drafts/${d.id}`);
+});
+
+test('bugs dashboard: Jira\'s open bugs counted with the agent on each, a bug handed to an agent, Copy as Markdown, and the filter and dashboard made in Jira; the person\'s calls only', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  const day = 86_400_000;
+  const issue = (key, f) => ({ key, fields: { summary: `Bug ${key}`, issuetype: { name: 'Bug' }, status: { name: 'To Do', statusCategory: { key: 'new' } }, priority: { name: 'High' }, labels: [], components: [], created: new Date(Date.now() - 3 * day).toISOString(), ...f } });
+  const writes = [];
+  const jira = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const body = b ? JSON.parse(b) : {};
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/rest/api/3/search/jql') {
+        const jql = String(body.jql ?? '');
+        const issues = !jql.includes('issuetype = Bug') ? [] : jql.includes('statusCategory != Done') ? [issue('BUGZ-1', { priority: { name: 'Highest' }, assignee: { displayName: 'Ana' } }), issue('BUGZ-2', { created: new Date(Date.now() - 50 * day).toISOString() })] : jql.includes('created >=') ? [issue('BUGZ-1', {}), issue('BUGZ-2', {})] : [issue('BUGZ-0', { resolutiondate: new Date().toISOString() })];
+        return res.end(JSON.stringify({ issues, isLast: true }));
+      }
+      if (req.method !== 'GET') writes.push([req.method, req.url, body, req.headers.authorization]); // the agent's own look at its issue is not a write
+      if (req.url === '/rest/api/3/filter') return res.end(JSON.stringify({ id: 11 }));
+      if (req.url === '/rest/api/3/dashboard') return res.end(JSON.stringify({ id: 22 }));
+      res.end('{}');
+    });
+  });
+  await new Promise((r) => jira.listen(0, '127.0.0.1', r));
+  const site = `http://127.0.0.1:${jira.address().port}`;
+  try {
+    assert.match((await call('GET', '/bugboard')).body.error, /Jira is not set up/);
+    // Settings only take an https site; the fake one here is plain http on this computer.
+    fs.writeFileSync(path.join(home, 'jira.json'), JSON.stringify({ site, email: 'me@acme.com', token: 'JIRA-TOKEN' }));
+    const dir = path.join(home, 'bugz-repo');
+    fs.mkdirSync(dir, { recursive: true });
+    await call('POST', '/projects', { shortcut: 'bugz', dir });
+    const [a] = (await call('POST', '/agents', { intent: `${site}/browse/BUGZ-1 fix the crash`, dir, start: false })).body;
+    const v = (await call('GET', '/bugboard?fresh=1')).body;
+    assert.ok(v.stats, JSON.stringify(v).slice(0, 400));
+    assert.equal(v.stats.open, 2);
+    assert.deepEqual(v.stats.byPriority, [['Highest', 1], ['High', 1]]);
+    assert.deepEqual(v.stats.byAge.map((x) => x[1]), [1, 0, 1, 0]);
+    assert.equal(v.bugs.find((b) => b.key === 'BUGZ-1').agent.id, a.id, 'the agent already on it');
+    assert.deepEqual([v.trend.reduce((n, r) => n + r.created, 0), v.trend.reduce((n, r) => n + r.resolved, 0)], [2, 1], 'what came in the last 8 weeks');
+    // The person's: scope, handing a bug to an agent, making it in Jira.
+    assert.equal((await call('PUT', '/bugboard/settings', { scope: 'project = BUGZ' }, asAgent)).status, 403);
+    assert.equal((await call('PUT', '/bugboard/settings', { scope: 'project = BUGZ', project: 'bugz' })).status, 200);
+    assert.equal((await call('POST', '/bugboard/fix', { key: 'BUGZ-2' }, asAgent)).status, 403);
+    const fixed = await call('POST', '/bugboard/fix', { key: 'BUGZ-2' });
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+    assert.match(fixed.body.message, /^Added to the backlog in bugz-repo: Work on BUGZ-2/);
+    assert.match((await call('GET', '/bugboard/markdown')).body.markdown, /^# Bugs: project = BUGZ\n\n\*\*2 open\*\*, 1 unassigned, [12] with an agent on them/);
+    assert.equal((await call('POST', '/bugboard/jira', {}, asAgent)).status, 403);
+    const made = await call('POST', '/bugboard/jira', {});
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.deepEqual([made.body.filterUrl, made.body.dashboardUrl], [`${site}/issues/?filter=11`, `${site}/jira/dashboards/22`]);
+    assert.deepEqual(writes.slice(0, 2).map((w) => [w[0], w[1]]), [['POST', '/rest/api/3/filter'], ['POST', '/rest/api/3/dashboard']]);
+    assert.equal(writes[0][2].jql, 'issuetype = Bug AND statusCategory != Done AND (project = BUGZ) ORDER BY priority DESC, created ASC');
+    assert.equal(writes[0][3], `Basic ${Buffer.from('me@acme.com:JIRA-TOKEN').toString('base64')}`, 'the token only to the site in Settings');
+    assert.equal(writes.filter((w) => w[1] === '/rest/api/3/dashboard/22/gadget').length, 4);
+    assert.equal((await call('GET', '/bugboard')).body.inJira.dashboardId, '22');
+    await call('DELETE', `/agents/${a.id}`);
+  } finally {
+    fs.rmSync(path.join(home, 'jira.json'), { force: true });
+    jira.close();
+  }
+});

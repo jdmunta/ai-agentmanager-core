@@ -1933,6 +1933,8 @@ export async function main(argv) {
       if (opts.plan) {
         process.stderr.write(dim('Reading what merged and drafting the notes…\n'));
         v = await api('POST', `${at}/plan`, { bump: opts.bump, version: opts.version });
+        // Your own notes, given with --plan, replace the drafted ones.
+        if (opts.notes) v = await api('PUT', at, { notes: fs.readFileSync(opts.notes, 'utf8') });
       } else if (opts.version || opts.notes) v = await api('PUT', at, { version: opts.version, notes: opts.notes ? fs.readFileSync(opts.notes, 'utf8') : undefined });
       if (opts.start) v = await api('POST', `${at}/start`);
       else if (opts.retry) v = await api('POST', `${at}/retry`);
@@ -2237,6 +2239,88 @@ export async function main(argv) {
       }
       const { apiCaller, mcpHandler, serveStdio } = await import('./mcpserver.js');
       serveStdio(mcpHandler({ call: apiCaller(BASE), version: program.version() }));
+    });
+
+  // The bugs dashboard (bugboard.js): Jira's bugs at a glance, with the agents on them.
+  program
+    .command('bugboard [action] [arg]')
+    .description('Your Jira bugs at a glance: show (default), markdown, scope <JQL clause>, fix <KEY> [--start], jira (make the filter and dashboard in Jira)')
+    .option('-p, --project <shortcut>', 'fix: the project its agent works in (else the one set with --to)')
+    .option('--to <shortcut>', 'scope: the project "fix" uses when none is named')
+    .option('--start', 'fix: start an agent now instead of adding it to the backlog')
+    .option('--fresh', 'show: read Jira again now')
+    .option('--json', 'print JSON')
+    .action(async (action = 'show', arg, o) => {
+      await daemon();
+      if (action === 'scope') {
+        const s = await api('PUT', '/bugboard/settings', { scope: arg ?? '', ...(o.to !== undefined ? { project: o.to } : {}) });
+        return console.log(`Scope: ${s.scope ? bold(s.scope) : dim('every bug you can see')}${s.project ? dim(`  · fix goes to ${s.project}`) : ''}`);
+      }
+      if (action === 'markdown') return console.log((await api('GET', '/bugboard/markdown')).markdown);
+      if (action === 'fix') {
+        const r = await api('POST', '/bugboard/fix', { key: String(arg ?? '').toUpperCase(), project: o.project, start: Boolean(o.start) });
+        return console.log(`${green('✓')} ${r.message}`);
+      }
+      if (action === 'jira') {
+        const r = await api('POST', '/bugboard/jira', {});
+        if (o.json) return console.log(JSON.stringify(r, null, 2));
+        console.log(`${green('✓')} ${r.made ? 'Made' : 'Updated'} in Jira: ${r.dashboardUrl}\n  filter: ${r.filterUrl}${r.gadgets.length ? `\n  gadgets: ${r.gadgets.join(', ')}` : ''}`);
+        for (const n of r.notes) console.log(yellow(`  not added: ${n}`));
+        return console.log(dim(r.next));
+      }
+      if (action !== 'show') throw new Error('agentmgr bugboard show|markdown|scope|fix|jira');
+      const v = await api('GET', `/bugboard${o.fresh ? '?fresh=1' : ''}`);
+      if (o.json) return console.log(JSON.stringify(v, null, 2));
+      const created = v.trend.reduce((n, r) => n + r.created, 0);
+      const resolved = v.trend.reduce((n, r) => n + r.resolved, 0);
+      console.log(`${bold(`${v.stats.open} open bugs`)}${v.scope ? dim(` (${v.scope})`) : ''}  ${v.stats.unassigned} unassigned · ${v.withAgent} with an agent · 8 weeks: ${created} created, ${resolved} resolved ${resolved >= created ? green('↓') : yellow('↑')}`);
+      console.log(dim(`By priority: ${v.stats.byPriority.map(([k, n]) => `${k} ${n}`).join(', ')}`));
+      console.log(dim(`By age: ${v.stats.byAge.map(([k, n]) => `${k} ${n}`).join(', ')}`));
+      for (const b of v.bugs.slice(0, 15)) console.log(`  ${b.key.padEnd(10)} ${(b.priority ?? '').padEnd(8)} ${String(b.days ?? '').padStart(4)}d  ${b.summary.slice(0, 70)}${b.agent ? cyan(`  ← ${b.agent.name}`) : ''}`);
+      if (v.bugs.length > 15) console.log(dim(`  and ${v.bugs.length - 15} more`));
+    });
+
+  // Capture from anywhere (capture.js): work handed off in seconds, here or from the phone.
+  program
+    .command('capture [words...]')
+    .description('Hand off a task in seconds: to the backlog (default), --start an agent now, or --skill from photos. Also --new-token for an iPhone Shortcut, --default <project>, --status')
+    .option('-p, --project <shortcut>', 'the project (else the one set with --default)')
+    .option('--start', 'start an agent on it now')
+    .option('--skill', 'draft a skill from the photos or video given with --file')
+    .option('-f, --file <path>', 'a screenshot, photo, recording or file to go with it; repeat for more', collect)
+    .option('--new-token', 'make a capture token for an iPhone Shortcut (shown once; an old one stops working)')
+    .option('--off', 'stop the capture token working')
+    .option('--default <shortcut>', 'the project captures go to when they name none')
+    .option('--status', 'the capture settings and the last captures')
+    .option('--json', 'print JSON')
+    .action(async (words, o) => {
+      await daemon();
+      if (o.newToken || o.off || o.status || o.default !== undefined) {
+        if (o.default !== undefined) await api('PUT', '/capture/settings', { project: o.default });
+        if (o.off) await api('DELETE', '/capture/token');
+        if (o.newToken) {
+          const r = await api('POST', '/capture/token', {});
+          console.log(`Capture token (shown once): ${bold(r.token)}`);
+          console.log(dim(`An iPhone Shortcut posts to <this daemon's address>/api/capture/file?reply=text&action=backlog${r.project ? `&project=${r.project}` : '&project=<shortcut>'} with "Authorization: Bearer <token>". Step by step: open /capture.html on the phone.`));
+        }
+        const s = await api('GET', '/capture/settings');
+        if (o.json) return console.log(JSON.stringify(s, null, 2));
+        console.log(`Token: ${s.enabled ? green('on') : dim('off')}  Default project: ${s.project ? bold(s.project) : dim('none')}  Action: ${s.action}`);
+        for (const c of s.recent) console.log(dim(`  ${c.at.replace('T', ' ').slice(0, 16)}  ${c.action.padEnd(7)} ${c.what}${c.files ? ` (${c.files} file${c.files === 1 ? '' : 's'})` : ''}`));
+        return;
+      }
+      const text = words.join(' ').trim();
+      const files = [];
+      for (const f of o.file ?? []) {
+        const p = path.resolve(expandHome(f));
+        if (!fs.existsSync(p)) throw new Error(`No such file: ${p}`);
+        const res = await fetch(`${BASE}/api/skills/drafts/upload?name=${encodeURIComponent(path.basename(p))}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-agentmgr': '1' }, body: fs.readFileSync(p) });
+        const b = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(`Could not send ${p}: ${b.error || `HTTP ${res.status}`}`);
+        files.push(b.path);
+      }
+      const r = await api('POST', '/capture', { text, project: o.project, action: o.skill ? 'skill' : o.start ? 'start' : 'backlog', attachments: files });
+      return o.json ? console.log(JSON.stringify(r, null, 2)) : console.log(`${green('✓')} ${r.message}`);
     });
 
   // A company's model gateway (gateway.js): every agent and the app's own model calls go through it.

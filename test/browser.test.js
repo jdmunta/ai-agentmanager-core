@@ -1467,6 +1467,88 @@ test('Skills from photos: a draft from two screenshots read with its pictures, t
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('For a company in Settings: the model gateway set with its key into the vault, an MCP token shown once, a webhook added and tested', { skip }, async () => {
+  await js(`document.querySelector('#settings-btn').click()`);
+  const box = `document.querySelector('#company-body')`;
+  await until(`document.querySelector('#settings-dialog').open && ${box}.querySelector('[data-company="gateway"]')`, 'the company section');
+  assert.match(await js(`${box}.querySelector('[data-company="gateway"]').textContent.replace(/\\s+/g, ' ')`), /Model gateway Off: agents use Claude Code and Codex as they are set up here/);
+  // The gateway: its key typed here goes into the vault under its name, never into config.json.
+  await js(`(() => { const v = (n, x) => (${box}.querySelector('[name="' + n + '"]').value = x); v('gwUrl', 'http://127.0.0.1:9/llm'); v('gwKeyName', 'BT_GW_KEY'); v('gwKey', 'bt-gw-key-0123456789'); v('gwModels', 'sonnet=acme-sonnet'); v('gwHeaders', 'X-Team: qa'); })()`);
+  await js(`${box}.querySelector('[data-gw="save"]').click()`);
+  await until(`/On: Claude Code through anthropic/.test(${box}.querySelector('[data-company="gateway"]').textContent)`, 'the gateway on');
+  assert.match(await js(`${box}.querySelector('[data-company="gateway"]').textContent.replace(/\\s+/g, ' ')`), /key BT_GW_KEY in the vault/);
+  const g = await api('GET', '/gateway');
+  assert.deepEqual([g.claude.baseUrl, g.claude.keyThere, g.claude.models.sonnet, g.claude.headers['X-Team']], ['http://127.0.0.1:9/llm', true, 'acme-sonnet', 'qa']);
+  assert.equal(fs.readFileSync(path.join(home, 'config.json'), 'utf8').includes('bt-gw-key'), false, 'the key is not in config.json');
+  // The MCP server: a token, shown once, with the command to add it.
+  await js(`${box}.querySelector('[data-mcp="token"]').click()`);
+  await until(`${box}.querySelector('[data-mcp-token]')`, 'the token');
+  const token = await js(`${box}.querySelector('[data-mcp-token]').textContent`);
+  assert.match(token, /^amcp_/);
+  assert.match(await js(`${box}.querySelector('.company-token').textContent`), /claude mcp add --transport http agentmanager http:\/\/127\.0\.0\.1:\d+\/mcp --header "Authorization: Bearer amcp_/);
+  // A webhook, tested: nothing listens there, so it says so.
+  await js(`(() => { ${box}.querySelector('[name="hookUrl"]').value = 'http://127.0.0.1:9/hook'; ${box}.querySelector('[name="hookEvents"]').value = 'agent.pr, skill.*'; })()`);
+  await js(`${box}.querySelector('[data-hook-add]').click()`);
+  await until(`${box}.querySelector('[data-hook]')`, 'the webhook listed');
+  assert.match(await js(`${box}.querySelector('[data-hook]').textContent.replace(/\\s+/g, ' ')`), /127\.0\.0\.1 http:\/\/127\.0\.0\.1:9\/hook ?agent\.pr, skill\.\* · not signed/);
+  await js(`${box}.querySelector('[data-hook-act="test"]').click()`);
+  await until(`[...document.querySelectorAll('.toast')].some((t) => /Not delivered/.test(t.textContent))`, 'the test says it was not delivered', 15_000);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#settings-company').getBoundingClientRect().right <= 390 + 1 && document.querySelector('#settings-company').scrollWidth <= document.querySelector('#settings-company').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  // Closed and opened again: the token is not shown again.
+  await js(`document.querySelector('#settings-cancel').click()`);
+  await js(`document.querySelector('#settings-btn').click()`);
+  await until(`document.querySelector('#settings-dialog').open && ${box}.querySelector('[data-company="mcp"]')`, 'open again');
+  assert.equal(await js(`Boolean(${box}.querySelector('[data-mcp-token]'))`), false, 'shown once');
+  assert.match(await js(`${box}.querySelector('[data-company="mcp"]').textContent`), /HTTP: on at/);
+  await js(`document.querySelector('#settings-cancel').click()`);
+  await api('PUT', '/gateway', { off: true });
+  await api('DELETE', '/mcp-server/token');
+  for (const h of (await api('GET', '/webhooks/out')).hooks) await api('DELETE', `/webhooks/out/${h.id}`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Bugs dashboard in the Jira window: the open bugs counted from Jira, by priority and age, created against resolved, each bug with Fix with an agent; fits a phone', { skip }, async () => {
+  const http = await import('node:http');
+  const day = 86_400_000;
+  const issue = (key, f = {}) => ({ key, fields: { summary: `Checkout bug ${key}`, issuetype: { name: 'Bug' }, status: { name: 'To Do' }, priority: { name: 'High' }, labels: [], components: [{ name: 'Checkout' }], created: new Date(Date.now() - 5 * day).toISOString(), ...f } });
+  const jira = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const jql = String((b ? JSON.parse(b) : {}).jql ?? '');
+      res.setHeader('content-type', 'application/json');
+      if (req.url !== '/rest/api/3/search/jql' || !jql.includes('issuetype = Bug')) return res.end(JSON.stringify({ issues: [], isLast: true }));
+      const issues = jql.includes('statusCategory != Done') ? [issue('SHOP-7', { priority: { name: 'Highest' } }), issue('SHOP-9', { created: new Date(Date.now() - 100 * day).toISOString(), assignee: { displayName: 'Ana' } })] : jql.includes('created >=') ? [issue('SHOP-7')] : [];
+      res.end(JSON.stringify({ issues, isLast: true }));
+    });
+  });
+  await new Promise((r) => jira.listen(0, '127.0.0.1', r));
+  fs.writeFileSync(path.join(home, 'jira.json'), JSON.stringify({ site: `http://127.0.0.1:${jira.address().port}`, email: 'me@acme.com', token: 't' }));
+  try {
+    await js(`document.querySelector('#issues-btn').click()`);
+    await until(`document.querySelector('#issues-dialog').open && document.querySelector('[data-issues="bugboard"]')`, 'the Jira window');
+    await js(`document.querySelector('[data-issues="bugboard"]').click()`);
+    const dlg = `document.querySelector('#issues-dialog')`;
+    await until(`${dlg}.querySelectorAll('.bb-tile').length === 4`, 'the dashboard', 15_000);
+    assert.deepEqual(await js(`[...${dlg}.querySelectorAll('.bb-tile')].map((t) => t.textContent.replace(/\\s+/g, ' ').trim())`), ['2open', '1unassigned', '0with an agent', '1 / 0created / resolved, 8 weeks']);
+    assert.deepEqual(await js(`[...${dlg}.querySelectorAll('.bb-part')].slice(0, 2).map((p) => [...p.querySelectorAll('.bb-row')].map((r) => r.querySelector('.bb-k').textContent + '=' + r.querySelector('.bb-n').textContent))`), [['Highest=1', 'High=1'], ['under a week=1', '1–4 weeks=0', '1–3 months=0', 'over 3 months=1']], 'by priority, in Jira order, and by age');
+    assert.deepEqual(await js(`[...${dlg}.querySelectorAll('.bb-bug')].map((b) => b.dataset.bug)`), ['SHOP-7', 'SHOP-9']);
+    assert.ok(await js(`Boolean(${dlg}.querySelector('[data-bug="SHOP-7"] [data-bb-fix="backlog"]'))`), 'Fix with an agent on each');
+    await width(390);
+    assert.ok(await js(`${dlg}.scrollWidth <= ${dlg}.clientWidth + 1`), 'fits a phone');
+    await width(1600);
+    await js(`${dlg}.querySelector('[data-bb="back"]').click()`);
+    await until(`${dlg}.querySelector('[data-issues="bugboard"]')`, 'back to the Jira list');
+    await js(`${dlg}.close()`);
+  } finally {
+    fs.rmSync(path.join(home, 'jira.json'), { force: true });
+    jira.close();
+  }
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('Board: agents as cards by where their work stands, resumed and closed from it; a lane of ports for each in its detail and in OS', { skip }, async () => {
   const running = async (id) => {
     for (let i = 0; i < 100 && (await api('GET', '/agents')).find((v) => v.id === id)?.status !== 'running'; i++) await sleep(100);
@@ -2835,6 +2917,13 @@ test('1.72 on a phone: Why on a review line, Try this path, the guess, and Glanc
   assert.ok(await js(`${rv}.querySelector('.rv-why-row').getBoundingClientRect().right <= 390 + 1 && document.documentElement.scrollWidth <= 390`), 'fits a phone');
   await js(`${rv}.querySelector('[data-rv-why-close]').click()`);
   await until(`!${rv}.querySelector('.rv-why-row')`, 'closed');
+  // The changes explained: shared with their code (Copy for sharing); no pull request, so nothing to post to.
+  const wt = await api('POST', `/agents/${a.id}/docs/walkthrough`);
+  assert.match(wt.docs.walkthrough.markdown, /```diff\n[\s\S]*\+export const total/, 'each explanation with its code');
+  await until(`${rv}.querySelector('[data-rv-wt-copy]')`, 'Copy for sharing', 15_000);
+  assert.equal(await js(`Boolean(${rv}.querySelector('[data-rv-wt-post]'))`), false, 'no pull request: no Post to PR');
+  await js(`${rv}.querySelector('[data-rv-wt-copy]').click()`);
+  await until(`[...document.querySelectorAll('.toast')].some((t) => /Copied: each explanation with its code|Saved as a Markdown file/.test(t.textContent))`, 'copied (or saved where there is no clipboard)');
   await width(1600);
   await js(`${rv}.close()`);
 

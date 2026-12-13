@@ -87,6 +87,7 @@
               <span id="me-where" class="hint"></span>
             </div>
             <button role="menuitem" id="usage-btn" title="What is used and left of each engine's plan limits (Claude Code's 5-hour session and week, Codex's), and when they reset">Usage…</button>
+            <a role="menuitem" id="capture-link" href="/capture.html" target="_blank" rel="noopener" title="Capture: hand off a thought, a screenshot or a link in seconds; add it to your phone's Home Screen, or set up the Share Sheet shortcut">Capture…</a>
             <button role="menuitem" id="skills-btn" title="Skills: the Agent Skills Claude Code has here (yours and each project's), which agents used them, and adding more from a repository">Skills…</button>
             <button role="menuitem" id="settings-btn">Settings…</button>
             <button role="menuitem" id="focus-menu-btn" title="For a while, only what needs your judgement reaches you; chores and alerts wait for the end">◐ Focus…</button>
@@ -1324,6 +1325,11 @@
             <div class="containers-actions"><button type="button" class="small" id="containers-build">Build image</button></div>
           </div>
           <label class="check"><input type="checkbox" name="containerDefault" /> Run new agents in containers by default</label>
+        </fieldset>
+        <fieldset class="local-only" id="settings-company">
+          <legend>For a company</legend>
+          <p class="hint">Connect to your company's own AI tools: its model gateway, its AI assistant or IDE (through MCP), and its systems (outgoing webhooks). Each takes effect when you press its button, not Save.</p>
+          <div id="company-body"><p class="hint">Loading…</p></div>
         </fieldset>
         <fieldset class="local-only" id="settings-sandbox" hidden>
           <legend>Sandbox for checks</legend>

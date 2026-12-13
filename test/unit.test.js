@@ -5889,7 +5889,7 @@ test('runbooks: the tickets of a release or an epic from Jira, the code changes 
   const found = await searchIssues('project = AB', { jira, fetchImpl });
   assert.deepEqual(found.map((t) => t.key), ['AB-1', 'AB-2', 'AB-3']);
   assert.deepEqual([calls[0][0], calls[0][1].jql, calls[0][1].nextPageToken, calls[1][1].nextPageToken], ['https://acme.atlassian.net/rest/api/3/search/jql', 'project = AB', undefined, 'n2']);
-  assert.deepEqual({ ...found[0], description: undefined }, { key: 'AB-1', url: 'https://acme.atlassian.net/browse/AB-1', summary: 'Summary of AB-1', type: 'Bug', status: 'Done', priority: 'High', resolution: 'Fixed', labels: ['support'], components: ['Billing'], fixVersions: ['2.4'], parent: 'EP-9', subtasks: ['S-1'], links: [{ key: 'X-2', how: 'blocks', summary: 'Other' }], description: undefined, comments: ['Workaround: retry.'] });
+  assert.deepEqual({ ...found[0], description: undefined }, { key: 'AB-1', url: 'https://acme.atlassian.net/browse/AB-1', summary: 'Summary of AB-1', type: 'Bug', status: 'Done', priority: 'High', resolution: 'Fixed', labels: ['support'], components: ['Billing'], fixVersions: ['2.4'], parent: 'EP-9', subtasks: ['S-1'], links: [{ key: 'X-2', how: 'blocks', summary: 'Other' }], description: undefined, comments: ['Workaround: retry.'], assignee: null, category: null, created: null, updated: null, resolved: null });
   assert.equal(found[0].description, 'Details of AB-1.');
   await assert.rejects(() => searchIssues('x', { jira: {} }), /Jira is not set up/);
   const refused = await searchIssues('"Epic Link" = E-1', { jira, fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ errorMessages: ["Field 'Epic Link' does not exist"] }) }) }).catch((e) => e);
@@ -13951,4 +13951,129 @@ test('MCP server: initialize, the tools listed with their hints, a call through 
   input.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\nnot json\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(lines.map((l) => JSON.parse(l)), [{ jsonrpc: '2.0', id: 1, result: {} }, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }]);
+});
+
+test('capture: what the agent is asked from words and links, text told from files, and a capture to the backlog, an agent or a skill draft', async () => {
+  const { captureIntent, linksIn, looksLikeText, Capture } = await import('../src/capture.js');
+  assert.deepEqual(linksIn('see https://acme.atlassian.net/browse/WEB-12, and https://github.com/o/r/issues/3.').map((l) => [l.kind, l.label]), [['ticket', 'WEB-12'], ['ticket', 'r#3']]);
+  assert.deepEqual(captureIntent({ text: 'https://acme.atlassian.net/browse/WEB-12' }), { intent: 'Work on WEB-12: https://acme.atlassian.net/browse/WEB-12', name: 'WEB-12' });
+  assert.deepEqual(captureIntent({ text: 'Fix it fast', url: 'https://acme.atlassian.net/browse/WEB-12' }), { intent: 'Fix it fast\nhttps://acme.atlassian.net/browse/WEB-12', name: 'WEB-12' });
+  assert.deepEqual(captureIntent({ url: 'https://status.acme.com/incident/9' }), { intent: 'Look at https://status.acme.com/incident/9 and do what it needs', name: null });
+  assert.deepEqual(captureIntent({ text: '  ' }), { intent: '', name: null });
+  assert.equal(looksLikeText(Buffer.from('Fix the login'), {}), true);
+  assert.equal(looksLikeText(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]), {}), false);
+  assert.equal(looksLikeText(Buffer.from('abc'), { name: 'shot.png' }), false, 'a picture by its name');
+  assert.equal(looksLikeText(Buffer.from('x'), { type: 'text/plain; charset=utf-8' }), true);
+
+  const projects = { web: { key: 'dir:/w', shortcut: 'web', name: 'Web shop' } };
+  const made = [];
+  const store = { data: {}, save() {} };
+  const manager = { store, resolveProject: (r) => projects[String(r ?? '').replace(/^@/, '')] ?? null, createMany: (list, o) => (made.push(['start', list[0], o]), [{ id: 'a1', name: o.name ?? 'new-agent' }]) };
+  const backlog = { add: (list, o) => (made.push(['backlog', list[0], o]), [{ id: 'b1', title: list[0] }]) };
+  const skillDrafts = { create: (o) => (made.push(['skill', o.note, o]), { id: 'd1' }) };
+  const config = {};
+  let saved = 0;
+  const cap = new Capture({ manager, backlog, skillDrafts, config, save: () => saved++ });
+  assert.throws(() => cap.take({ text: 'Fix the login' }), /Name the project/);
+  assert.throws(() => cap.take({ text: 'x', project: 'nope' }), /No project nope/);
+  assert.throws(() => cap.take({ project: 'web' }), /Nothing to capture/);
+  assert.throws(() => cap.take({ text: 'x', project: 'web', action: 'merge' }), /action is one of/);
+  assert.equal(cap.take({ text: 'https://acme.atlassian.net/browse/WEB-12', project: '@web' }).message, 'Added to the backlog in Web shop: Work on WEB-12: https://acme.atlassian.net/browse/WEB-12');
+  assert.deepEqual([made[0][0], made[0][2].name, made[0][2].project, made[0][2].priority], ['backlog', 'WEB-12', 'web', 2]);
+  cap.setDefaults({ project: 'web' });
+  assert.equal(saved, 1);
+  assert.throws(() => cap.setDefaults({ project: 'nope' }), /No project nope/);
+  const started = cap.take({ text: 'Fix the login', action: 'start', files: ['/u/staged/shot.png'] });
+  assert.deepEqual([started.action, started.message, made[1][2].attachments], ['start', 'Started new-agent in Web shop', ['/u/staged/shot.png']]);
+  assert.equal(cap.take({ files: ['/u/staged/log.txt'] }).message, 'Added to the backlog in Web shop: Look at the attached file and do what it shows', 'a file alone');
+  assert.throws(() => cap.take({ text: 'x', action: 'skill', files: ['/u/staged/notes.txt'] }), /made from photos or a video/);
+  const sk = cap.take({ text: 'How we deploy', action: 'skill', files: ['/u/staged/a.png', '/u/staged/notes.txt', '/u/staged/b.mov'] });
+  assert.equal(sk.message, 'Drafting a skill from 2 pictures: read it in Skills when it is ready');
+  assert.deepEqual([made.at(-1)[2].files, made.at(-1)[2].place], [['/u/staged/a.png', '/u/staged/b.mov'], 'project:web']);
+  // A token: shown once, only its hash kept.
+  const token = cap.newToken();
+  assert.match(token, /^acap_/);
+  assert.equal(JSON.stringify(config).includes(token), false);
+  assert.equal(cap.view().enabled, true);
+  assert.equal(cap.dropToken().enabled, false);
+  assert.deepEqual(cap.view().recent.map((r) => r.action), ['skill', 'backlog', 'start', 'backlog'], 'the last captures, newest first');
+});
+
+test('bugs dashboard: the queries from a scope, the open bugs counted, created against resolved by week, agents matched, a bug fixed, and the same made in Jira', async () => {
+  const { bugQueries, bugStats, bugTrend, bugMarkdown, BugBoard } = await import('../src/bugboard.js');
+  assert.deepEqual(bugQueries('project = WEB ORDER BY created'), {
+    open: 'issuetype = Bug AND statusCategory != Done AND (project = WEB) ORDER BY priority DESC, created ASC',
+    created: 'issuetype = Bug AND (project = WEB) AND created >= -8w ORDER BY created DESC',
+    resolved: 'issuetype = Bug AND (project = WEB) AND resolved >= -8w ORDER BY resolved DESC',
+  });
+  assert.equal(bugQueries('').open, 'issuetype = Bug AND statusCategory != Done ORDER BY priority DESC, created ASC');
+  assert.throws(() => bugQueries('project = WEB; drop'), /one JQL clause/);
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  const ago = (d) => new Date(now - d * 86_400_000).toISOString();
+  const bug = (key, o = {}) => ({ key, url: `https://acme.atlassian.net/browse/${key}`, summary: `Bug ${key}`, priority: 'Medium', status: 'To Do', assignee: null, components: [], created: ago(3), resolved: null, ...o });
+  const open = [bug('WEB-1', { priority: 'High', assignee: 'Ana', components: ['Checkout'], created: ago(120) }), bug('WEB-2', { priority: 'Highest', status: 'In Progress', created: ago(40) }), bug('WEB-3', { created: ago(10), components: ['Checkout', 'Search'] }), bug('WEB-4', { priority: 'Low', created: ago(1) })];
+  const s = bugStats(open, { now });
+  assert.deepEqual([s.open, s.unassigned], [4, 3]);
+  assert.deepEqual(s.byPriority, [['Highest', 1], ['High', 1], ['Medium', 1], ['Low', 1]], "in Jira's order");
+  assert.deepEqual(s.byAge, [['under a week', 1], ['1–4 weeks', 1], ['1–3 months', 1], ['over 3 months', 1]]);
+  assert.deepEqual(s.byComponent, [['(no component)', 2], ['Checkout', 2], ['Search', 1]]);
+  assert.deepEqual(s.oldest.map((o) => [o.key, o.days]), [['WEB-1', 120], ['WEB-2', 40], ['WEB-3', 10], ['WEB-4', 1]]);
+  const trend = bugTrend([bug('A', { created: ago(1) }), bug('B', { created: ago(2) }), bug('C', { created: ago(30) }), bug('D', { created: ago(400) })], [bug('E', { resolved: ago(1) })], { now });
+  assert.equal(trend.length, 8);
+  assert.equal(trend[0].week, '2026-10-19', 'eight Mondays back to this one');
+  assert.deepEqual(trend.at(-1), { week: '2026-12-07', created: 2, resolved: 1 });
+  assert.equal(trend.reduce((n, r) => n + r.created, 0), 3, 'one older than eight weeks left out');
+
+  const searched = [];
+  const wrote = [];
+  const config = {};
+  let saved = 0;
+  const captured = [];
+  const agents = [{ id: 'a1', name: 'WEB-2', status: 'running', intent: 'x', prs: { 1: { url: 'https://github.com/o/r/pull/1', state: 'OPEN' } } }, { id: 'a2', name: 'other', intent: 'Look at WEB-30 too' }];
+  const board = new BugBoard({
+    config,
+    save: () => saved++,
+    agents: () => agents,
+    capture: { take: (o) => (captured.push(o), { action: o.action, message: `Added ${o.text}` }) },
+    jira: () => ({ site: 'https://acme.atlassian.net', token: 't', email: 'e' }),
+    now: () => now,
+    search: async (jql) => (searched.push(jql), jql.includes('statusCategory') ? open : jql.includes('created >=') ? [bug('A', { created: ago(1) })] : []),
+    write: async (method, p, body) => {
+      wrote.push([method, p, body]);
+      if (p.endsWith('/gadget') && body.moduleKey.includes('average-age')) throw new Error('Jira said: no such gadget');
+      return { status: 200, body: p === '/rest/api/3/filter' ? { id: 101 } : p === '/rest/api/3/dashboard' ? { id: 202 } : {} };
+    },
+  });
+  const v = await board.view();
+  assert.equal(searched.length, 3);
+  assert.deepEqual(v.bugs.find((b) => b.key === 'WEB-2').agent, { id: 'a1', name: 'WEB-2', status: 'running', pr: { url: 'https://github.com/o/r/pull/1', state: 'OPEN' } });
+  assert.equal(v.bugs.find((b) => b.key === 'WEB-3').agent, null, 'WEB-30 is not WEB-3');
+  assert.equal(v.withAgent, 1);
+  await board.view();
+  assert.equal(searched.length, 3, 'read again only after five minutes, or when asked');
+  await board.view({ fresh: true });
+  assert.equal(searched.length, 6);
+  const md = bugMarkdown(v);
+  assert.match(md, /^# Bugs\n\n\*\*4 open\*\*, 3 unassigned, 1 with an agent on them\. Last 8 weeks: 1 created, 0 resolved \(going up\)\./);
+  assert.match(md, /\| Highest \| 1 \|[\s\S]*- \[WEB-1\]\(https:\/\/acme\.atlassian\.net\/browse\/WEB-1\) Bug WEB-1 \(120 days\)/);
+  // Scope, fixing a bug.
+  board.change({ scope: 'project = WEB', project: 'web' });
+  assert.deepEqual([config.bugBoard.scope, config.bugBoard.project, saved], ['project = WEB', 'web', 1]);
+  assert.throws(() => board.fix({ key: 'not a key' }), /by its key/);
+  assert.equal(board.fix({ key: 'WEB-3', start: true }).message, 'Added https://acme.atlassian.net/browse/WEB-3');
+  assert.deepEqual(captured[0], { text: 'https://acme.atlassian.net/browse/WEB-3', project: 'web', action: 'start' });
+  // Made in Jira: a filter, a private dashboard and its gadgets; one that Jira refuses is said, not hidden.
+  const made = await board.createInJira();
+  assert.deepEqual(wrote.slice(0, 2).map((w) => [w[0], w[1]]), [['POST', '/rest/api/3/filter'], ['POST', '/rest/api/3/dashboard']]);
+  assert.equal(wrote[0][2].jql, 'issuetype = Bug AND statusCategory != Done AND (project = WEB) ORDER BY priority DESC, created ASC');
+  assert.deepEqual([wrote[1][2].sharePermissions, wrote[1][2].name], [[], 'Open bugs (project = WEB)'], 'private to you');
+  assert.deepEqual(made.gadgets, ['Open bugs', 'By priority', 'Created vs resolved']);
+  assert.deepEqual(made.notes, ['Average age: Jira said: no such gadget']);
+  assert.deepEqual([made.filterUrl, made.dashboardUrl, made.made], ['https://acme.atlassian.net/issues/?filter=101', 'https://acme.atlassian.net/jira/dashboards/202', true]);
+  assert.match(made.next, /choose the filter "Open bugs \(project = WEB\)"/);
+  // Again: the same filter and dashboard brought up to date, no new gadgets.
+  wrote.length = 0;
+  const again = await board.createInJira();
+  assert.deepEqual(wrote.map((w) => [w[0], w[1]]), [['PUT', '/rest/api/3/filter/101'], ['PUT', '/rest/api/3/dashboard/202']]);
+  assert.equal(again.made, false);
 });
