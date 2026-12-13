@@ -87,6 +87,10 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
   - **Size and risk:** each pull request has a bar that grows with its lines changed (`+193 −12`), split into where those lines are: under a high-risk path (red, striped), other code, tests, docs, and lock files and the like. The high-risk paths are those marked in **Standards**; in a repository with none, paths that usually need a careful look (migrations, auth, payments, CI workflows, SQL) stand in, in yellow, marked as a guess (`⚠?`). Hover for the numbers and the paths. From the line counts GitHub gives; Reviews shows it too.
   - **What it changes:** a pull request at the level of features and components, the way Architecture's Logical view sees code: the features whose flow it changes (routes added or removed, the functions changed, new or gone, with their files and lines, and the callers) and the links between components that came, went or call other routes, drawn first as a small diagram (callers above, new links green, gone dotted, other routes yellow and named, components with functions changed outlined). A link it adds that breaks an architecture rule is said first and drawn red. Each feature it changes is marked **tested** or **no test**: a test reaches it when it calls one of its routes, or names one of its functions with the file that holds it, read from the tests at its head (a hint, not coverage). Its head commit is compared with the commit where it branched from the branch it targets, both read from git, so changes in the agent's folder that aren't in the pull request are left out. No model is called. **Post on the pull request** adds it as a comment, as you. Also `GET /api/agents/<id>/pr-impact?url=<pr>`, `POST /api/agents/<id>/pr-impact/post`.
 - **Triggers.** A label on a GitHub issue starts an agent for it, `/agent …` comments on an agent's pull request reach the agent, and a webhook starts agents from Jira automation or CI. No model watches, so no tokens are spent waiting.
+- **For a company.** Connects to the tools a company already has. [More](#for-a-company-model-gateway-mcp-server-outgoing-webhooks).
+  - **Model gateway:** every agent and the app's own model calls go through the company's gateway (LiteLLM, an internal proxy, Bedrock, Vertex AI), with the key kept in the vault.
+  - **MCP server:** the company's own AI assistant, an IDE or other agents can see and start agents here through MCP.
+  - **Outgoing webhooks:** signed, and they post what happens (a pull request, a merge, an agent that needs you) to the company's own systems.
 - **Repo memory.** What one agent learns about a repo (how to run its tests, a gotcha) is recorded in one line and given to every later agent there.
 - **Playbooks.** Saved requests with `{{values}}`, run in several projects at once (one agent each), by hand or every hour, day, weekday or week.
 - **Results.** Merge rate, time to a first PR and to merge, and cost per merged PR, by engine and model, by source and by project.
@@ -243,6 +247,9 @@ agentmgr explain <agent>                      # full briefing: ask, status, plan
 agentmgr remote on | off | status | rotate    # phone / remote access (see below)
 agentmgr backlog add "ask" -r <repo> [-p 1]   # queue work; also: ls, start, accept, reopen, move, limit, pause
 agentmgr notify slack --webhook <url>         # Slack alerts; also: test, status, on, off, event <name> on|off
+agentmgr gateway set --url <https> --key-secret NAME   # your company's model gateway for every agent (show, off, test)
+agentmgr mcp-server                           # AI Agent Manager as an MCP server on stdio (--new-token for HTTP, --status, --off)
+agentmgr webhooks add <https> --events agent.pr,agent.attention --secret NAME   # outgoing webhooks (ls, test, on, off, rm, hosts)
 agentmgr announce <agent>                     # what to tell the people who asked: a Slack message, an email and the details (--post, --link <url>; no agent: the settings)
 agentmgr notify phone                         # the same alerts as notifications on the phone (ntfy app); --off stops them
 agentmgr debug <agent> "what goes wrong"       # debug with an agent; no question prints its report; --fix applies the fixes
@@ -1074,6 +1081,10 @@ The agent is told as well: nothing published outside the repository, no pull req
 - **Review scorecard.** **📊 Score changes** (it also runs by itself when the agent marks its work done) scores the changes 0-100 for **Intent**, **Spec** (each acceptance criterion met, not met or unverified, with evidence), **Tests**, **Safety**, **Scope** and **Plan**, and gives an overall readiness with a recommendation: *Ready to approve*, *Look at these first* or *Not ready*, plus **Where to look**, the few hunks worth a person's time. What the app measures caps the model: failing CI or checks, code changed without tests, plan steps not ticked, criteria not assessed. **Post to PR** puts it on the pull request as a comment (again: updates it), and Push & open PR includes it in the description. It also shows as a badge in Land. Turn the automatic run off with `"scorecard": { "auto": false }`.
 - **Improve before you review.** The score shows before you open anything: 📊 on the agent's row, in its Results, and on backlog items in review. **✨ Improve** (in Results, the scorecard, Review changes, backlog items in review and the inbox, or `agentmgr improve <agent>`) sends the agent its own scorecard: the scores under 80 (lowest first, with why), the acceptance criteria not met or not verified, and where a reviewer would look. A backlog item in review is reopened with it. The agent shows *↻ Improving from 75*. When it next marks its brief done, the changes are scored again, also with the automatic run off, and the score shows how far it moved (*82 ↑7*).
 - **Explain changes** explains each change one by one: a title, what it changes, why (from the request and the conversation), the risk and what to check, in the order a reviewer should read them. Each explanation sits above its hunk, and **◀ / ▶** (or **[** and **]**) step through them, opening folded files on the way. When the agent changes the code afterwards, the page says so and **Explain again** brings it up to date. From the CLI: `agentmgr doc <agent> walkthrough`.
+  - **To share:** each explanation comes with its code, the change as a diff, so it reads on its own wherever it is put.
+    - **Copy for sharing** copies it as Markdown, for Slack, a doc, an email or a ticket. Where the page can't use the clipboard, it saves a `.md` file instead. Download, Google Drive and the CLI give the same.
+    - **Post to PR** puts it on the agent's open pull request as a comment of its own, after you confirm. Posting again updates that same comment and no other.
+    - In a comment, the code of low-risk changes is left out first to fit GitHub's limit. `POST /api/agents/:id/walkthrough/post`.
 - **Commit all** commits everything in the worktree, new files included, with your git name and email.
 - **Intent, spec and plan.** Each agent keeps INTENT.md (what was asked, written by AI Agent Manager), SPEC.md (requirements and acceptance criteria, written by the agent before it changes code) and PLAN.md (steps, ticked off as it goes) next to its brief. Open them with **Intent · Spec · Plan** or in the split view's Docs; Explain, the documents and AI review read them too. `"specs": false` in config.json stops asking agents for the spec and plan.
 - **Design doc.** Once its plan is settled (approved, with plan review on), each task agent writes DESIGN.md next to its brief and publishes it, without waiting for you, as a **claude.ai Artifact** with the diagrams drawn (its Artifact tool). The link goes in its brief's References as **Design page**. It's short on purpose, about 300-700 words: a summary, the architecture, the design, the data flow and the decisions and risks, with at most three small diagrams and nothing repeated from the spec, plan or brief. When the work is done, the agent brings it up to date and republishes the Artifact at the same link. If the tool is missing, the agent notes it and carries on. Open it with **Design doc** next to Intent · Spec · Plan; it also goes, folded, into the pull request description. It's on by default: untick **Design doc** on the new-agent form (`agentmgr add --no-design-doc`) for small fixes, or set `"designDoc": false` in config.json.
@@ -2534,6 +2545,100 @@ Every agent has the skills and MCP servers Claude Code has in its folder: yours,
   - An added MCP server loads when its session next starts. With **Restart its session now**, the session is closed and resumed with it, so nothing said is lost, but its current step is interrupted.
   - A removed one is gone from its next start.
 - **Only you.** An agent can't give itself or another agent skills or MCP servers (403). Not yet for agents in a container.
+
+## For a company: model gateway, MCP server, outgoing webhooks
+
+A company that builds its own AI development tools connects them to AI Agent Manager in three ways.
+- **Model gateway:** where the model calls go.
+- **MCP server:** how its AI tools reach the agents here.
+- **Outgoing webhooks:** how its systems hear what happens here.
+
+Each is the person's to set. An agent can't set them, and an MCP client can't either.
+
+### Model gateway
+
+Enterprises send model traffic through their own gateway, for logging, cost and data rules. Set it once and everything AI Agent Manager starts uses it: agents, the app's own model calls (reviews, readiness checks, skill drafts, summaries), MCP sessions and terminals.
+
+```bash
+agentmgr secret set ACME_LLM_KEY                       # the key goes in the vault, never in config.json
+agentmgr gateway set --url https://llm.acme.internal/anthropic --key-secret ACME_LLM_KEY \
+  --header "X-Team: platform" --model sonnet=acme-claude-sonnet
+agentmgr gateway test                                  # a one-word answer through it
+```
+
+- **A gateway that speaks Anthropic's API** (LiteLLM, Portkey, Kong, your own proxy): `--url`, plus the key sent as a bearer token (`--auth x-api-key` sends it as `x-api-key`). Headers can come from the vault too: `--header "X-Key: secret:NAME"`.
+- **Amazon Bedrock:** `--provider bedrock --region us-west-2 [--profile name] [--url <a gateway in front of Bedrock>]`. AWS credentials are as Claude Code finds them.
+- **Google Vertex AI:** `--provider vertex --region us-east5 --project <id> [--url …]`.
+- **Model names:** `--model opus=… --model sonnet=… --model haiku=…` map Claude Code's names to the gateway's.
+- **Codex agents:** `--codex-url <an OpenAI-API gateway> --codex-key-secret NAME`.
+
+It sets Claude Code's own variables in the daemon's environment:
+- `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_DEFAULT_*_MODEL` for a gateway that speaks Anthropic's API;
+- `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION` for Bedrock, or `CLAUDE_CODE_USE_VERTEX` and `CLOUD_ML_REGION` for Vertex AI;
+- `OPENAI_BASE_URL` for Codex.
+
+How it behaves:
+- **Containers:** agents running in a container get it too.
+- **Starting and stopping:** an agent started from then on uses it; one already running keeps what it started with. `agentmgr gateway off` takes it all back, and a value you had in your own shell comes back with it.
+- **Keys:** a key read from the vault is masked in every log.
+- **Addresses:** an address must be https, or http on this computer.
+- **API:** `GET` and `PUT /api/gateway` (`{ claude, codex }` or `{ off: true }`), `POST /api/gateway/test`.
+
+### AI Agent Manager as an MCP server
+
+A company's AI assistant, an IDE, or another team's agents can work with the agents here through [MCP](https://modelcontextprotocol.io). It has these tools:
+
+| Tool | What it does |
+| --- | --- |
+| `list_projects` | The projects here, with the shortcut each tool takes |
+| `list_agents` | What each agent is doing, whether it needs the person, and its pull requests; filter by project or status |
+| `get_agent` | One agent in full, with its brief |
+| `needs_attention` | What waits on the person: questions, prompts, plans and results to review. Read only |
+| `start_agent` | Starts an agent on a task in a project |
+| `tell_agent` | Sends an agent a message, as if typed in its session |
+| `add_to_backlog` | Adds a task for an agent to pick up |
+
+- **On this computer:** a client starts `agentmgr mcp-server` as a program (stdio). For Claude Code: `claude mcp add agentmanager -- agentmgr mcp-server`; for Claude Desktop or an IDE, the same command in its MCP settings.
+- **Over HTTP:** `agentmgr mcp-server --new-token` turns on `POST /mcp` on the daemon and prints a bearer token, once. Only its hash is kept, and a new one replaces the old. `--off` turns it off, and `--status` says whether it is on. For Claude Code: `claude mcp add --transport http agentmanager http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"`. Other machines reach it through remote access.
+- **Decisions stay with the person.** Each tool calls the app's own API as a caller that is not the person, so the MCP client can't:
+  - answer a permission prompt;
+  - change how far an agent goes on its own;
+  - add skills, give secrets, merge or release.
+
+  An agent it starts asks before anything risky, by the permission mode you chose. Policies (plugins) apply, and each call is heard as `mcp.call`.
+
+### Outgoing webhooks
+
+What happens here, posted as it happens to the address of a company system: an internal portal, a data pipeline, an incident tool, a bot.
+
+```bash
+agentmgr secret set ACME_HOOK_SECRET
+agentmgr webhooks add https://hooks.acme.internal/agentmanager --events agent.pr,agent.merge,agent.attention --secret ACME_HOOK_SECRET
+agentmgr webhooks test <id>
+agentmgr webhooks hosts acme.internal          # only addresses on these hosts are allowed
+```
+
+- **Events.** Each webhook names the events it wants:
+  - `agent.created`, `agent.starting`, `agent.stopping`, `agent.removed`;
+  - `agent.commit`, `agent.pr`, `agent.merge`;
+  - `agent.attention`: the agent needs the person, with `kind` saying how: `needsInput`, `question`, `blocked`, `stuck`, `conflict`, `review`, `error`, `waiting` and others. It is sent whether or not Slack alerts are on;
+  - `skill.added`, `skill.updated` and the other skill changes;
+  - `hub.action`.
+
+  `skill.*` names a family, and `*` all of them except what people typed to agents (`agent.message`), MCP tool runs and allowed prompts, which come only when named.
+- **Delivery:**
+  - `POST` with JSON `{ id, event, at, data }`, redacted like the logs;
+  - headers `x-agentmgr-event`, `x-agentmgr-delivery` and `x-agentmgr-timestamp`;
+  - with a secret, `x-agentmgr-signature: sha256=<HMAC-SHA256 of "<timestamp>.<body>">`. Check it, and the timestamp, at the other end;
+  - tried 3 times on a network error or a 5xx; a 4xx is not tried again.
+- **Addresses:** https only, or http on this computer, with no name or key in the address. `hosts` limits them to a company's own domains. A webhook whose secret is not in the vault sends nothing.
+- **API:**
+  - `GET` and `POST /api/webhooks/out`;
+  - `PATCH` and `DELETE /api/webhooks/out/:id`;
+  - `POST /api/webhooks/out/:id/test`;
+  - `PUT /api/webhooks/out-hosts`.
+
+  The last 100 deliveries, with what came back, are in the `GET`.
 
 ## MCP servers and tools
 

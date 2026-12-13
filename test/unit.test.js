@@ -1459,7 +1459,8 @@ test('walkthrough: hunks numbered and capped, the reply mapped back in its order
   assert.equal(walkthroughHunks(files, { maxChars: 12 }).cut, true, 'stops at the size cap');
   const w = walkthroughFrom({ summary: 'S', changes: [{ id: 'H2', title: 'Second', risk: 'high' }, { id: 'H2', title: 'dup' }, { id: 'H7' }] }, hunks);
   assert.deepEqual(w.changes.map((c) => [c.head, c.title, c.risk, Boolean(c.unexplained)]), [['@@ -9,1 +9,2 @@', 'Second', 'high', false], ['@@ -1,2 +1,2 @@', '', 'low', true]]);
-  assert.match(walkthroughMarkdown(w, 'x'), /^# Changes explained: x\n\nS\n\n## 1\. Second\n\n`a\.js` · `@@ -9,1 \+9,2 @@` · risk: high/);
+  assert.match(walkthroughMarkdown(w, 'x'), /^# Changes explained: x\n\nS\n\n_2 changes: 1 high risk\. In the order to read them\._\n\n## 1\. Second\n\n`a\.js` · `@@ -9,1 \+9,2 @@` · risk: high\n\n```diff\n nine\n\+ten\n```\n/, 'each change with its code');
+  assert.doesNotMatch(walkthroughMarkdown(w, 'x', { maxChars: 140 }), /```diff/, 'the code left out to fit');
 });
 
 test('jira: the issue a request starts with, the words after the link, and where its summary is fetched', async () => {
@@ -13797,4 +13798,157 @@ test('skills from photos and videos: frames through a video, the prompt, the ans
   store.data.skillDrafts[0].status = 'reading';
   const again = new SkillDrafts({ store, skills, dir: path.join(root, 'drafts'), look: async () => '' });
   assert.equal(again.one(d0.id).status, 'failed');
+});
+
+test('model gateway: settings checked, the variables for Anthropic-API, Bedrock, Vertex and Codex gateways, keys from the vault, applied and taken back', async () => {
+  const { gatewaySettings, gatewayEnv, applyGateway, gatewayView, gatewayUrl } = await import('../src/gateway.js');
+  const { redact, forgetSecrets } = await import('../src/redact.js');
+  assert.equal(gatewayUrl('https://llm.acme.internal/anthropic/'), 'https://llm.acme.internal/anthropic');
+  assert.equal(gatewayUrl('http://localhost:4000'), 'http://localhost:4000');
+  for (const bad of ['http://llm.acme.com', 'https://user:key@llm.acme.com', 'ftp://x', 'nope']) assert.equal(gatewayUrl(bad), null, bad);
+  assert.throws(() => gatewaySettings({ claude: { provider: 'anthropic' } }), /needs its address/);
+  assert.throws(() => gatewaySettings({ claude: { baseUrl: 'http://llm.acme.com' } }), /must be https/);
+  assert.throws(() => gatewaySettings({ claude: { baseUrl: 'https://x', keySecret: 'lower case' } }), /names a secret/);
+  assert.throws(() => gatewaySettings({ claude: { baseUrl: 'https://x', headers: { 'X-A': 'a\nb' } } }), /one line/);
+  assert.throws(() => gatewaySettings({ claude: { provider: 'bedrock' } }), /region/);
+  assert.throws(() => gatewaySettings({ claude: { provider: 'vertex', region: 'us-east5' } }), /project/);
+  assert.equal(gatewaySettings({}).enabled, false);
+  const vault = { ACME_LLM_KEY: 'sk-acme-0123456789abcdef', ACME_TEAM: 'team-secret-123456' };
+  const secret = (n) => vault[n] ?? null;
+  const s = gatewaySettings({ claude: { baseUrl: 'https://llm.acme.internal', keySecret: 'ACME_LLM_KEY', headers: { 'X-Team': 'platform', 'X-Team-Key': 'secret:ACME_TEAM' }, models: { sonnet: 'acme-sonnet' } }, codex: { baseUrl: 'https://llm.acme.internal/openai', keySecret: 'MISSING_KEY' } });
+  const { env, missing } = gatewayEnv(s, secret);
+  assert.deepEqual(env, {
+    ANTHROPIC_BASE_URL: 'https://llm.acme.internal',
+    ANTHROPIC_AUTH_TOKEN: 'sk-acme-0123456789abcdef',
+    ANTHROPIC_CUSTOM_HEADERS: 'X-Team: platform\nX-Team-Key: team-secret-123456',
+    ANTHROPIC_DEFAULT_SONNET_MODEL: 'acme-sonnet',
+    OPENAI_BASE_URL: 'https://llm.acme.internal/openai',
+  });
+  assert.deepEqual(missing, ['MISSING_KEY']);
+  assert.equal(redact('key sk-acme-0123456789abcdef in a log'), 'key [redacted] in a log', 'a key read from the vault is masked in logs');
+  forgetSecrets();
+  assert.equal(gatewayEnv(gatewaySettings({ claude: { baseUrl: 'https://x', keySecret: 'ACME_LLM_KEY', auth: 'x-api-key' } }), secret).env.ANTHROPIC_API_KEY, 'sk-acme-0123456789abcdef');
+  assert.deepEqual(gatewayEnv(gatewaySettings({ claude: { provider: 'bedrock', region: 'us-west-2', profile: 'llm', baseUrl: 'https://bedrock-gw.acme.internal' } })).env, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: 'us-west-2', AWS_PROFILE: 'llm', ANTHROPIC_BEDROCK_BASE_URL: 'https://bedrock-gw.acme.internal' });
+  assert.deepEqual(gatewayEnv(gatewaySettings({ claude: { provider: 'vertex', region: 'us-east5', project: 'acme-ai' } })).env, { CLAUDE_CODE_USE_VERTEX: '1', CLOUD_ML_REGION: 'us-east5', ANTHROPIC_VERTEX_PROJECT_ID: 'acme-ai' });
+  // Applied to an environment, changed, then taken off: the person's own value comes back.
+  const target = { ANTHROPIC_BASE_URL: 'https://mine.example', PATH: '/bin' };
+  applyGateway(s, secret, target);
+  assert.equal(target.ANTHROPIC_BASE_URL, 'https://llm.acme.internal');
+  assert.equal(target.OPENAI_BASE_URL, 'https://llm.acme.internal/openai');
+  applyGateway(gatewaySettings({ claude: { provider: 'bedrock', region: 'eu-west-1' } }), secret, target);
+  assert.equal(target.ANTHROPIC_BASE_URL, 'https://mine.example', 'restored when the new one does not set it');
+  assert.equal('OPENAI_BASE_URL' in target, false);
+  assert.equal(target.AWS_REGION, 'eu-west-1');
+  applyGateway(gatewaySettings(null), secret, target);
+  assert.deepEqual(target, { ANTHROPIC_BASE_URL: 'https://mine.example', PATH: '/bin' });
+  const view = gatewayView(s, secret);
+  assert.equal(JSON.stringify(view).includes('sk-acme'), false, 'no key in the view');
+  assert.deepEqual([view.claude.keyThere, view.codex.keyThere], [true, false]);
+});
+
+test('outgoing webhooks: addresses checked, events matched, deliveries signed and redacted, retried on 5xx and not on 4xx', async () => {
+  const { OutHooks, hookUrl, wants, signature } = await import('../src/outhooks.js');
+  assert.equal(hookUrl('https://hooks.acme.com/x'), 'https://hooks.acme.com/x');
+  assert.equal(hookUrl('http://hooks.acme.com/x'), null);
+  assert.equal(hookUrl('http://127.0.0.1:9000/h'), 'http://127.0.0.1:9000/h');
+  assert.equal(hookUrl('https://evil.example/x', ['acme.com']), null);
+  assert.equal(hookUrl('https://ci.acme.com/x', ['acme.com']), 'https://ci.acme.com/x');
+  assert.ok(wants({ events: ['*'] }, 'agent.pr'));
+  assert.ok(!wants({ events: ['*'] }, 'agent.message'), 'what people type is not in *');
+  assert.ok(wants({ events: ['agent.message'] }, 'agent.message'));
+  assert.ok(wants({ events: ['skill.*'] }, 'skill.added'));
+  assert.ok(!wants({ events: ['skill.*'] }, 'agent.pr'));
+  const sent = [];
+  let reply = 200;
+  const config = {};
+  const vault = { HOOK_SECRET: 'whsec-0123456789' };
+  const hooks = new OutHooks({ config, secret: (n) => vault[n] ?? null, delays: [0, 1, 1], fetchImpl: async (url, o) => (sent.push({ url, ...o }), { ok: reply < 300, status: reply }) });
+  assert.throws(() => hooks.add({ url: 'http://acme.com/h' }), /must be https/);
+  assert.throws(() => hooks.add({ url: 'https://acme.com/h', events: ['Bad Event'] }), /Events are names/);
+  assert.throws(() => hooks.add({ url: 'https://acme.com/h', secret: 'nope' }), /names a secret/);
+  const h = hooks.add({ url: 'https://ci.acme.com/agentmanager', events: ['agent.pr', 'agent.attention'], secret: 'HOOK_SECRET' });
+  assert.deepEqual(config.webhooks.out.map((x) => x.id), [h.id]);
+  await hooks.emit('agent.created', { agent: { id: 'a1' } });
+  assert.equal(sent.length, 0, 'an event it did not ask for');
+  await hooks.emit('agent.pr', { agent: { id: 'a1', intent: `push with ghp_${'a'.repeat(36)}` }, url: 'https://github.com/o/r/pull/1', at: '2026-12-12T00:00:00Z' });
+  assert.equal(sent.length, 1);
+  const d = sent[0];
+  const body = JSON.parse(d.body);
+  assert.deepEqual([body.event, body.at, body.data.url], ['agent.pr', '2026-12-12T00:00:00Z', 'https://github.com/o/r/pull/1']);
+  assert.match(body.data.agent.intent, /\[redacted\]/, 'a token in the payload is masked');
+  assert.equal(d.headers['x-agentmgr-signature'], signature('whsec-0123456789', d.headers['x-agentmgr-timestamp'], d.body), 'signed over timestamp and body');
+  assert.equal(d.headers['x-agentmgr-event'], 'agent.pr');
+  // A 5xx is tried again; a 4xx is not.
+  reply = 503;
+  const e1 = (await hooks.emit('agent.attention', { kind: 'needsInput' }))[0];
+  assert.deepEqual([e1.attempts, e1.error], [3, 'HTTP 503']);
+  reply = 410;
+  const e2 = (await hooks.emit('agent.attention', { kind: 'needsInput' }))[0];
+  assert.equal(e2.attempts, 1);
+  // Off, a missing secret, removed.
+  hooks.change(h.id, { enabled: false });
+  const before = sent.length;
+  await hooks.emit('agent.pr', {});
+  assert.equal(sent.length, before);
+  hooks.change(h.id, { enabled: true });
+  delete vault.HOOK_SECRET;
+  reply = 200;
+  assert.match((await hooks.test(h.id)).error, /not in the vault/);
+  assert.equal(sent.length, before, 'not sent unsigned');
+  hooks.remove(h.id);
+  assert.deepEqual(hooks.list().hooks, []);
+});
+
+test('MCP server: initialize, the tools listed with their hints, a call through the API as a caller that is not the person, errors as tool errors', async () => {
+  const { mcpHandler, answer, TOOLS, MCP_CALLER, apiCaller, serveStdio } = await import('../src/mcpserver.js');
+  const calls = [];
+  const heard = [];
+  const call = async (method, route, body) => {
+    calls.push({ method, route, body });
+    if (route === '/projects') return [{ shortcut: 'web', name: 'Web', repo: 'git@x:web.git', dir: '/w', secretField: 'x' }];
+    if (route === '/agents' && method === 'GET') return [{ id: 'a1', name: 'fix-login', status: 'running', intent: 'Fix login', projectInfo: { shortcut: 'web' }, runtime: { attention: 'Allow Bash?' }, prs: { 1: { url: 'u', state: 'OPEN', checks: { state: 'passed' } } } }, { id: 'z', kind: 'assistant', name: 'assistant' }];
+    if (route === '/agents' && method === 'POST') return [{ id: 'a2', name: body.name ?? 'new', status: 'preparing', intent: body.intent, projectInfo: { shortcut: body.project } }];
+    if (route === '/inbox') return [{ kind: 'prompt', agentId: 'a1', agentName: 'fix-login', project: 'Web', title: 'Allow Bash?' }];
+    if (route.endsWith('/tell')) throw new Error('No agent matches "ghost"');
+    return {};
+  };
+  const handle = mcpHandler({ call, version: '9.9.9', heard: (...a) => heard.push(a) });
+  const init = await answer(handle, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+  assert.deepEqual([init.result.protocolVersion, init.result.serverInfo.name, init.result.serverInfo.version], ['2025-06-18', 'ai-agentmanager', '9.9.9']);
+  assert.equal(await answer(handle, { jsonrpc: '2.0', method: 'notifications/initialized' }), null, 'no reply to a notification');
+  const list = (await answer(handle, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).result.tools;
+  assert.deepEqual(list.map((t) => t.name), TOOLS.map((t) => t.name));
+  assert.ok(list.every((t) => t.inputSchema && !('run' in t)));
+  assert.equal(list.find((t) => t.name === 'list_agents').annotations.readOnlyHint, true);
+  assert.equal(list.find((t) => t.name === 'start_agent').annotations.readOnlyHint, false);
+  const run = async (name, args) => (await answer(handle, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } })).result;
+  assert.deepEqual(JSON.parse((await run('list_projects', {})).content[0].text), [{ shortcut: 'web', name: 'Web', repo: 'git@x:web.git', dir: '/w' }]);
+  const agents = JSON.parse((await run('list_agents', { project: 'web' })).content[0].text);
+  assert.deepEqual(agents.map((a) => [a.name, a.needsYou, a.pullRequests[0].checks]), [['fix-login', 'Allow Bash?', 'passed']], 'not the assistant');
+  const started = JSON.parse((await run('start_agent', { task: 'Add dark mode', project: 'web' })).content[0].text);
+  assert.equal(started.started.task, 'Add dark mode');
+  assert.deepEqual(calls.at(-1), { method: 'POST', route: '/agents', body: { intent: 'Add dark mode', project: 'web', name: undefined } });
+  assert.deepEqual((await run('start_agent', { task: 'x' })), { content: [{ type: 'text', text: 'project is required' }], isError: true });
+  const failed = await run('tell_agent', { agent: 'ghost', message: 'hi' });
+  assert.deepEqual([failed.isError, failed.content[0].text], [true, 'No agent matches "ghost"']);
+  assert.deepEqual(JSON.parse((await run('needs_attention', {})).content[0].text)[0], { kind: 'prompt', agent: 'fix-login', agentId: 'a1', project: 'Web', what: 'Allow Bash?', at: null });
+  assert.deepEqual(heard.map((h) => [h[0], h[2]]), [['list_projects', true], ['list_agents', true], ['start_agent', true], ['tell_agent', false], ['needs_attention', true]]);
+  assert.equal((await answer(handle, { jsonrpc: '2.0', id: 4, method: 'resources/list' })).error.code, -32601);
+  assert.equal((await answer(handle, { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'rm_rf' } })).error.code, -32602);
+  const batch = await answer(handle, [{ jsonrpc: '2.0', id: 6, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/x' }]);
+  assert.deepEqual(batch, [{ jsonrpc: '2.0', id: 6, result: {} }]);
+  // The API is called as a caller that is not the person.
+  let seen;
+  await apiCaller('http://h', async (url, o) => ((seen = { url, ...o }), { ok: true, json: async () => [] }))('GET', '/projects');
+  assert.deepEqual([seen.url, seen.headers['x-agentmgr-agent'], seen.headers['x-agentmgr']], ['http://h/api/projects', MCP_CALLER, '1']);
+  // stdio: one reply a line, nothing else on stdout.
+  const { PassThrough } = await import('node:stream');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const lines = [];
+  output.on('data', (c) => lines.push(...String(c).split('\n').filter(Boolean)));
+  serveStdio(handle, { input, output });
+  input.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\nnot json\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(lines.map((l) => JSON.parse(l)), [{ jsonrpc: '2.0', id: 1, result: {} }, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }]);
 });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -112,6 +113,10 @@ import { laneOf, laneSettings, listeners, previewPorts, processes } from './lane
 import { LocalModels } from './localmodels.js';
 import { Skills } from './skills.js';
 import { SkillDrafts } from './skillmedia.js';
+import { applyGateway, gatewaySettings, gatewayView } from './gateway.js';
+import { OutHooks } from './outhooks.js';
+import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
+const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
 import { Milestones } from './milestones.js';
 import { Decisions } from './decisions.js';
 import { Debt } from './debt.js';
@@ -166,6 +171,9 @@ const PUBLIC_REMOTE_API = new Set(['POST /api/login', 'GET /api/session']);
 // ever installs an official release from where this copy came from (git tag or npm) and restarts.
 const LOCAL_ONLY_API = /^\/api\/(remote(\/|$)|notify(\/|$)|hub(\/|$)|triggers(\/|$)|service$|jira(\/check)?$|isolation\/|screen\/settings$|announce\/slack$|editors$|agentkit\/connect$|agents\/[\w-]+\/open-in$|local-models\/settings$|shutdown$)/;
 const HOOK_PATH = '/api/hooks/agents';
+// AI Agent Manager as an MCP server over HTTP (mcpserver.js): a bearer token instead of a sign-in.
+const MCP_PATH = '/mcp';
+const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const REPORT_PATH = '/api/agentkit/report';
 const NO_REPO_KINDS = new Set(['general', 'assistant']);
 
@@ -182,6 +190,28 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   registerAcpEngines(config);
   const manager = new AgentManager({ store, config, plugins });
   manager.setMaxListeners(40); // each feature below listens for changes
+  // A company's model gateway (gateway.js): in this process's environment before anything is started,
+  // so agents, the app's own model calls and terminals all go through it. Keys come from the vault.
+  const vaultSecret = (name) => {
+    try {
+      return manager.vault?.store.get(name) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const useGateway = () => {
+    const r = applyGateway(gatewaySettings(config.modelGateway), vaultSecret);
+    if (r.vars.length) console.log(`[agentmgr] model gateway: ${r.vars.join(', ')}${r.missing.length ? `; not in the vault: ${r.missing.join(', ')}` : ''}`);
+    return r;
+  };
+  try {
+    useGateway();
+  } catch (e) {
+    console.log(`[agentmgr] model gateway not used: ${e.message}`);
+  }
+  // Outgoing webhooks (outhooks.js): every event plugins hear, posted to the addresses that want it.
+  const outHooks = new OutHooks({ config, secret: vaultSecret, save: () => saveConfig({ webhooks: config.webhooks }), log: (m) => console.log(`[agentmgr] ${m}`) });
+  plugins.listeners.push({ name: 'webhooks', fn: outHooks.listener() });
   const localModels = new LocalModels({ config, save: saveConfig });
   localModels.view().catch(() => {});
   const backlog = new Backlog({ manager, store, config });
@@ -944,11 +974,15 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     // So do agents built with agentkit reporting in (from this computer or another one).
     const reportPath = req.method === 'POST' && req.url.split('?')[0] === REPORT_PATH;
     const reporting = reportPath && tokenMatches(bearer, reports.token);
+    // And MCP clients, with the token `agentmgr mcp-server --new-token` made (its hash is kept).
+    const mcpPath = req.url.split('?')[0] === MCP_PATH;
+    const mcpIn = mcpPath && Boolean(bearer) && tokenMatches(sha256(bearer), config.mcpServer?.enabled ? config.mcpServer.tokenHash : null);
     const why = denied(req);
-    if (why && !((hook || reporting) && why === 'Sign in required')) return res.status(why === 'Sign in required' ? 401 : 403).json({ error: why });
+    if (why && !((hook || reporting || mcpIn) && why === 'Sign in required')) return res.status(why === 'Sign in required' ? 401 : 403).json({ error: why });
     if (req.url.split('?')[0] === HOOK_PATH && !hook) return res.status(401).json({ error: 'Bad or missing token' });
     if (reportPath && !reporting) return res.status(401).json({ error: 'Bad or missing report token' });
-    if (!hook && !reporting && !['GET', 'HEAD'].includes(req.method) && req.headers[CLIENT_HEADER] !== '1') {
+    if (mcpPath && !mcpIn) return res.status(401).set('www-authenticate', 'Bearer').json({ error: config.mcpServer?.enabled ? 'Bad or missing token' : 'The MCP server is off: agentmgr mcp-server --new-token turns it on' });
+    if (!hook && !reporting && !mcpIn && !['GET', 'HEAD'].includes(req.method) && req.headers[CLIENT_HEADER] !== '1') {
       return res.status(403).json({ error: `Missing ${CLIENT_HEADER} header` });
     }
     next();
@@ -1144,6 +1178,12 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   });
   // All of an agent's documents to Google Drive (through the Claude account's Google Drive connector).
   api.post('/agents/:id/drive', wrap((req) => manager.publishToDrive(req.params.id)));
+  // The changes explained, each with its code, on the pull request: the person's click (private agents are refused).
+  api.post('/agents/:id/walkthrough/post', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Posting on a pull request is for the person, not an agent');
+    mustBeShareable(manager.mustGet(req.params.id), 'Posting the explanations on the pull request');
+    return review.postWalkthrough(req.params.id);
+  }));
   api.post('/agents/:id/scorecard/post', wrap((req) => (mustBeShareable(manager.mustGet(req.params.id), 'Posting the scorecard on the pull request'), review.postScorecard(req.params.id))));
   // Improve: its scorecard goes back to the agent; a backlog item in review is reopened with it.
   api.post(
@@ -1852,6 +1892,57 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.post('/triggers/poll', wrap(async () => ({ ...(await triggers.poll()), ...triggers.view() })));
   api.post('/hooks/agents', wrap((req) => triggers.hook(req.body ?? {})));
+  // For a company: its model gateway, outgoing webhooks and the MCP server's token. The person's to set; an agent can't.
+  const yourSetting = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is set by the person, not by an agent`);
+  };
+  api.get('/gateway', wrap((req) => (yourSetting(req, 'The model gateway'), gatewayView(gatewaySettings(config.modelGateway), vaultSecret))));
+  api.put('/gateway', wrap((req) => {
+    yourSetting(req, 'The model gateway');
+    const body = req.body ?? {};
+    const next = body.off ? null : gatewaySettings({ claude: body.claude ?? null, codex: body.codex ?? null });
+    if (next && !next.claude && !next.codex) throw fail(400, 'Give claude, codex or both; or off');
+    // Replaced whole, not merged with what was there.
+    config.modelGateway = next ? { claude: next.claude, codex: next.codex } : undefined;
+    saveConfig({ modelGateway: null });
+    if (next) saveConfig({ modelGateway: config.modelGateway });
+    const r = useGateway();
+    return { ...gatewayView(gatewaySettings(config.modelGateway), vaultSecret), applied: r.vars, note: next ? 'Agents and sessions started from now on use it; running ones keep what they started with.' : 'Off: agents started from now on use Claude Code and Codex as they are set up here.' };
+  }));
+  // A one-word answer through the gateway: the address, the key and the model work.
+  api.post('/gateway/test', wrap(async (req) => {
+    yourSetting(req, 'Testing the model gateway');
+    const t0 = Date.now();
+    const text = await manager.oneShot(null, 'Reply with the single word OK and nothing else.', { ...manager.writerFor({ engine: 'claude' }), timeoutMs: 120_000 });
+    return { ok: /\bOK\b/i.test(String(text)), answer: String(text ?? '').trim().slice(0, 300), ms: Date.now() - t0, vars: gatewayView(gatewaySettings(config.modelGateway), vaultSecret).vars };
+  }));
+  api.get('/webhooks/out', wrap((req) => (yourSetting(req, 'Outgoing webhooks'), outHooks.list())));
+  api.post('/webhooks/out', wrap((req) => (yourSetting(req, 'Outgoing webhooks'), outHooks.add(req.body ?? {}))));
+  api.patch('/webhooks/out/:id', wrap((req) => (yourSetting(req, 'Outgoing webhooks'), outHooks.change(req.params.id, req.body ?? {}))));
+  api.delete('/webhooks/out/:id', wrap((req) => (yourSetting(req, 'Outgoing webhooks'), outHooks.remove(req.params.id))));
+  api.post('/webhooks/out/:id/test', wrap((req) => (yourSetting(req, 'Outgoing webhooks'), outHooks.test(req.params.id))));
+  api.put('/webhooks/out-hosts', wrap((req) => {
+    yourSetting(req, 'Outgoing webhooks');
+    const hosts = (Array.isArray(req.body?.hosts) ? req.body.hosts : []).map((h) => String(h).trim().toLowerCase()).filter((h) => /^\.?[a-z0-9.-]+$/.test(h));
+    outHooks.settings.allowedHosts = [...new Set(hosts)];
+    saveConfig({ webhooks: config.webhooks });
+    return outHooks.list();
+  }));
+  api.get('/mcp-server', wrap(() => ({ enabled: Boolean(config.mcpServer?.enabled && config.mcpServer?.tokenHash), url: `http://127.0.0.1:${port}${MCP_PATH}`, since: config.mcpServer?.createdAt ?? null, tools: TOOL_NAMES })));
+  // A new token turns it on (an old one stops working); shown once, only its hash is kept.
+  api.post('/mcp-server/token', wrap((req) => {
+    yourSetting(req, 'The MCP server');
+    const token = `amcp_${crypto.randomBytes(24).toString('base64url')}`;
+    config.mcpServer = { enabled: true, tokenHash: sha256(token), createdAt: new Date().toISOString() };
+    saveConfig({ mcpServer: config.mcpServer });
+    return { token, url: `http://127.0.0.1:${port}${MCP_PATH}` };
+  }));
+  api.delete('/mcp-server/token', wrap((req) => {
+    yourSetting(req, 'The MCP server');
+    config.mcpServer = { enabled: false, tokenHash: null, createdAt: null };
+    saveConfig({ mcpServer: config.mcpServer });
+    return { enabled: false };
+  }));
   api.get('/agents/:id/memory', wrap((req) => memory.read(req.params.id)));
   api.put('/agents/:id/memory', wrap((req) => memory.write(req.params.id, req.body?.text)));
   api.post('/agents/:id/learn', wrap((req) => memory.learn(req.params.id, req.body?.text, { by: req.headers['x-agentmgr-agent'] ? undefined : 'you' })));
@@ -3081,6 +3172,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return { ok: true };
   }));
   plugins.mount(api, express); // /api/ext/<plugin>, behind the same checks
+  // AI Agent Manager as an MCP server over HTTP (mcpserver.js): JSON-RPC in, JSON out; the token checked above.
+  const mcpHandle = mcpHandler({ call: apiCaller(`http://127.0.0.1:${port}`), version: pkgVersion, heard: (tool, args, ok) => plugins.emit('mcp.call', { tool, ok, args: Object.keys(args ?? {}) }) });
+  app.post(MCP_PATH, async (req, res) => {
+    const reply = await mcpAnswer(mcpHandle, req.body);
+    if (!reply) return res.status(202).end();
+    res.json(reply);
+  });
+  app.all(MCP_PATH, (req, res) => res.status(405).set('allow', 'POST').json({ error: 'POST JSON-RPC to this address' }));
   app.use('/api', api);
 
   // ---------------------------------------------------------- WebSockets (local UI and CLI)
