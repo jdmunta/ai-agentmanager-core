@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.129.0 (2026-12-13)
+
+- **Capture from anywhere.** You can send work to AI Agent Manager in seconds from anywhere: from the capture page (`/capture.html`, which you can add to your Home Screen), from an iPhone Share Sheet shortcut that uses a capture token, or with `agentmgr capture "…"`. Words, links, photos and files go to the backlog, start an agent now, or draft a skill. A shared Jira or GitHub link names the task after its ticket. The capture token is off until you create one, and only its sha256 is kept.
+- **Bugs dashboard.** A new bugs dashboard is in the Jira window and in `agentmgr bugboard`. It shows open bugs by priority, age, status, assignee and component, and how many were created against resolved over 8 weeks. For each bug it shows the agent on it and its pull request; if there isn't one, you can choose Fix with an agent (to the backlog) or Start now. A JQL clause sets which bugs it covers, and Copy gives it as Markdown. It only reads Jira, unless you press **Make it in Jira**. That creates, or updates, a saved filter and a dashboard on your Jira site, private to you until you share them there.
+- **For a company, in Settings.** The model gateway, the MCP server token and outgoing webhooks can now be set in Settings, as well as from the CLI.
+- **Release notes in plans.** `agentmgr release --plan --notes <file>` now uses the notes you give.
+
 ## 1.128.0 (2026-12-12)
 
 - **Model gateway.** You can route agents through your company's own model gateway: an Anthropic-API gateway (base URL, auth token, custom headers, model aliases), Bedrock, Vertex AI, or an OpenAI-API gateway for Codex. Set it with `agentmgr gateway set|show|off|test` or `GET/PUT /api/gateway`; agents, one-shots, MCP sessions, terminals and containers all use it, keys come from the vault and are masked in logs, and turning it off restores the previous values.
