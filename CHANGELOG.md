@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.128.0 (2026-12-12)
+
+- **Model gateway.** You can route agents through your company's own model gateway: an Anthropic-API gateway (base URL, auth token, custom headers, model aliases), Bedrock, Vertex AI, or an OpenAI-API gateway for Codex. Set it with `agentmgr gateway set|show|off|test` or `GET/PUT /api/gateway`; agents, one-shots, MCP sessions, terminals and containers all use it, keys come from the vault and are masked in logs, and turning it off restores the previous values.
+- **AI Agent Manager as an MCP server.** Other AI tools can list projects and agents, see what needs attention, start an agent, tell an agent something, or add to the backlog through MCP. It runs over stdio (`agentmgr mcp-server`) or `POST /mcp` with a bearer token made by `--new-token` (off by default, only the token's sha256 is kept), and every person-only check still applies.
+- **Outgoing webhooks.** Send events to your own systems with `agentmgr webhooks` or `/api/webhooks/out*`. Payloads are signed with HMAC-SHA256 over `timestamp.body`, redacted, retried up to 3 times on network errors and 5xx, and only sent to allowed hosts; `*` leaves out `agent.message`, `mcp.run` and `agent.prompt.allowed`.
+- **Attention event.** A new `agent.attention` event is sent when an agent needs you, whether Slack alerts are on or off.
+- **Shareable change explanations.** Explanations of changes are now kept and shared with their code.
+
 ## 1.127.0 (2026-12-12)
 
 - **Skills from photos and videos.** Turn photos and screen recordings into reusable skills: frames are taken from videos with ffmpeg (HEIC photos are converted too), and a read-only Claude Code drafts a skill from them, keeping real frames as reference files. From the draft you can edit it, read the pictures again, put it away, add it as a skill, give it to a running agent, or start a new agent with it. Use "From photos or a video" in Skills or `agentmgr skills learn <files...>` with `drafts`, `draft`, `keep`, `give`, `drop` and `relearn`; agents can create drafts, but only a person can edit, add, give or delete them.
