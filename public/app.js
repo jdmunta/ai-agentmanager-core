@@ -44,6 +44,7 @@ import { initSlackbot } from '/slackui.js';
 import { initCloud } from '/cloudui.js';
 import { initDesign, initFocus, needClass } from '/thinking.js';
 import { initMenu } from '/menu.js';
+import { initCompany } from '/company.js';
 import { initScreen } from '/screen.js';
 import { initSupport } from '/support.js';
 import { initCode } from '/code.js';
@@ -282,6 +283,10 @@ initSetup({ api, esc, $ });
 const updateUi = initUpdate({ api, esc, toast, $ });
 const engineUi = initEngineUpdates({ api, esc, toast, $, restart: () => updateUi.restart() });
 initMenu({ api, esc, toast, $ });
+// For a company, in Settings: its model gateway, the MCP server and outgoing webhooks (company.js).
+const companyUi = initCompany({ api, $, esc, toast: (m, ms) => toast(m, ms) });
+$('#settings-btn').addEventListener('click', () => companyUi.load());
+$('#settings-dialog').addEventListener('close', () => companyUi.forget()); // a new MCP token is shown once
 const supportUi = initSupport({ api, $, esc, toast });
 $('#support-btn').onclick = () => supportUi.open();
 initMachine({ api, esc, toast, $, Terminal, FitAddon });

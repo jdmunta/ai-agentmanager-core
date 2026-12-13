@@ -115,6 +115,8 @@ import { Skills } from './skills.js';
 import { SkillDrafts } from './skillmedia.js';
 import { applyGateway, gatewaySettings, gatewayView } from './gateway.js';
 import { OutHooks } from './outhooks.js';
+import { Capture, looksLikeText } from './capture.js';
+import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
 import { Milestones } from './milestones.js';
@@ -173,6 +175,8 @@ const LOCAL_ONLY_API = /^\/api\/(remote(\/|$)|notify(\/|$)|hub(\/|$)|triggers(\/
 const HOOK_PATH = '/api/hooks/agents';
 // AI Agent Manager as an MCP server over HTTP (mcpserver.js): a bearer token instead of a sign-in.
 const MCP_PATH = '/mcp';
+// Capture from anywhere (capture.js): an iPhone Shortcut posts here with a capture token.
+const CAPTURE_PATHS = new Set(['/api/capture', '/api/capture/file']);
 const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const REPORT_PATH = '/api/agentkit/report';
 const NO_REPO_KINDS = new Set(['general', 'assistant']);
@@ -709,6 +713,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     onChange: (id) => broadcast({ t: 'skilldrafts', id }),
     log: (m) => console.log(`[agentmgr] ${m}`),
   });
+  // Capture from anywhere: the capture page, an iPhone Shortcut, a script (capture.js).
+  const capture = new Capture({ manager, backlog, skillDrafts, config, save: () => saveConfig({ capture: config.capture }) });
+  // The bugs dashboard: Jira's bugs at a glance, with the agents on them, and the same made in Jira (bugboard.js).
+  const bugBoard = new BugBoard({ config, save: () => saveConfig({ bugBoard: config.bugBoard }), agents: () => store.list(), capture });
   // Runbooks for the support team, from a release ticket, an epic, or the code changes of a time frame (runbooks.js).
   const runbooks = new Runbooks({
     store,
@@ -975,20 +983,24 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const reportPath = req.method === 'POST' && req.url.split('?')[0] === REPORT_PATH;
     const reporting = reportPath && tokenMatches(bearer, reports.token);
     // And MCP clients, with the token `agentmgr mcp-server --new-token` made (its hash is kept).
+    const capturePath = req.method === 'POST' && CAPTURE_PATHS.has(req.url.split('?')[0]);
+    req.captureToken = capturePath && Boolean(bearer) && tokenMatches(sha256(bearer), config.capture?.tokenHash ?? null);
     const mcpPath = req.url.split('?')[0] === MCP_PATH;
     const mcpIn = mcpPath && Boolean(bearer) && tokenMatches(sha256(bearer), config.mcpServer?.enabled ? config.mcpServer.tokenHash : null);
     const why = denied(req);
-    if (why && !((hook || reporting || mcpIn) && why === 'Sign in required')) return res.status(why === 'Sign in required' ? 401 : 403).json({ error: why });
+    if (why && !((hook || reporting || mcpIn || req.captureToken) && why === 'Sign in required')) return res.status(why === 'Sign in required' ? 401 : 403).json({ error: why });
     if (req.url.split('?')[0] === HOOK_PATH && !hook) return res.status(401).json({ error: 'Bad or missing token' });
     if (reportPath && !reporting) return res.status(401).json({ error: 'Bad or missing report token' });
     if (mcpPath && !mcpIn) return res.status(401).set('www-authenticate', 'Bearer').json({ error: config.mcpServer?.enabled ? 'Bad or missing token' : 'The MCP server is off: agentmgr mcp-server --new-token turns it on' });
-    if (!hook && !reporting && !mcpIn && !['GET', 'HEAD'].includes(req.method) && req.headers[CLIENT_HEADER] !== '1') {
+    if (!hook && !reporting && !mcpIn && !req.captureToken && !['GET', 'HEAD'].includes(req.method) && req.headers[CLIENT_HEADER] !== '1') {
       return res.status(403).json({ error: `Missing ${CLIENT_HEADER} header` });
     }
     next();
   });
   // Another computer's facts for a self review can run to megabytes: a year of commits.
   app.use('/api/self-review/others', express.json({ limit: '40mb' }));
+  // A capture can carry photos as base64.
+  app.use('/api/capture', express.json({ limit: '60mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   // Package root, found from its entry point (not every package exports package.json).
@@ -1928,6 +1940,68 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     saveConfig({ webhooks: config.webhooks });
     return outHooks.list();
   }));
+  // Capture from anywhere (capture.js). Yours: an agent can't capture into your backlog. A Shortcut
+  // asks for ?reply=text and shows the one line that comes back.
+  const yourCapture = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Capturing is for the person, not an agent');
+  };
+  const captureReply = (req, res, fn) => {
+    try {
+      const r = fn();
+      if (req.query.reply === 'text') return res.type('text/plain').send(r.message);
+      res.json(r);
+    } catch (e) {
+      const status = e.status || 500;
+      if (status >= 500) console.error(failureLine(req, e, status));
+      if (req.query.reply === 'text') return res.status(status).type('text/plain').send(`Not captured: ${e.message}`);
+      res.status(status).json({ error: e.message });
+    }
+  };
+  const stagedOnly = (list) => {
+    const dir = path.join(paths.uploads, 'staged') + path.sep;
+    return (Array.isArray(list) ? list : []).map(String).filter((f) => path.resolve(f).startsWith(dir) && fs.existsSync(f));
+  };
+  api.post('/capture', (req, res) =>
+    captureReply(req, res, () => {
+      yourCapture(req);
+      const b = req.body ?? {};
+      const files = [...stagedOnly(b.attachments), ...(Array.isArray(b.files) ? b.files : []).filter((f) => f?.data).map((f) => manager.stageUpload(f.name || 'capture.bin', Buffer.from(String(f.data), 'base64')).path)];
+      return capture.take({ text: b.text, url: b.url, project: b.project, action: b.action, priority: b.priority, name: b.name, files });
+    }),
+  );
+  // One file as the body (what a Shortcut's Share Sheet input sends): text and links are read as words, the rest attached.
+  api.post('/capture/file', express.raw({ type: () => true, limit: '250mb' }), (req, res) =>
+    captureReply(req, res, () => {
+      yourCapture(req);
+      const q = req.query;
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const name = String(q.name || '').trim();
+      let text = String(q.text ?? '');
+      const files = [];
+      if (buf.length && looksLikeText(buf, { name, type: req.headers['content-type'] ?? '' })) text = [text, buf.toString('utf8').slice(0, 8000)].filter((x) => x.trim()).join('\n');
+      else if (buf.length) {
+        const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/heic': '.heic', 'video/quicktime': '.mov', 'video/mp4': '.mp4', 'application/pdf': '.pdf' }[String(req.headers['content-type'] ?? '').split(';')[0]] ?? '';
+        files.push(manager.stageUpload(name || `capture${ext || '.bin'}`, buf).path);
+      }
+      return capture.take({ text, project: q.project, action: q.action, priority: q.priority != null ? Number(q.priority) : undefined, name: q.title, files });
+    }),
+  );
+  // The bugs dashboard (bugboard.js): anyone here can read it; its scope, fixing a bug and making it in Jira are the person's.
+  const yourBugBoard = (req, what) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is for the person, not an agent`);
+  };
+  api.get('/bugboard', wrap((req) => bugBoard.view({ fresh: req.query.fresh === '1' })));
+  api.get('/bugboard/markdown', wrap(async () => ({ markdown: await bugBoard.markdown() })));
+  api.put('/bugboard/settings', wrap((req) => (yourBugBoard(req, 'Changing the bugs dashboard'), bugBoard.change(req.body ?? {}))));
+  api.post('/bugboard/fix', wrap((req) => (yourBugBoard(req, 'Handing a bug to an agent'), bugBoard.fix(req.body ?? {}))));
+  api.post('/bugboard/jira', wrap(async (req) => (yourBugBoard(req, 'Making a dashboard in Jira'), bugBoard.createInJira(req.body ?? {}))));
+  api.get('/capture/settings', wrap((req) => (yourCapture(req), capture.view())));
+  api.put('/capture/settings', wrap((req) => (yourCapture(req), capture.setDefaults(req.body ?? {}))));
+  api.post('/capture/token', wrap((req) => {
+    yourCapture(req);
+    return { token: capture.newToken(), ...capture.view() };
+  }));
+  api.delete('/capture/token', wrap((req) => (yourCapture(req), capture.dropToken())));
   api.get('/mcp-server', wrap(() => ({ enabled: Boolean(config.mcpServer?.enabled && config.mcpServer?.tokenHash), url: `http://127.0.0.1:${port}${MCP_PATH}`, since: config.mcpServer?.createdAt ?? null, tools: TOOL_NAMES })));
   // A new token turns it on (an old one stops working); shown once, only its hash is kept.
   api.post('/mcp-server/token', wrap((req) => {

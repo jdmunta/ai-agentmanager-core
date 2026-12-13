@@ -8,6 +8,7 @@ import { evalChip } from './eval.js';
 import { listenHtml } from './speak.js';
 import { holdWhilePicking, rowKeys } from './rowkeys.js';
 import { expandButton, expandable } from './expand.js';
+import { bugBoardView } from './bugboard.js';
 
 const SAVED = 'agentmgr.issuesFilter';
 const FILTERS = [
@@ -33,6 +34,7 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
   const dialog = $('#issues-dialog');
   const ext = (label, url, title = '') => `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(title)}">${esc(label)} ↗</a>`;
   const body = $('#issues-body');
+  const board = bugBoardView({ api, esc, ago, toast, dialog, body, onBack: () => draw(), openAgent });
   let data = null;
   let loading = false;
   let again = null;
@@ -132,6 +134,8 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
 
   function draw() {
     if (!dialog.open) return;
+    // The bugs dashboard, in this window (bugboard.js).
+    if (board?.active) return board.draw();
     if (!data) {
       body.innerHTML = '<p class="hint">Loading…</p>';
       return;
@@ -164,6 +168,7 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
         <div class="chips" role="tablist">${FILTERS.map(([k, label]) => `<button class="chip ${k === filter ? 'active' : ''}" role="tab" aria-selected="${k === filter}" data-issues-filter="${k}">${label} <span class="count">${count(k)}</span></button>`).join('')}</div>
         <span class="spacer"></span>
         ${backAll ? `<button class="small" data-issues="back-all" title="Clear your action on every one here: back to undecided">Bring all ${backAll} back</button>` : ''}
+        <button class="small" data-issues="bugboard" title="Bugs dashboard: your Jira bugs by priority, age and assignee, created against resolved, each with the agent on it or Fix with an agent; and the same made in Jira">Bugs dashboard</button>
         <button class="small" data-issues="copy" title="Copy this list as a Markdown table, to paste into Slack, Jira or a doc" ${rows.length ? '' : 'disabled'}>Copy</button>
         <button class="small" data-issues="refresh" title="Look again now">↻</button>
         ${expandButton(dialog)}
@@ -327,6 +332,7 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
     }
     const b = e.target.closest('[data-issues]')?.dataset.issues;
     if (b === 'close') return dialog.close();
+    if (b === 'bugboard') return board.show();
     if (b === 'refresh') return load({ fresh: true });
     if (b === 'start') return startTicked();
     if (b === 'dismiss') return setAction([...ticked], 'remove');
@@ -345,6 +351,7 @@ export function initIssues({ api, $, esc, ago, openAgent, openDoc, openChanges, 
 
   function open() {
     if (dialog.open) return dialog.close();
+    board.hide();
     dialog.showModal();
     render();
     load();
