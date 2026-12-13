@@ -2207,6 +2207,128 @@ export async function main(argv) {
       }
     });
 
+  // AI Agent Manager as an MCP server (mcpserver.js): on stdio for a client that starts it, or a token for HTTP.
+  program
+    .command('mcp-server')
+    .description('AI Agent Manager as an MCP server, for your company\'s AI assistant, an IDE or other agents: run on stdio (a client starts this), or --new-token for its HTTP address')
+    .option('--new-token', 'turn on the HTTP address (POST /mcp) and print a new bearer token; an old one stops working')
+    .option('--off', 'turn the HTTP address off')
+    .option('--status', 'whether the HTTP address is on, and the tools')
+    .action(async (o) => {
+      if (o.newToken || o.off || o.status) {
+        await daemon();
+        if (o.status) {
+          const s = await api('GET', '/mcp-server');
+          console.log(`${s.enabled ? green('On') : dim('Off')}  ${s.url}${s.since ? dim(`  token made ${s.since.slice(0, 10)}`) : ''}`);
+          return console.log(dim(`Tools: ${s.tools.join(', ')}`));
+        }
+        if (o.off) return (await api('DELETE', '/mcp-server/token'), console.log('The MCP server\'s HTTP address is off'));
+        const r = await api('POST', '/mcp-server/token', {});
+        console.log(`${green('On')}: ${r.url}\nToken (shown once): ${bold(r.token)}`);
+        return console.log(dim(`A client sends it as "Authorization: Bearer <token>". For Claude Code: claude mcp add --transport http agentmanager ${r.url} --header "Authorization: Bearer <token>"`));
+      }
+      // stdio: protocol only on stdout. Starting the daemon says things; they go to stderr.
+      const log = console.log;
+      console.log = console.error;
+      try {
+        await daemon();
+      } finally {
+        console.log = log;
+      }
+      const { apiCaller, mcpHandler, serveStdio } = await import('./mcpserver.js');
+      serveStdio(mcpHandler({ call: apiCaller(BASE), version: program.version() }));
+    });
+
+  // A company's model gateway (gateway.js): every agent and the app's own model calls go through it.
+  program
+    .command('gateway [action]')
+    .description('Your company\'s model gateway for every agent and the app\'s own model calls: show (default), set, off, test')
+    .option('--provider <p>', 'anthropic (a gateway speaking Anthropic\'s API), bedrock or vertex', 'anthropic')
+    .option('--url <url>', "the gateway's address (https)")
+    .option('--key-secret <NAME>', 'the vault secret holding its key (agentmgr secret set NAME)')
+    .option('--auth <how>', 'how the key is sent: bearer (default) or x-api-key')
+    .option('--header <line>', 'a header to send, "Name: value" or "Name: secret:NAME"; repeat for more', collect)
+    .option('--model <alias=id>', 'the model an alias maps to (opus, sonnet, haiku), e.g. sonnet=anthropic.claude-sonnet; repeat', collect)
+    .option('--region <r>', 'Bedrock or Vertex region')
+    .option('--project <id>', 'Vertex project')
+    .option('--profile <name>', 'AWS profile for Bedrock')
+    .option('--codex-url <url>', 'an OpenAI-API gateway for Codex agents')
+    .option('--codex-key-secret <NAME>', "the vault secret holding the Codex gateway's key")
+    .option('--json', 'print JSON')
+    .action(async (action = 'show', o) => {
+      await daemon();
+      const show = (g) => {
+        if (o.json) return console.log(JSON.stringify(g, null, 2));
+        if (!g.enabled) return console.log(dim('No model gateway: agents use Claude Code and Codex as they are set up here. agentmgr gateway set --url … --key-secret … sets one.'));
+        if (g.claude) console.log(`${bold('Claude Code')}  ${g.claude.provider}${g.claude.baseUrl ? `  ${g.claude.baseUrl}` : ''}${g.claude.region ? dim(`  ${g.claude.region}`) : ''}${g.claude.project ? dim(`  ${g.claude.project}`) : ''}${g.claude.keySecret ? `  key ${g.claude.keySecret}${g.claude.keyThere ? green(' ✓') : yellow(' (not in the vault)')}` : ''}`);
+        if (g.claude && Object.keys(g.claude.headers).length) console.log(dim(`  headers: ${Object.keys(g.claude.headers).join(', ')}`));
+        if (g.claude && Object.keys(g.claude.models).length) console.log(dim(`  models: ${Object.entries(g.claude.models).map(([k, v]) => `${k}=${v}`).join(', ')}`));
+        if (g.codex) console.log(`${bold('Codex')}  ${g.codex.baseUrl}${g.codex.keySecret ? `  key ${g.codex.keySecret}${g.codex.keyThere ? green(' ✓') : yellow(' (not in the vault)')}` : ''}`);
+        console.log(dim(`Sets: ${g.vars.join(', ')}`));
+        if (g.missing?.length) console.log(yellow(`Not in the vault: ${g.missing.join(', ')} (agentmgr secret set <NAME>)`));
+        if (g.note) console.log(dim(g.note));
+      };
+      if (action === 'show') return show(await api('GET', '/gateway'));
+      if (action === 'off') return show(await api('PUT', '/gateway', { off: true }));
+      if (action === 'test') {
+        process.stderr.write(dim('Asking through the gateway…\n'));
+        const r = await api('POST', '/gateway/test', {});
+        if (o.json) return console.log(JSON.stringify(r, null, 2));
+        console.log(r.ok ? green(`Works: answered "${r.answer}" in ${(r.ms / 1000).toFixed(1)}s`) : yellow(`Answered, but not as asked: ${r.answer || '(nothing)'}`));
+        if (!r.ok) process.exitCode = 1;
+        return;
+      }
+      if (action !== 'set') throw new Error('agentmgr gateway show|set|off|test');
+      const headers = Object.fromEntries((o.header ?? []).map((h) => {
+        const i = h.indexOf(':');
+        if (i < 1) throw new Error(`A header is "Name: value": ${h}`);
+        return [h.slice(0, i).trim(), h.slice(i + 1).trim()];
+      }));
+      const models = Object.fromEntries((o.model ?? []).map((m) => m.split('=').map((x) => x.trim())));
+      const claude = o.url || o.provider !== 'anthropic' ? { provider: o.provider, baseUrl: o.url, keySecret: o.keySecret, auth: o.auth, headers, models, region: o.region, project: o.project, profile: o.profile } : null;
+      const codex = o.codexUrl ? { baseUrl: o.codexUrl, keySecret: o.codexKeySecret } : null;
+      if (!claude && !codex) throw new Error('Give --url (and --key-secret) for Claude Code, --provider bedrock|vertex, or --codex-url');
+      return show(await api('PUT', '/gateway', { claude, codex }));
+    });
+
+  // Outgoing webhooks (outhooks.js): what happens here, posted to your company's systems.
+  program
+    .command('webhooks [action] [arg] [rest...]')
+    .description('Outgoing webhooks: ls (default), add <url>, test <id>, on <id>, off <id>, events <id> <list>, rm <id>, hosts <host...> (the only hosts allowed)')
+    .option('--events <list>', 'add: the events, comma separated (agent.pr,agent.merge,agent.attention,skill.*), or * for all', '*')
+    .option('--secret <NAME>', 'add: the vault secret to sign with (HMAC-SHA256 in x-agentmgr-signature)')
+    .option('--name <name>', 'add: a name for it')
+    .option('--json', 'print JSON')
+    .action(async (action = 'ls', arg, rest, o) => {
+      await daemon();
+      const print = (l) => {
+        if (o.json) return console.log(JSON.stringify(l, null, 2));
+        if (!l.hooks.length) console.log(dim('No outgoing webhooks. agentmgr webhooks add https://… --events agent.pr,agent.attention --secret NAME'));
+        for (const h of l.hooks) {
+          const last = l.recent.find((r) => r.hook === h.id);
+          console.log(`${h.id}  ${h.enabled ? green('on ') : dim('off')}  ${bold(h.name)}  ${h.url}  ${dim(h.events.join(','))}${h.secret ? dim(`  signed with ${h.secret}${h.secretThere ? '' : ' (not in the vault)'}`) : yellow('  not signed')}${last ? dim(`  last: ${last.event} ${last.error ? `failed (${last.error})` : `HTTP ${last.status}`}`) : ''}`);
+        }
+        if (l.allowedHosts.length) console.log(dim(`Only to: ${l.allowedHosts.join(', ')}`));
+      };
+      if (action === 'ls') return print(await api('GET', '/webhooks/out'));
+      if (action === 'hosts') return print(await api('PUT', '/webhooks/out-hosts', { hosts: [arg, ...rest].filter(Boolean) }));
+      if (!arg) throw new Error(`agentmgr webhooks ${action} needs ${action === 'add' ? 'an address' : "a webhook's id"}`);
+      if (action === 'add') {
+        const h = await api('POST', '/webhooks/out', { url: arg, events: o.events, secret: o.secret, name: o.name });
+        return o.json ? console.log(JSON.stringify(h, null, 2)) : console.log(`${green('+')} ${h.id} ${h.url} ${dim(h.events.join(','))}${h.secret ? '' : yellow('  not signed: --secret NAME signs each delivery')}`);
+      }
+      if (action === 'test') {
+        const r = await api('POST', `/webhooks/out/${encodeURIComponent(arg)}/test`, {});
+        if (o.json) return console.log(JSON.stringify(r, null, 2));
+        if (r.error) process.exitCode = 1;
+        return console.log(r.error ? yellow(`Not delivered: ${r.error}`) : green(`Delivered: HTTP ${r.status}`));
+      }
+      if (action === 'on' || action === 'off') return (await api('PATCH', `/webhooks/out/${encodeURIComponent(arg)}`, { enabled: action === 'on' }), print(await api('GET', '/webhooks/out')));
+      if (action === 'events') return (await api('PATCH', `/webhooks/out/${encodeURIComponent(arg)}`, { events: rest.join(',') }), print(await api('GET', '/webhooks/out')));
+      if (action === 'rm') return (await api('DELETE', `/webhooks/out/${encodeURIComponent(arg)}`), print(await api('GET', '/webhooks/out')));
+      throw new Error('agentmgr webhooks ls|add|test|on|off|events|rm|hosts');
+    });
+
   const mcp = program.command('mcp').description("MCP servers and their tools as Claude Code has them in an agent's folder (or your home folder), and running one");
   mcp
     .command('list', { isDefault: true })

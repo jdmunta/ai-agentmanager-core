@@ -72,6 +72,8 @@ Policies are synchronous so every code path can call them. Keep them fast; do sl
 
 `agent.created`, `agent.starting`, `agent.stopping`, `agent.message`, `agent.removed`, `agent.commit` (with `sha`), `agent.pr` (with `url`), `agent.merge`, `hub.action`, `mcp.run`, each with the same `agent` summary and an `at` timestamp.
 
+`agent.attention` (with `kind`: `needsInput`, `question`, `blocked`, `stuck`, `conflict`, `review`, `error`, `waiting`, … and `what`) when an agent needs the person, whether or not Slack alerts are on. `mcp.call` (with `tool`, `ok` and the argument names) for each tool called on AI Agent Manager's own MCP server over HTTP. The same events go to [outgoing webhooks](../README.md#outgoing-webhooks).
+
 Skills: `skill.added`, `skill.replaced`, `skill.installed`, `skill.updated`, `skill.removed`, `skill.fixed`, `skill.drift.dismissed` and `skill.proposal.dismissed`. Each is the entry written to the skills history: `action`, `id` (or `ids`), `place`, `via` (`direct` or `pr`), `pr` (the pull request's address), `from` (the agent that proposed it), `by` (`{ person, from }`: the person's git name and email, and the device), and `at`. The same history is at `GET /api/skills/history` and `agentmgr skills history`.
 
 An organization that wants a skill policy people can't change for themselves enforces it with a plugin. For example, only skills from its own repositories, and no changes to people's own skills:

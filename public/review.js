@@ -210,7 +210,13 @@ export function initReview({ api, esc, toast, agents, $ }) {
     const nav = n
       ? `<span class="rv-walk"><button type="button" class="small ghost" data-rv-step="-1" title="Previous change ([)">◀</button><span class="hint">${st.step == null ? `${n} changes` : `${st.step + 1} of ${n}`}</span><button type="button" class="small ghost" data-rv-step="1" title="Next change (])">▶</button></span>`
       : '';
-    return `${nav}${n ? listenHtml(`walk:${st.id}`, { title: 'Hear the changes one by one; each is shown as it is read' }) : ''}${explainButton(w, 'data-rv-explain')}`;
+    // To share: each explanation with its code, as Markdown (Slack, a doc, an email) or on the pull request.
+    const a = agents.get(st.id);
+    const openPr = Object.values(a?.prs ?? {}).some((p) => p.state === 'OPEN' && /github\.com/.test(p.url ?? ''));
+    const share = n && w.doc?.markdown
+      ? `<button type="button" class="small ghost" data-rv-wt-copy title="Copy each explanation with its code, as Markdown: for Slack, a doc, an email or a ticket">Copy for sharing</button>${openPr ? `<button type="button" class="small ghost" data-rv-wt-post title="Put the explanations, each with its code, on the pull request as a comment${w.doc.postedTo ? ' (updates the one posted before)' : ''}">${w.doc.postedTo ? 'Update on PR' : 'Post to PR'}</button>` : ''}`
+      : '';
+    return `${nav}${n ? listenHtml(`walk:${st.id}`, { title: 'Hear the changes one by one; each is shown as it is read' }) : ''}${share}${explainButton(w, 'data-rv-explain')}`;
   }
 
   function walkNote() {
@@ -419,6 +425,32 @@ export function initReview({ api, esc, toast, agents, $ }) {
       try {
         const r = await api('POST', `/agents/${st.id}/scorecard/post`);
         toast(r.edited ? 'Scorecard updated on the pull request' : 'Scorecard posted on the pull request', 4000, { label: 'Open', run: () => window.open(r.url, '_blank', 'noopener') });
+      } catch (err) {
+        toast(`Error: ${err.message}`, 6000);
+      }
+      t.disabled = false;
+      return;
+    }
+    if (t.closest('[data-rv-wt-copy]')) {
+      const text = walk().doc?.markdown ?? '';
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Copied: each explanation with its code, as Markdown', 3000);
+      } catch {
+        // No clipboard here (a page not on https, say): a file instead.
+        const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'text/markdown' })), download: `${(agents.get(st.id)?.name ?? 'changes').replace(/[^\w.-]+/g, '-')}-changes-explained.md` });
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+        toast('Saved as a Markdown file: this page could not use the clipboard', 4000);
+      }
+      return;
+    }
+    if (t.closest('[data-rv-wt-post]')) {
+      if (!confirm('Post the explanations, each with its code, on the pull request? Everyone who can see it will.')) return;
+      t.disabled = true;
+      try {
+        const r = await api('POST', `/agents/${st.id}/walkthrough/post`);
+        toast(r.edited ? 'Updated on the pull request' : 'Posted on the pull request', 4000, { label: 'Open', run: () => window.open(r.url, '_blank', 'noopener') });
       } catch (err) {
         toast(`Error: ${err.message}`, 6000);
       }

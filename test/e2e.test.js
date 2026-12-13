@@ -3125,6 +3125,8 @@ test('walkthrough: the changes explained one by one, in reading order, matched t
   const changes = (await call('GET', `/agents/${a.id}/changes`)).body;
   assert.equal(changes.diffHash, w.diffHash);
   assert.match(w.markdown, /^# Changes explained: /);
+  assert.match(w.markdown, /```diff\n\+export const x = 1;\n```/, 'each explanation shared with its code');
+  assert.ok(w.data.changes.every((c) => c.code), 'the code kept with each change');
   fs.appendFileSync(path.join(ready.workdir, 'app.js'), 'export const y = 2;\n');
   assert.notEqual((await call('GET', `/agents/${a.id}/changes`)).body.diffHash, w.diffHash);
   await call('DELETE', `/agents/${a.id}`);
@@ -3865,6 +3867,22 @@ test('scorecard: the changes scored, capped by what was measured, kept with the 
     const comments = calls().filter((c) => c[1] === 'comment');
     assert.equal(comments.length, 2);
     assert.ok(comments[1].includes('--edit-last'));
+    // The changes explained, each with its code, as a comment of their own; posted again, that same comment is edited by its id.
+    assert.equal((await call('POST', `/agents/${a.id}/walkthrough/post`)).status, 409, 'explained first');
+    assert.equal((await call('POST', `/agents/${a.id}/docs/walkthrough`)).status, 200);
+    assert.equal((await call('POST', `/agents/${a.id}/walkthrough/post`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+    const w1 = await call('POST', `/agents/${a.id}/walkthrough/post`);
+    assert.equal(w1.status, 200, JSON.stringify(w1.body));
+    assert.deepEqual([w1.body.edited, /#issuecomment-1$/.test(w1.body.url)], [false, true]);
+    const first = calls().filter((c) => c[1] === 'comment').at(-1);
+    const posted = first[first.indexOf('--body') + 1];
+    assert.match(posted, /^# Changes explained: [\s\S]*\n```diff\n[\s\S]*\n```\n[\s\S]*Explained by AI Agent Manager/, 'each explanation with its code');
+    assert.ok(!first.includes('--edit-last'), 'never edits whichever comment was last');
+    const w2 = await call('POST', `/agents/${a.id}/walkthrough/post`);
+    assert.equal(w2.body.edited, true);
+    const patch = calls().find((c) => c[0] === 'api' && c[2] === 'PATCH');
+    assert.match(patch[3], /^repos\/[^/]+\/[^/]+\/issues\/comments\/1$/);
+    assert.match(patch.at(-1), /^body=# Changes explained/);
   } finally {
     for (const [k, v] of [['AGENTMGR_GH_BIN', saved.bin], ['AGENTMGR_NO_GH', saved.noGh], ['FAKE_GH_STATE', saved.st], ['FAKE_GH_LOG', saved.log]]) {
       if (v === undefined) delete process.env[k];
@@ -8564,4 +8582,102 @@ test('skills from photos and a video: a read-only agent drafts it from the pictu
   assert.equal((await call('GET', '/skills/drafts')).body.some((x) => x.id === d0.id), false);
   await call('DELETE', '/skills?id=personal%2Ffile-a-bug');
   await call('DELETE', `/agents/${a.id}`);
+});
+
+test('for a company: its model gateway used by the app\'s own model calls, outgoing webhooks signed, and AI Agent Manager as an MCP server over HTTP and stdio', async () => {
+  const asAgent = { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' };
+  const crypto = await import('node:crypto');
+  // The model gateway: the key from the vault, in the environment of what the app starts.
+  assert.equal((await call('PUT', '/vault/E2E_GW_KEY', { value: 'gw-key-0123456789' })).status, 200);
+  assert.equal((await call('PUT', '/gateway', { claude: { baseUrl: 'http://127.0.0.1:9/llm', keySecret: 'E2E_GW_KEY' } }, asAgent)).status, 403);
+  assert.match((await call('PUT', '/gateway', { claude: { baseUrl: 'http://llm.example.com' } })).body.error, /must be https/);
+  const set = await call('PUT', '/gateway', { claude: { baseUrl: 'http://127.0.0.1:9/llm', keySecret: 'E2E_GW_KEY', headers: { 'X-Team': 'qa' }, models: { sonnet: 'acme-sonnet' } } });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.deepEqual(set.body.applied, ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_DEFAULT_SONNET_MODEL']);
+  assert.equal(JSON.stringify(set.body).includes('gw-key-0123456789'), false, 'the key is not shown');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).modelGateway.claude.keySecret, 'E2E_GW_KEY', 'config.json names the secret, never holds it');
+  const tested = await call('POST', '/gateway/test', {});
+  assert.equal(tested.body.ok, true, JSON.stringify(tested.body));
+  const seen = readLog(process.env.FAKE_CLAUDE_LOG).filter((l) => l.gatewayTest).at(-1).env;
+  assert.deepEqual(seen, { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/llm', ANTHROPIC_AUTH_TOKEN: 'gw-key-0123456789', ANTHROPIC_CUSTOM_HEADERS: 'X-Team: qa', ANTHROPIC_DEFAULT_SONNET_MODEL: 'acme-sonnet' });
+  assert.equal((await call('PUT', '/gateway', { off: true })).body.enabled, false);
+  await call('POST', '/gateway/test', {});
+  assert.deepEqual(readLog(process.env.FAKE_CLAUDE_LOG).filter((l) => l.gatewayTest).at(-1).env, {}, 'off: nothing left behind');
+
+  // Outgoing webhooks: an agent's start and removal posted, signed with the secret from the vault.
+  const got = [];
+  const sink = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      got.push({ headers: req.headers, body: b });
+      res.writeHead(req.url === '/gone' ? 410 : 200).end('ok');
+    });
+  });
+  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
+  const sinkUrl = `http://127.0.0.1:${sink.address().port}`;
+  await call('PUT', '/vault/E2E_HOOK_SECRET', { value: 'whsec-e2e-0123456789' });
+  assert.equal((await call('POST', '/webhooks/out', { url: `${sinkUrl}/h` }, asAgent)).status, 403);
+  assert.equal((await call('GET', '/webhooks/out', undefined, asAgent)).status, 403);
+  const hook = (await call('POST', '/webhooks/out', { url: `${sinkUrl}/h`, events: ['agent.created', 'agent.removed'], secret: 'E2E_HOOK_SECRET' })).body;
+  assert.ok(hook.id, JSON.stringify(hook));
+  const ping = (await call('POST', `/webhooks/out/${hook.id}/test`, {})).body;
+  assert.deepEqual([ping.status, ping.error], [200, null]);
+  const dir = path.join(home, 'company-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const [a] = (await call('POST', '/agents', { intent: 'Tidy the README', dir })).body;
+  const created = await waitFor(() => got.find((g) => g.headers['x-agentmgr-event'] === 'agent.created' && JSON.parse(g.body).data.agent.id === a.id), 8000, 'agent.created delivered');
+  const want = `sha256=${crypto.createHmac('sha256', 'whsec-e2e-0123456789').update(`${created.headers['x-agentmgr-timestamp']}.${created.body}`).digest('hex')}`;
+  assert.equal(created.headers['x-agentmgr-signature'], want, 'the signature checks out');
+  assert.equal(JSON.parse(created.body).data.agent.intent, 'Tidy the README');
+  assert.ok((await call('GET', '/webhooks/out')).body.recent.some((r) => r.event === 'agent.created' && r.status === 200));
+
+  // The MCP server over HTTP: off until a token is made; then a client sees the projects and starts an agent.
+  const mcp = async (body, token) => {
+    const r = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+    return { status: r.status, body: r.status === 202 ? null : await r.json() };
+  };
+  assert.match((await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize' })).body.error, /off/);
+  assert.equal((await call('POST', '/mcp-server/token', {}, asAgent)).status, 403);
+  const { token } = (await call('POST', '/mcp-server/token', {})).body;
+  assert.match(token, /^amcp_/);
+  assert.equal(JSON.stringify(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).mcpServer).includes(token), false, 'only its hash is kept');
+  assert.equal((await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize' }, 'amcp_wrong')).status, 401);
+  const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, token);
+  assert.equal(init.body.result.serverInfo.name, 'ai-agentmanager');
+  assert.equal((await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, token)).status, 202);
+  const tools = (await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, token)).body.result.tools.map((t) => t.name);
+  assert.ok(tools.includes('start_agent') && tools.includes('needs_attention'), tools.join(','));
+  const mcpDir = path.join(home, 'mcp-repo');
+  fs.mkdirSync(mcpDir, { recursive: true });
+  const proj = await call('POST', '/projects', { shortcut: 'mcpp', dir: mcpDir });
+  assert.equal(proj.status, 200, JSON.stringify(proj.body));
+  const tool = async (name, args) => (await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }, token)).body.result;
+  assert.ok(JSON.parse((await tool('list_projects', {})).content[0].text).some((p) => p.shortcut === 'mcpp'));
+  const started = await tool('start_agent', { task: 'Add a CONTRIBUTING file', project: 'mcpp', name: 'contrib' });
+  assert.equal(started.isError, undefined, started.content[0].text);
+  const mine = JSON.parse(started.content[0].text).started;
+  assert.deepEqual([mine.name, mine.project], ['contrib', 'mcpp']);
+  assert.ok(JSON.parse((await tool('list_agents', { project: 'mcpp' })).content[0].text).some((x) => x.id === mine.id));
+  // A decision that is the person's stays theirs, through MCP too.
+  assert.equal((await call('PATCH', `/agents/${mine.id}`, { autonomy: 'full' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'mcp-client' })).status, 403);
+  // stdio: the client starts `agentmgr mcp-server`; protocol only on stdout.
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'mcp-server'], { env: { ...process.env, AGENTMGR_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (c) => (out += c));
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_agents', arguments: { project: 'mcpp' } } })}\n`);
+  await waitFor(() => out.split('\n').filter(Boolean).length >= 2, 15000, 'stdio replies');
+  child.kill();
+  const replies = out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.equal(replies.find((r) => r.id === 1).result.serverInfo.name, 'ai-agentmanager');
+  assert.ok(JSON.parse(replies.find((r) => r.id === 2).result.content[0].text).some((x) => x.id === mine.id));
+  // Off again; cleaned up.
+  await call('DELETE', '/mcp-server/token');
+  assert.equal((await mcp({ jsonrpc: '2.0', id: 1, method: 'ping' }, token)).status, 401);
+  await call('DELETE', `/agents/${mine.id}`);
+  await call('DELETE', `/agents/${a.id}`);
+  await waitFor(() => got.some((g) => g.headers['x-agentmgr-event'] === 'agent.removed'), 8000, 'agent.removed delivered');
+  await call('DELETE', `/webhooks/out/${hook.id}`);
+  sink.close();
 });

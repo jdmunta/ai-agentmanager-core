@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths } from './config.js';
 import { trustFolder } from './trust.js';
+import { GATEWAY_VARS } from './gateway.js';
 
 export const DEFAULT_IMAGE = 'ai-agentmanager-agent:1';
 export const CONTAINER_ENGINES = new Set(['claude', 'codex']);
@@ -185,7 +186,8 @@ export function engineMounts(engineId, cwd, env = process.env) {
     fs.mkdirSync(projects, { recursive: true });
     return {
       mounts: [{ host: home, inside: '/agentmgr/claude' }, { host: projects, inside: '/agentmgr/claude/projects' }],
-      env: ['CLAUDE_CONFIG_DIR=/agentmgr/claude', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'],
+      // A company's model gateway (gateway.js) reaches the container too; a variable that is not set passes nothing.
+      env: ['CLAUDE_CONFIG_DIR=/agentmgr/claude', 'CLAUDE_CODE_OAUTH_TOKEN', ...new Set(['ANTHROPIC_API_KEY', ...GATEWAY_VARS.filter((v) => !v.startsWith('OPENAI_'))])],
       bin: 'claude',
     };
   }
@@ -196,7 +198,7 @@ export function engineMounts(engineId, cwd, env = process.env) {
     const auth = path.join(codexHome, 'auth.json');
     return {
       mounts: [{ host: home, inside: '/agentmgr/codex' }, { host: sessions, inside: '/agentmgr/codex/sessions' }, ...(fs.existsSync(auth) ? [{ host: auth, inside: '/agentmgr/codex/auth.json', readOnly: true }] : [])],
-      env: ['CODEX_HOME=/agentmgr/codex', 'OPENAI_API_KEY'],
+      env: ['CODEX_HOME=/agentmgr/codex', 'OPENAI_API_KEY', 'OPENAI_BASE_URL'],
       bin: 'codex',
     };
   }

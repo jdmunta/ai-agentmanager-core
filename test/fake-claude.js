@@ -255,6 +255,12 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
         questions: ['Who owns the alert?'],
       });
     }
+    if (input.startsWith('Reply with the single word OK')) {
+      // The model gateway's test: which of its variables this one-shot was started with.
+      const keys = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_CODE_USE_BEDROCK', 'AWS_REGION', 'OPENAI_BASE_URL'];
+      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ gatewayTest: true, env: Object.fromEntries(keys.filter((k) => process.env[k] != null).map((k) => [k, process.env[k]])) }) + '\n');
+      return process.stdout.write('OK', () => process.exit(0));
+    }
     if (input.startsWith('You are writing an Agent Skill (a SKILL.md')) {
       // A skill from photos and videos: read-only tools in the draft's folder, where the pictures are.
       fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, skillMedia: true }) + '\n');

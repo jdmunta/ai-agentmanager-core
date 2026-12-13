@@ -353,6 +353,8 @@ export class Notifier {
    * (when on): now, in the next digest, or not at all. Without an answer they go out at once.
    */
   send(kind, agent, what) {
+    // Heard by plugins and outgoing webhooks whether or not alerts are on (outhooks.js).
+    this.manager.plugins?.emit?.('agent.attention', { kind, what, agent: this.manager.auditView?.(agent) ?? { id: agent.id, name: agent.name } });
     const n = loadNotify();
     if (!n.enabled || !n.events[kind]) return;
     // A focus block (focus.js): only what needs your judgement goes out now; the rest waits for its end.

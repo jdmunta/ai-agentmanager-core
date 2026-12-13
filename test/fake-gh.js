@@ -100,6 +100,9 @@ if (group === 'pr' && cmd === 'list' && opt('--state') === 'merged') {
   }
 } else if (group === 'pr' && cmd === 'comment') {
   console.log(`${args[2]}#issuecomment-1`);
+} else if (group === 'api' && cmd === '-X' && args[2] === 'PATCH' && /\/issues\/comments\/\d+$/.test(args[3] ?? '')) {
+  // A comment edited by its id (the explanations posted again).
+  console.log(JSON.stringify({ id: Number(args[3].split('/').pop()) }));
 } else {
   console.error(`fake gh: unsupported ${args.join(' ')}`);
   process.exit(1);

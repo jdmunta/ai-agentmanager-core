@@ -655,24 +655,55 @@ export function walkthroughFrom(reply, hunks) {
     const h = byId.get(String(c?.id ?? '').trim());
     if (!h || seen.has(h.id)) continue;
     seen.add(h.id);
-    changes.push({ file: h.file, head: h.head, title: String(c.title ?? '').slice(0, 120), what: String(c.what ?? '').slice(0, 800), why: String(c.why ?? '').slice(0, 800), risk: risk(c.risk), check: String(c.check ?? '').slice(0, 600) });
+    changes.push({ file: h.file, head: h.head, title: String(c.title ?? '').slice(0, 120), what: String(c.what ?? '').slice(0, 800), why: String(c.why ?? '').slice(0, 800), risk: risk(c.risk), check: String(c.check ?? '').slice(0, 600), code: h.text });
   }
   // Hunks the model skipped still get a place (unexplained), so stepping through covers everything.
-  for (const h of hunks) if (!seen.has(h.id)) changes.push({ file: h.file, head: h.head, title: '', what: '', why: '', risk: 'low', check: '', unexplained: true });
+  for (const h of hunks) if (!seen.has(h.id)) changes.push({ file: h.file, head: h.head, title: '', what: '', why: '', risk: 'low', check: '', code: h.text, unexplained: true });
   return { summary: String(reply?.summary ?? '').slice(0, 600), changes };
 }
 
-/** Markdown version, for Copy / Download and the CLI. */
-export function walkthroughMarkdown({ summary, changes }, title = '') {
-  const out = [`# Changes explained${title ? `: ${title}` : ''}`, '', summary, ''];
-  changes.forEach((c, i) => {
-    out.push(`## ${i + 1}. ${c.title || '(not explained)'}`, '', `\`${c.file}\` · \`${c.head.replace(/^(@@[^@]*@@).*/, '$1')}\` · risk: ${c.risk}`, '');
-    if (c.what) out.push(`- **What:** ${c.what}`);
-    if (c.why) out.push(`- **Why:** ${c.why}`);
-    if (c.check) out.push(`- **Check:** ${c.check}`);
-    out.push('');
-  });
-  return out.join('\n').trim() + '\n';
+/** A fence for `code` that nothing in it closes: ``` unless the code has one, then longer. */
+const fenceFor = (code) => '`'.repeat(Math.max(3, ...[...String(code).matchAll(/`{3,}/g)].map((m) => m[0].length + 1)));
+
+/** The first `n` lines of a snippet, with how many were left out. */
+const firstLines = (code, n) => {
+  const lines = String(code).split('\n');
+  return lines.length > n ? [...lines.slice(0, n), `… (${lines.length - n} more lines)`].join('\n') : code;
+};
+
+/**
+ * Markdown version, for Copy, Download, Google Drive, a pull request comment and the CLI: each
+ * change's explanation with its code (the hunk as a diff), so it reads on its own wherever it is
+ * shared. `maxChars` keeps it under a limit (a GitHub comment takes 65,536): the code of low-risk
+ * changes goes first, then of medium ones, then the rest is cut to its first lines.
+ */
+export function walkthroughMarkdown({ summary, changes }, title = '', { maxChars = Infinity, code = true } = {}) {
+  const tally = ['high', 'medium', 'low'].map((r) => [r, changes.filter((c) => !c.unexplained && c.risk === r).length]).filter(([, n]) => n);
+  const build = (codeFor) => {
+    const out = [`# Changes explained${title ? `: ${title}` : ''}`, '', summary, ''];
+    if (changes.length) out.push(`_${changes.length} change${changes.length === 1 ? '' : 's'}${tally.length ? `: ${tally.map(([r, n]) => `${n} ${r} risk`).join(', ')}` : ''}. In the order to read them._`, '');
+    changes.forEach((c, i) => {
+      out.push(`## ${i + 1}. ${c.title || '(not explained)'}`, '', `\`${c.file}\` · \`${c.head.replace(/^(@@[^@]*@@).*/, '$1')}\` · risk: ${c.risk}`, '');
+      if (c.what) out.push(`- **What:** ${c.what}`);
+      if (c.why) out.push(`- **Why:** ${c.why}`);
+      if (c.check) out.push(`- **Check:** ${c.check}`);
+      const snippet = code && c.code ? codeFor(c) : null;
+      const gap = out.at(-1) === '' ? [] : [''];
+      if (snippet) {
+        const f = fenceFor(snippet);
+        out.push(...gap, `${f}diff`, snippet, f);
+      } else if (code && c.code) out.push(...gap, '_Code left out to keep this short: see the pull request._');
+      out.push('');
+    });
+    return out.join('\n').trim() + '\n';
+  };
+  const steps = [(c) => c.code, (c) => (c.risk === 'low' ? null : c.code), (c) => (c.risk === 'high' ? c.code : null), (c) => (c.risk === 'high' ? firstLines(c.code, 15) : null), () => null];
+  for (const step of steps) {
+    const md = build(step);
+    if (md.length <= maxChars) return md;
+  }
+  const md = build(() => null);
+  return md.length <= maxChars ? md : `${md.slice(0, Math.max(0, maxChars - 80))}\n\n_… cut to fit; download the full version from AI Agent Manager._\n`;
 }
 
 // ------------------------------------------------------------------ Human vs AI

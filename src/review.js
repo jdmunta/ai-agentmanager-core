@@ -2,7 +2,7 @@
 // back to the agent as one message, and commit / push / open a pull request from the UI.
 import * as git from './git.js';
 import { hash } from './judge.js';
-import { prSections } from './brief.js';
+import { prSections, walkthroughMarkdown } from './brief.js';
 import { NO_REPO } from './manager.js';
 import { ghBin } from './tracker.js';
 
@@ -185,6 +185,42 @@ export class Review {
     const cur = this.manager.store.get(agent.id);
     this.manager.patch(agent.id, { docs: { ...cur.docs, scorecard: { ...cur.docs.scorecard, postedTo: pr.url, postedAt: new Date().toISOString() } } });
     return { url: pr.url, edited: again };
+  }
+
+  /**
+   * The changes explained, each with its code, as a comment on the agent's open pull request. Posted
+   * again, it edits that same comment (by its id, so no other comment is touched). Kept under
+   * GitHub's 65,536 characters: low-risk code is left out first.
+   */
+  async postWalkthrough(ref) {
+    const agent = this.agentWithRepo(ref);
+    const w = agent.docs?.walkthrough;
+    if (!w?.data?.changes?.length) throw err(409, 'Explain the changes first');
+    const pr = Object.values(agent.prs ?? {}).find((p) => p.state === 'OPEN');
+    if (!pr) throw err(409, 'No open pull request for this agent');
+    this.manager.plugins.check('agent.pr', { agent: this.manager.auditView(agent), title: 'walkthrough comment', draft: false });
+    const body = `${walkthroughMarkdown(w.data, agent.name, { maxChars: 60_000 })}\n<sub>Explained by AI Agent Manager${w.writer ? ` with ${w.writer}` : ''}. Read each change with its code, in the order to review them.</sub>\n`;
+    const opts = { cwd: agent.workdir, timeout: 60_000 };
+    const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(pr.url)?.[1];
+    let url = null;
+    if (w.postedTo === pr.url && w.commentId && repo) {
+      try {
+        await git.run(ghBin(), ['api', '-X', 'PATCH', `repos/${repo}/issues/comments/${w.commentId}`, '-f', `body=${body}`], opts);
+        url = `${pr.url}#issuecomment-${w.commentId}`;
+      } catch {} // gone: a new one below
+    }
+    const edited = Boolean(url);
+    if (!url) {
+      const args = ['pr', 'comment', pr.url, '--body', body];
+      try {
+        url = /https:\/\/\S+#issuecomment-\d+/.exec(String(await git.run(ghBin(), args, opts)))?.[0] ?? pr.url;
+      } catch (e) {
+        throw err(502, `Posting the explanations failed: ${ghSaid(e, args)}`);
+      }
+    }
+    const cur = this.manager.store.get(agent.id);
+    this.manager.patch(agent.id, { docs: { ...cur.docs, walkthrough: { ...cur.docs.walkthrough, postedTo: pr.url, commentId: /#issuecomment-(\d+)/.exec(url)?.[1] ?? null, postedAt: new Date().toISOString() } } });
+    return { url, edited };
   }
 
   /** The Eval as a comment on the agent's open pull request (edited in place when posted before). */
