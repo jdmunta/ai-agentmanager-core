@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.130.0 (2026-12-13)
+
+- **SSO through hub plugins.** A hub plugin can now add its own browser sign-in, such as single sign-on with your company's identity provider. Its login and callback pages are reached before anyone is signed in, the hub's login page shows its button, and it starts the hub's normal session with the person's email, name and roles. See `api.signIn` in [docs/plugins.md](docs/plugins.md).
+- **Policies know who signed in.** For a browser signed in with Google or a plugin's sign-in, `hub.request` and `hub.terminal` policies and `GET /api/session` now include the person and their roles, so a plugin can give people different roles. The access token still names no one.
+- **Hub container fixed.** The hub's Docker image (`hub/Dockerfile`, used on Railway) now includes every file the hub needs. Without them, a newly built hub image stopped at startup. A test keeps the image in step with the hub's code.
+
 ## 1.129.0 (2026-12-13)
 
 - **Capture from anywhere.** You can send work to AI Agent Manager in seconds from anywhere: from the capture page (`/capture.html`, which you can add to your Home Screen), from an iPhone Share Sheet shortcut that uses a capture token, or with `agentmgr capture "…"`. Words, links, photos and files go to the backlog, start an agent now, or draft a skill. A shared Jira or GitHub link names the task after its ticket. The capture token is off until you create one, and only its sha256 is kept.
