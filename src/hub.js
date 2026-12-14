@@ -186,9 +186,10 @@ export async function startHub({
     return sess;
   }
   /** A browser session: a 30-day cookie, stored hashed. */
-  function newSession(req, res, { via, email = null }) {
+  function newSession(req, res, { via, email = null, name: who = null, roles = null }) {
     const s = secret();
-    store.data.sessions[sha256(s)] = { id: crypto.randomBytes(4).toString('hex'), via, email, ua: String(req.headers['user-agent'] ?? '').slice(0, 200), ip: req.ip, createdAt: now(), lastSeen: now() };
+    const clean = Array.isArray(roles) ? roles.map((r) => String(r).slice(0, 40)).slice(0, 20) : null;
+    store.data.sessions[sha256(s)] = { id: crypto.randomBytes(4).toString('hex'), via, email, ...(who ? { name: String(who).slice(0, 100) } : {}), ...(clean ? { roles: clean } : {}), ua: String(req.headers['user-agent'] ?? '').slice(0, 200), ip: req.ip, createdAt: now(), lastSeen: now() };
     store.save();
     const cookie = `${SESSION_COOKIE}=${s}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; SameSite=Strict${req.secure ? '; Secure' : ''}`;
     res.setHeader('Set-Cookie', [cookie, ...[res.getHeader('Set-Cookie') ?? []].flat()]);
@@ -198,7 +199,12 @@ export async function startHub({
   function authOf(req) {
     const m = (req.headers.authorization ?? '').match(/^Bearer\s+(\S+)$/i);
     if (m && sameSecret(m[1], token)) return 'bearer';
-    if (!m && sessionFor(req)) return 'session';
+    const sess = !m && sessionFor(req);
+    if (sess) {
+      // Who signed in (Google or a plugin's SSO), for policies; the access token names no one.
+      req.user = sess.email ? { user: sess.email, email: sess.email, name: sess.name ?? null, roles: sess.roles ?? [], via: sess.via } : null;
+      return 'session';
+    }
     const who = plugins.authenticate(req);
     if (who) {
       req.user = who;
@@ -294,7 +300,8 @@ export async function startHub({
   };
   const PUBLIC = new Set(['GET /health', 'GET /session', 'POST /login', 'POST /logout', 'POST /join', 'GET /auth/google', 'GET /auth/google/callback']);
   api.use((req, res, next) => {
-    if (PUBLIC.has(`${req.method} ${req.path}`)) return next();
+    // A plugin's browser sign-in (its login and callback) is reached before anyone is signed in.
+    if (PUBLIC.has(`${req.method} ${req.path}`) || req.path.startsWith('/auth/ext/')) return next();
     req.auth = authOf(req);
     if (!req.auth) return res.status(401).json({ error: 'Sign in required' });
     // A browser can't add this header cross-site without a CORS preflight we never grant.
@@ -312,7 +319,13 @@ export async function startHub({
   });
 
   api.get('/health', wrap(() => ({ ok: true, hub: true, version: version() })));
-  api.get('/session', wrap((req) => ({ authenticated: Boolean(authOf(req)), name, google: Boolean(google) })));
+  api.get(
+    '/session',
+    wrap((req) => {
+      const auth = authOf(req);
+      return { authenticated: Boolean(auth), name, google: Boolean(google), signIns: plugins.signInButtons(), user: auth && req.user ? { email: req.user.email ?? null, name: req.user.name ?? null, roles: req.user.roles ?? [] } : null };
+    }),
+  );
 
   // ------------------------------------------------------------- Google sign-in (OpenID Connect)
   // Authorization code flow with PKCE, state and nonce. The ID token comes straight from
@@ -389,6 +402,19 @@ export async function startHub({
       loginFailed(req.ip);
       return back(res, `Google sign-in failed: ${String(e.message).slice(0, 200)}`);
     }
+  });
+  // Plugins' browser sign-ins (SSO), at /api/auth/ext/<plugin>: public, with the hub's session and rate limit.
+  plugins.mountSignIns(api, express, {
+    signIn: (req, res, who) => {
+      if (!who?.email) throw fail(400, 'A sign-in needs an email');
+      newSession(req, res, { via: who.via, email: String(who.email).toLowerCase(), name: who.name, roles: who.roles });
+      audit(`${who.via} sign-in by ${who.email}`);
+    },
+    back,
+    hubUrl: (req) => hubUrl(req),
+    audit: (line) => audit(line),
+    allowed: (req) => loginAllowed(req.ip),
+    failed: (req) => loginFailed(req.ip),
   });
   api.post(
     '/login',
@@ -667,11 +693,12 @@ export async function startHub({
       // Browsers only: a signed-in session, from a page on this hub (blocks cross-site WebSockets).
       const origin = req.headers.origin;
       const proto = trustProxy ? String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim() : req.socket.encrypted ? 'https' : 'http';
-      const who = sessionFor(req) ? { auth: 'session' } : plugins.authenticate(req);
+      const sess = sessionFor(req);
+      const who = sess ? { auth: 'session', user: sess.email ? { user: sess.email, email: sess.email, name: sess.name ?? null, roles: sess.roles ?? [], via: sess.via } : null } : plugins.authenticate(req);
       let allowed = Boolean(who);
       if (who) {
         try {
-          plugins.check('hub.terminal', { runner: new URL(req.url, 'http://x').searchParams.get('runner'), user: who.auth ? null : who });
+          plugins.check('hub.terminal', { runner: new URL(req.url, 'http://x').searchParams.get('runner'), user: who.auth ? who.user : who });
         } catch {
           allowed = false;
         }

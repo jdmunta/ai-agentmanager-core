@@ -27,6 +27,7 @@ export class Plugins {
     this.listeners = []; // { name, fn }
     this.routers = []; // { name, fn }
     this.authenticators = []; // { name, fn }
+    this.signIns = []; // { name, fn, label }
     this.engines = []; // { name, def }
   }
 
@@ -63,6 +64,14 @@ export class Plugins {
       routes: (fn) => this.routers.push({ name, fn }),
       /** Hub only. fn(req) -> { user, email?, roles? } for a request this plugin signs in, else null. */
       authenticate: (fn) => this.authenticators.push({ name, fn }),
+      /**
+       * Hub only. A browser sign-in (SSO): fn(router, kit) adds routes served WITHOUT sign-in at
+       * /api/auth/ext/<name>; the login page links its GET / as a button labelled `label`.
+       * kit.signIn(req, res, { email, name?, roles? }) starts the hub's own session for them;
+       * kit.back(res, error?) returns to the hub page; also kit.hubUrl(req), kit.audit(line),
+       * kit.allowed(req) and kit.failed(req) for the hub's sign-in rate limit.
+       */
+      signIn: (fn, { label } = {}) => this.signIns.push({ name, fn, label: String(label ?? `Sign in with ${name}`).slice(0, 60) }),
       /** Daemon only. An agent engine adapter (see src/engines/). */
       engine: (def) => this.engines.push({ name, def }),
     };
@@ -97,6 +106,20 @@ export class Plugins {
       fn(r);
       router.use(`/ext/${name}`, r);
     }
+  }
+
+  /** Mounts each plugin's browser sign-in on `router` under /auth/ext/<name> (public). */
+  mountSignIns(router, express, kit) {
+    for (const { name, fn } of this.signIns) {
+      const r = express.Router();
+      fn(r, { ...kit, signIn: (req, res, who) => kit.signIn(req, res, { ...who, via: name }) });
+      router.use(`/auth/ext/${name}`, r);
+    }
+  }
+
+  /** The login page's buttons for plugin sign-ins. */
+  signInButtons() {
+    return this.signIns.map(({ name, label }) => ({ label, url: `/api/auth/ext/${name}` }));
   }
 
   /** The first plugin sign-in that accepts the request, as { plugin, ...identity }, or null. */

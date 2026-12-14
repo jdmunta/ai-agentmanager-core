@@ -6373,6 +6373,66 @@ test('hub plugins: their sign-in, request policies and audit', async () => {
   }
 });
 
+test('hub plugins: a browser sign-in (SSO) reached before sign-in, giving a hub session with the person and their roles', async () => {
+  const { startHub } = await import('../src/hub.js');
+  const { Plugins } = await import('../src/plugins.js');
+  const plugins = new Plugins({ log: () => {} });
+  const api = plugins.api('acme-sso', {});
+  const seen = [];
+  // Stands in for an OIDC login: GET / would redirect to the provider; /callback signs the person in.
+  api.signIn(
+    (r, kit) => {
+      r.get('/', (req, res) => res.redirect(302, `${kit.hubUrl(req)}/api/auth/ext/acme-sso/callback?who=${encodeURIComponent(req.query.who ?? '')}`));
+      r.get('/callback', (req, res) => {
+        if (!kit.allowed(req)) return kit.back(res, 'Too many attempts');
+        if (req.query.who === 'mallory@evil.test') {
+          kit.failed(req);
+          return kit.back(res, 'mallory@evil.test is not allowed');
+        }
+        kit.signIn(req, res, { email: req.query.who, name: 'Ada L', roles: req.query.who.startsWith('admin') ? ['admin'] : ['viewer'] });
+        return kit.back(res);
+      });
+    },
+    { label: 'Sign in with Acme SSO' },
+  );
+  api.policy((action, d) => {
+    if (action === 'hub.request' || action === 'hub.terminal') seen.push({ action, user: d.user });
+    if (action === 'hub.request' && d.method !== 'GET' && d.auth === 'session' && d.user && !d.user.roles.includes('admin')) return { allow: false, reason: 'Admins only' };
+  });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sso-'));
+  const hub = await startHub({ port: 0, home, name: 'h', log: () => {}, plugins });
+  try {
+    const session = await fetch(`${hub.url}/api/session`).then((r) => r.json());
+    assert.deepEqual([session.authenticated, session.signIns, session.user], [false, [{ label: 'Sign in with Acme SSO', url: '/api/auth/ext/acme-sso' }], null]);
+    const start = await fetch(`${hub.url}/api/auth/ext/acme-sso?who=ada@acme.test`, { redirect: 'manual' });
+    assert.equal(start.status, 302, 'the login is reached without signing in');
+    const signin = async (who) => {
+      const r = await fetch(`${hub.url}/api/auth/ext/acme-sso/callback?who=${encodeURIComponent(who)}`, { redirect: 'manual' });
+      return { status: r.status, text: await r.text(), cookie: (r.headers.get('set-cookie') ?? '').match(/agentmgr_hub=[^;]+/)?.[0] ?? null };
+    };
+    const ada = await signin('ada@acme.test');
+    assert.ok(ada.cookie, 'a hub session');
+    assert.match(ada.text, /url=\//, 'back to the hub page');
+    const as = (cookie, method, route) => fetch(`${hub.url}/api${route}`, { method, headers: { cookie, 'x-agentmgr': '1' } }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    assert.deepEqual((await as(ada.cookie, 'GET', '/session')).body.user, { email: 'ada@acme.test', name: 'Ada L', roles: ['viewer'] });
+    assert.equal((await as(ada.cookie, 'GET', '/fleet')).status, 200);
+    const denied = await as(ada.cookie, 'POST', '/invites');
+    assert.equal(denied.status, 403);
+    assert.match(denied.body.error, /Admins only/);
+    assert.deepEqual(seen.at(-1).user, { user: 'ada@acme.test', email: 'ada@acme.test', name: 'Ada L', roles: ['viewer'], via: 'acme-sso' }, 'policies see who it is');
+    const admin = await signin('admin@acme.test');
+    assert.equal((await as(admin.cookie, 'POST', '/invites')).status, 200);
+    const bad = await signin('mallory@evil.test');
+    assert.equal(bad.cookie, null);
+    assert.match(bad.text, /#error=mallory/);
+    assert.match(fs.readFileSync(path.join(home, 'audit.log'), 'utf8'), /acme-sso sign-in by ada@acme\.test/);
+    // Other plugin routes still need sign-in.
+    assert.equal((await fetch(`${hub.url}/api/ext/acme-sso/anything`)).status, 401);
+  } finally {
+    await hub.close();
+  }
+});
+
 test('review changes: diff with new files, comments to the agent, commit, push', async () => {
   const origin = path.join(home, 'review-origin.git');
   const seed = path.join(home, 'review-seed');
