@@ -14077,3 +14077,21 @@ test('bugs dashboard: the queries from a scope, the open bugs counted, created a
   assert.deepEqual(wrote.map((w) => [w[0], w[1]]), [['PUT', '/rest/api/3/filter/101'], ['PUT', '/rest/api/3/dashboard/202']]);
   assert.equal(again.made, false);
 });
+
+test('hub/Dockerfile copies every file the hub imports, and installs every package it needs', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const docker = fs.readFileSync(path.join(root, 'hub', 'Dockerfile'), 'utf8');
+  const copied = new Set(docker.match(/^COPY src\/.*$/m)[0].split(/\s+/).slice(1, -1));
+  const packages = new Set(docker.match(/p\.dependencies=\{([^}]*)\}/)[1].match(/(?:'([^']+)'|(\w+)):/g).map((k) => k.replace(/[':]/g, '')));
+  const seen = new Set();
+  const walk = (rel) => {
+    if (seen.has(rel)) return;
+    seen.add(rel);
+    for (const [, spec] of fs.readFileSync(path.join(root, rel), 'utf8').matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)) {
+      if (spec.startsWith('./')) walk(path.posix.join(path.posix.dirname(rel), spec));
+      else if (!spec.startsWith('node:')) assert.ok(packages.has(spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/')), `${rel} imports ${spec}, which hub/Dockerfile doesn't install`);
+    }
+  };
+  walk('src/hub.js');
+  for (const f of seen) assert.ok(copied.has(f), `hub/Dockerfile doesn't copy ${f}, which the hub imports`);
+});

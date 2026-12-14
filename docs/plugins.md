@@ -97,8 +97,9 @@ export default function register(api) {
 | Hook | Use |
 | --- | --- |
 | `api.authenticate((req) => identity \| null)` | A sign-in method next to the access token and Google, for example SSO through a proxy that sets a verified header, or your own API keys. The identity (`{ user, email?, roles? }`) is `req.user` in routes and `details.user` in policies. Browser writes still need the `x-agentmgr` header. |
-| `api.policy` with `hub.request` | Before every signed-in API request: `{ method, path, auth, user }`. `auth` is `bearer` (admin token), `session` (token or Google sign-in) or `plugin`. |
-| `api.policy` with `hub.terminal` | Before a browser terminal to a machine opens: `{ runner, user }`. |
+| `api.signIn((router, kit) => …, { label })` | A browser sign-in such as SSO with OIDC or SAML. Its routes are served **without** sign-in at `/api/auth/ext/<name>`, and the login page shows a button labelled `label` that opens its `GET /`. In the callback, `kit.signIn(req, res, { email, name?, roles? })` starts the hub's own 30-day session for that person, and `kit.back(res, error?)` returns to the hub page, showing the error if there is one. `kit.hubUrl(req)` gives the hub's public address (for the redirect URI). `kit.audit(line)` writes to the hub's audit log. `kit.allowed(req)` and `kit.failed(req)` use the hub's sign-in rate limit. |
+| `api.policy` with `hub.request` | Before every signed-in API request: `{ method, path, auth, user }`. `auth` is `bearer` (admin token), `session` (a browser signed in with the token, Google or a plugin's `signIn`) or `plugin` (`authenticate`). For a session signed in with Google or a plugin's `signIn`, `user` is `{ user, email, name, roles, via }`; with the access token, it's null. |
+| `api.policy` with `hub.terminal` | Before a browser terminal to a machine opens: `{ runner, user }`, with `user` as for `hub.request`. |
 | `api.on` | `hub.request` for every signed-in write. |
 | `api.routes` | Served under `/api/ext/<name>` after sign-in and policies. |
 

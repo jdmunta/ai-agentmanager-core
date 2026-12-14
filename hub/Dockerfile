@@ -8,7 +8,7 @@ COPY package.json ./
 RUN node -e "const p=require('./package.json');const d=p.dependencies;p.dependencies={express:d.express,ws:d.ws,'@xterm/xterm':d['@xterm/xterm'],'@xterm/addon-fit':d['@xterm/addon-fit']};delete p.scripts;require('fs').writeFileSync('package.json',JSON.stringify(p,null,2))" \
  && npm install --omit=dev --ignore-scripts --no-audit --no-fund
 COPY bin/agentmgr-hub.js bin/
-COPY src/hub.js src/hubbacklog.js src/fleet.js src/plugins.js src/
+COPY src/hub.js src/hubbacklog.js src/fleet.js src/plugins.js src/hold.js src/redact.js src/secrets.js src/
 COPY public/hub public/hub
 COPY public/touchscroll.js public/
 ENV NODE_ENV=production AGENTMGR_HUB_HOME=/data

@@ -110,8 +110,13 @@ async function boot() {
   if (s.name) $('#hub-name').textContent = s.name;
   // With Google set up, the token is the fallback, folded away.
   $('#google-btn').hidden = !s.google;
-  $('#token-box').open = !s.google;
-  $('#token-summary').textContent = s.google ? 'Or use the access token' : 'Use the access token';
+  // A plugin's SSO (Okta, Entra ID, ...): one button each, next to Google's.
+  $('#signin-btns').replaceChildren(
+    ...(s.signIns ?? []).map((b) => Object.assign(document.createElement('a'), { className: 'google-btn', href: b.url, textContent: b.label })),
+  );
+  const other = s.google || Boolean(s.signIns?.length);
+  $('#token-box').open = !other;
+  $('#token-summary').textContent = other ? 'Or use the access token' : 'Use the access token';
   if (!s.authenticated) return showLogin(failed ? decodeURIComponent(failed[1]) : undefined);
   showApp();
 }
