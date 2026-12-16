@@ -2334,7 +2334,8 @@ test('Without you and ground rules: the level on a new agent and on one that run
   // Settings: your ground rules, one per line, and the level and models for agents that run without you.
   await js(`document.querySelector('#settings-btn').click()`);
   const form = `document.querySelector('#settings-form')`;
-  await until(`document.querySelector('#settings-dialog').open && !document.querySelector('#settings-autonomy').hidden && ${form}.autoModels.value`, 'settings open');
+  // Each part fills in when its answer comes: wait for the two typed into below (typing before would be replaced).
+  await until(`document.querySelector('#settings-dialog').open && !document.querySelector('#settings-autonomy').hidden && ${form}.autoModels.value && !document.querySelector('#settings-ground').hidden`, 'settings open');
   assert.equal(await js(`${form}.autoModels.value`), 'fable, opus, sonnet');
   assert.equal(await js(`${form}.autoLevel.value`), 'ask');
   assert.match(await js(`document.querySelector('#settings-ground').textContent.replace(/\\s+/g, ' ')`), /Ground rules Your own rules for every agent, in every repository, one per line/);
@@ -2751,7 +2752,7 @@ test('Ways of thinking: ticked in New agents onto its instructions; Think in its
   assert.deepEqual(await js(`[...document.querySelectorAll('#new-lenses label')].map((l) => [l.textContent.trim(), l.querySelector('input').checked])`), [['Critical', false], ['Systems', false], ['Differently', false]]);
   await js(`(() => { ${form}.intents.value = 'Add a rate limit'; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.start.checked = false; document.querySelector('#new-lenses input[data-lens="systems"]').click(); })()`);
   await js(`${form}.requestSubmit()`);
-  await until(`!document.querySelector('#new-dialog').open`, 'created');
+  await until(`!document.querySelector('#new-dialog').open`, 'created', 20_000, `[document.querySelector('#new-error')?.textContent, [...document.querySelectorAll('dialog[open]')].map((d) => d.id)]`);
   const a = (await api('GET', '/agents')).find((x) => x.intent === 'Add a rate limit');
   assert.deepEqual(a.lenses, ['systems']);
   // Think in its Brief: the review, with the lens it was started with.
@@ -3178,7 +3179,7 @@ test('Design discussion: a new agent discusses first, options refined in the pan
   await until(`document.querySelector('#new-dialog').open`, 'New agents');
   await js(`(() => { const f = document.querySelector('#new-form'); f.intents.value = 'Make the cache survive restarts'; f.dir.value = ${JSON.stringify(dir)}; f.discussDesign.checked = true; f.requestSubmit(); })()`);
   const dlg = `document.querySelector('#side-dialog')`;
-  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options');
+  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options', 30_000, `[document.querySelector('#new-error')?.textContent, document.querySelector('#side-status')?.textContent, [...document.querySelectorAll('.toast')].map((t) => t.textContent)]`);
   const a = (await api('GET', '/agents')).find((x) => x.intent === 'Make the cache survive restarts');
   assert.equal(a.runtime.running, false, 'not started: the design comes first');
   assert.match(await js(`${dlg}.querySelector('.side-turn.buddy').textContent`), /Design partner[\s\S]*A\. JSON file[\s\S]*B\. SQLite[\s\S]*Recommended:/);
