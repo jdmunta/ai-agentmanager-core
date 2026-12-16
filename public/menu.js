@@ -134,7 +134,7 @@ export function initMenu({ api, esc, toast, $ }) {
     for (const name of ['maxRunning', 'updateCheck', 'jiraSite']) fieldsetOf(name).disabled = true;
     // Nothing from an earlier opening shows: each part is hidden or empty until its answer comes.
     for (const k of ['roundsOn', 'roundsMax', 'roundsCritics', 'roundsPr', 'judgeOn']) form[k].closest('label').hidden = true;
-    for (const k of ['maxRunning', 'idleHours', 'jiraSite', 'jiraEmail']) form[k].value = '';
+    for (const k of ['maxRunning', 'idleHours', 'jiraSite', 'jiraEmail', 'groundRules', 'autoModels', 'me', 'sandboxNet']) form[k].value = '';
     $('#settings-save').disabled = true;
     $('#settings-containers').hidden = !local;
     dialog.showModal();
