@@ -100,7 +100,12 @@ export class Cleanup {
     const running = this.runningAgents();
     const over = max ? running.length - max : 0;
     if (over <= 0 && !idleHours) return { max, idleHours, running: running.length, close: [] };
-    const activeAt = (a) => Date.parse(this.manager.activeAt(a, this.manager.runtimes.get(a.id)) ?? a.createdAt) || now;
+    // A session counts as active from when it started too: one just resumed after hours of quiet is
+    // not idle (it was closed again within seconds of Resume, before its first turn).
+    const activeAt = (a) => {
+      const rt = this.manager.runtimes.get(a.id);
+      return Math.max(Date.parse(this.manager.activeAt(a, rt) ?? a.createdAt) || 0, rt?.startedAt ?? 0) || now;
+    };
     const closable = running
       .filter((a) => !this.protectedBy(a) && !this.manager.runtimes.get(a.id)?.attention && now - activeAt(a) >= (this.config.capGraceMs ?? CAP_GRACE_MS))
       .sort((x, y) => activeAt(x) - activeAt(y));

@@ -1266,6 +1266,14 @@ test('open-agent cap: idle longest closed first, protected and recent ones skipp
   c.config.cleanup.idleHours = 1;
   c.config.cleanup.maxRunning = null;
   assert.deepEqual(c.capPlan(now).close.map((r) => [r.name, r.why]), [['older', 'idle'], ['old', 'idle']]);
+  // Resumed just now after hours of quiet: not idle, and not closable until the grace period and the idle hours pass again.
+  runtimes.get('b').startedAt = now - 10_000;
+  assert.deepEqual(c.capPlan(now).close.map((r) => r.name), ['old'], 'the session just resumed is left alone');
+  c.config.cleanup.maxRunning = 1;
+  assert.ok(!c.capPlan(now).close.some((r) => r.name === 'older'), 'not even to get under the cap, within the grace period');
+  c.config.cleanup.maxRunning = null;
+  assert.deepEqual(c.capPlan(now + 61 * min).close.map((r) => r.name), ['old', 'fresh', 'older'], 'idle again an hour after it started (the longest quiet first)');
+  delete runtimes.get('b').startedAt;
   assert.equal(cleanupSettings({ cleanup: { idleHours: '0' } }).idleHours, null);
   assert.equal(cleanupSettings({ cleanup: { idleHours: 9999 } }).idleHours, 720);
   assert.throws(() => c.update({ idleHours: -1 }), /idleHours/);
