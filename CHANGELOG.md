@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.134.1 (2026-12-16)
+
+- **Fix: Close in Ask on the side now closes the panel.** It did nothing before, on phones and computers alike, because it shared its id with the split pane's close button. A test now checks that the page doesn't use any id twice.
+
 ## 1.134.0 (2026-12-15)
 
 - **Design discussion.** Work out a design with an AI design partner before any code is written. Tick **Discuss the design first** in New agent, open **Ask on the side → Design discussion** on any agent, or run `agentmgr side <agent> --design "…"`.
