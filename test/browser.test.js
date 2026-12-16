@@ -3139,3 +3139,31 @@ test('Repo memory: how full it is, Tidy merges and drops what is out of date, wh
   await api('PUT', `/agents/${a.id}/memory`, { text: '' });
   assert.deepEqual(errors, [], 'no errors on the page');
 });
+
+test('Ask on the side: a question answered while the agent works, the message it drafts edited and sent; fits a phone', { skip }, async () => {
+  const a = (await api('GET', '/agents')).find((x) => x.intent === 'Task 2');
+  await js(`document.querySelector('[data-tab="agents"]')?.click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('#detail-body [data-act="side"]')`, 'Ask on the side on the agent');
+  await js(`document.querySelector('#detail-body [data-act="side"]').click()`);
+  const dlg = `document.querySelector('#side-dialog')`;
+  await until(`${dlg}.open && /Ask anything about what this agent is doing/.test(${dlg}.textContent)`, 'the side panel, empty');
+  assert.equal(await js(`document.querySelector('#side-agent').textContent`), a.name);
+  // Enter asks; a change to what the agent should do comes with a message to send.
+  await js(`(() => { const t = document.querySelector('#side-form').text; t.value = 'It must survive restarts #change'; t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  await until(`${dlg}.querySelectorAll('.side-turn.buddy').length === 1 && !document.querySelector('#side-handoff').hidden`, 'the answer, and a message offered');
+  assert.match(await js(`${dlg}.querySelector('.side-turn.buddy').textContent`), /it keeps the cache in memory/);
+  assert.equal(await js(`document.querySelector('#side-form').handoff.value`), 'Use SQLite for the cache instead of memory, so it survives restarts.');
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().right <= 390 + 1 && document.querySelector('#side-thread').scrollWidth <= document.querySelector('#side-thread').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  // Edited, then sent: it goes to the agent's queue and shows in the thread.
+  await js(`(() => { document.querySelector('#side-form').handoff.value = 'Use SQLite for the cache: it must survive restarts.'; document.querySelector('#side-send').click(); })()`);
+  await until(`${dlg}.querySelector('.side-turn.sent') && document.querySelector('#side-handoff').hidden`, 'sent');
+  assert.match(await js(`${dlg}.querySelector('.side-turn.sent').textContent`), /Sent to .*Use SQLite for the cache: it must survive restarts\./);
+  assert.equal((await api('GET', `/agents/${a.id}/side`)).turns.at(-1).text, 'Use SQLite for the cache: it must survive restarts.');
+  await js(`document.querySelector('#side-close').click()`);
+  await api('DELETE', `/agents/${a.id}/side`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});

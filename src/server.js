@@ -117,6 +117,7 @@ import { applyGateway, gatewaySettings, gatewayView } from './gateway.js';
 import { OutHooks } from './outhooks.js';
 import { Capture, looksLikeText } from './capture.js';
 import { Stalls, cpuProfile } from './stalls.js';
+import { SideChat } from './sidechat.js';
 import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
@@ -127,7 +128,7 @@ import { Feedback } from './feedback.js';
 import { Trend } from './trend.js';
 import { Calendar } from './calendar.js';
 import { loadQuestions } from './inbox.js';
-import { readSpecDoc } from './brief.js';
+import { parseJsonReply, readSpecDoc } from './brief.js';
 import { Store } from './store.js';
 import { about, latestRelease } from './about.js';
 import { Support } from './support.js';
@@ -889,6 +890,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return check;
   };
   const memory = new Memory({ manager, config });
+  // Ask on the side (sidechat.js): the buddy reads the agent's folder, changes nothing, and never types into its session.
+  const sideChat = new SideChat({
+    manager,
+    parse: parseJsonReply,
+    ask: (prompt, agent) => {
+      const writer = manager.writerFor(agent);
+      const read = agent.workdir && writer.engine.repoReadArgs ? { repoRead: true, cwd: agent.workdir } : {};
+      return manager.oneShot(agent, prompt, { ...writer, ...read, timeoutMs: 180_000 });
+    },
+  });
   const updates = new Updates({ config, history: recordHistory });
   // The page's files as this daemon started with them, once an update starts replacing them on disk.
   let keptPage = null;
@@ -2033,6 +2044,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.get('/agents/:id/memory', wrap((req) => memory.read(req.params.id)));
   api.put('/agents/:id/memory', wrap((req) => memory.write(req.params.id, req.body?.text)));
+  api.get('/agents/:id/side', wrap((req) => sideChat.thread(req.params.id)));
+  api.post('/agents/:id/side', wrap((req) => (personOnly(req, 'Asking on the side'), sideChat.askAbout(req.params.id, req.body?.text))));
+  api.post('/agents/:id/side/draft', wrap((req) => (personOnly(req, 'Drafting a message for the agent'), sideChat.draft(req.params.id))));
+  api.post('/agents/:id/side/send', wrap((req) => (personOnly(req, 'Sending to the agent from the side conversation'), sideChat.send(req.params.id, req.body?.text))));
+  api.delete('/agents/:id/side', wrap((req) => (personOnly(req, 'Clearing the side conversation'), sideChat.clear(req.params.id))));
   api.post('/agents/:id/memory/tidy', wrap((req) => (personOnly(req, 'Tidying the repo memory'), memory.tidy(req.params.id))));
   api.post('/agents/:id/learn', wrap((req) => memory.learn(req.params.id, req.body?.text, { by: req.headers['x-agentmgr-agent'] ? undefined : 'you' })));
   // The agent builder (agentkit agents built from a task, each developed in an agent session

@@ -4390,6 +4390,46 @@ test('tell: a message is typed into the session once the agent is idle', async (
   await call('POST', `/agents/${a.id}/stop`);
 });
 
+test('ask on the side: a buddy answers about the agent without disturbing it, drafts a message, and Send to agent queues it', async () => {
+  const dir = path.join(home, 'side-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
+  const [a] = (await call('POST', '/agents', { intent: 'Add a cache', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000);
+  assert.deepEqual((await call('GET', `/agents/${a.id}/side`)).body.turns, []);
+  // The person's to do, not an agent's.
+  assert.equal((await call('POST', `/agents/${a.id}/side`, { text: 'Why?' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  assert.equal((await call('POST', `/agents/${a.id}/side`, { text: '  ' })).status, 400);
+
+  let t = (await call('POST', `/agents/${a.id}/side`, { text: 'Where does it keep the cache?' })).body;
+  assert.deepEqual(t.turns.map((x) => x.role), ['you', 'buddy']);
+  assert.equal(t.turns[1].text, 'About "Where does it keep the cache?": it keeps the cache in memory. (read the repo)', 'read-only in its folder');
+  assert.equal(t.turns[1].handoff, undefined, 'nothing to pass on');
+  assert.equal((await agentNow(a.id)).status, 'stopped', 'the agent was not started or told anything');
+
+  t = (await call('POST', `/agents/${a.id}/side`, { text: 'It must survive restarts #change' })).body;
+  assert.match(t.turns[3].text, /\(saw the earlier talk\)/);
+  assert.equal(t.turns[3].handoff, 'Use SQLite for the cache instead of memory, so it survives restarts.');
+  assert.deepEqual((await call('POST', `/agents/${a.id}/side/draft`)).body, { message: 'Use SQLite for the cache, as we agreed: it must survive restarts.' });
+
+  // A failed answer leaves the question in the thread and says why.
+  const failed = await call('POST', `/agents/${a.id}/side`, { text: 'Break #fail' });
+  assert.equal(failed.status, 502);
+  assert.match(failed.body.error, /The buddy could not answer/);
+
+  // Send to agent: queued for its session (it starts to take it), and kept in the thread.
+  t = (await call('POST', `/agents/${a.id}/side/send`, { text: 'Use SQLite for the cache, as we agreed.' })).body;
+  assert.deepEqual(t.turns.at(-1).role, 'sent');
+  await waitFor(async () => {
+    const x = await agentNow(a.id);
+    return x.runtime?.running && x.outbox === 0 ? x : null;
+  }, 20000, 'delivered to its session');
+  assert.equal((await call('POST', `/agents/${a.id}/side/send`, { text: '' })).status, 400);
+  assert.deepEqual((await call('DELETE', `/agents/${a.id}/side`)).body.turns, []);
+  await call('POST', `/agents/${a.id}/stop`);
+});
+
 test('decision inbox: questions from QUESTIONS.md, answered back into the session', async () => {
   const [a] = (await call('POST', '/agents', { intent: 'Build the cache #question' })).body;
   await runningAgent(a.id);
@@ -7890,7 +7930,7 @@ test('big tasks: a graph of tasks run by agents at once, each landed on one shar
   assert.equal((await call('POST', `/big/${b.id}/pr`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
   assert.equal((await call('DELETE', `/big/${b.id}`)).status, 200);
 
-  // Across two repositories: a shared branch in each, a task in each (the app's after the library's), an integrator per repository.
+  // Across two repositories (the library under a shortcut no other test takes; the backlog test's "BL" becomes bl): a shared branch in each, a task in each (the app's after the library's), an integrator per repository.
   const lib = path.join(home, 'big-lib');
   fs.mkdirSync(lib);
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: lib });
@@ -7900,27 +7940,27 @@ test('big tasks: a graph of tasks run by agents at once, each landed on one shar
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', libOrigin]);
   execFileSync('git', ['remote', 'add', 'origin', libOrigin], { cwd: lib });
   execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: lib });
-  assert.equal((await call('POST', '/projects', { shortcut: 'bl', name: 'big-lib', dir: lib })).status, 200);
+  assert.equal((await call('POST', '/projects', { shortcut: 'blib', name: 'big-lib', dir: lib })).status, 200);
   assert.equal((await call('POST', '/big', { text: 'x', project: 'bt', also: ['bt'] })).status, 400);
   // Other machines are the person's to allow, and need the repository's remote.
   assert.equal((await call('POST', '/big', { text: 'x', project: 'bt', elsewhere: 'cloud' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': 'x' })).status, 403);
   assert.match((await call('POST', '/big', { text: 'x', project: 'bt', elsewhere: 'cloud' })).body.error, /need bt's "origin" remote/);
   await call('PUT', '/prereview', { enabled: true, rounds: 1 }); // their rounds run, and still open no pull request
-  const m = (await call('POST', '/big', { text: 'Parse dates in the app #done', project: 'bt', also: ['bl=git rev-parse HEAD'], parallel: 2 })).body;
-  assert.deepEqual(m.repos.map((r) => [r.project, r.check]), [['bt', null], ['bl', 'git rev-parse HEAD']]);
+  const m = (await call('POST', '/big', { text: 'Parse dates in the app #done', project: 'bt', also: ['blib=git rev-parse HEAD'], parallel: 2 })).body;
+  assert.deepEqual(m.repos.map((r) => [r.project, r.check]), [['bt', null], ['blib', 'git rev-parse HEAD']]);
   assert.ok(execFileSync('git', ['rev-parse', m.branch], { cwd: lib, encoding: 'utf8' }).trim());
   const mDone = await waitFor(async () => ((await btNow(m.id)).status === 'done' ? btNow(m.id) : null), 120000, 'big task across repositories done').finally(() => call('PUT', '/prereview', { enabled: false }));
   const mBy = Object.fromEntries(mDone.tasks.map((t) => [t.id, t]));
-  assert.deepEqual([mBy.lib.repo, mBy.app.repo, mBy.app.dependsOn], ['bl', 'bt', ['lib']]);
-  for (const id of ['lib', 'app', 'integrate-1-bt', 'integrate-1-bl']) assert.equal(mBy[id]?.status, 'merged', id);
+  assert.deepEqual([mBy.lib.repo, mBy.app.repo, mBy.app.dependsOn], ['blib', 'bt', ['lib']]);
+  for (const id of ['lib', 'app', 'integrate-1-bt', 'integrate-1-blib']) assert.equal(mBy[id]?.status, 'merged', id);
   assert.ok(Date.parse(mBy.app.startedAt) >= Date.parse(mBy.lib.landed.at), "the app's part started after the library's landed");
   const tree = (cwd) => execFileSync('git', ['ls-tree', '-r', '--name-only', m.branch], { cwd, encoding: 'utf8' }).trim().split('\n').sort();
   assert.deepEqual([tree(dir), tree(lib)], [['INTEGRATED.txt', 'app/part.txt'], ['INTEGRATED.txt', 'lib/part.txt']]);
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(execFileSync('git', ['branch', '--list'], { cwd: libOrigin, encoding: 'utf8' }).trim(), '* main', "no part's branch was pushed");
   const mItems = (await call('GET', '/backlog')).body.items.filter((i) => i.owner === `big:${m.id}`);
-  assert.match(mItems.find((i) => i.id === mBy.app.itemId).title, /This part is in the bt repository\. The big task also changes bl \(shared branch big\/[^,]+, in [^)]*big-lib\)/);
-  assert.match((await call('GET', `/big/${m.id}/summary`)).body.markdown, /in bt, bl ·[\s\S]*- \[x\] \[bl\] \*\*lib\*\* Add parse\(\)/);
+  assert.match(mItems.find((i) => i.id === mBy.app.itemId).title, /This part is in the bt repository\. The big task also changes blib \(shared branch big\/[^,]+, in [^)]*big-lib\)/);
+  assert.match((await call('GET', `/big/${m.id}/summary`)).body.markdown, /in bt, blib ·[\s\S]*- \[x\] \[blib\] \*\*lib\*\* Add parse\(\)/);
   assert.match((await call('POST', `/big/${m.id}/pr`, { stack: true })).body.error, /no "origin" remote/);
   assert.equal((await call('DELETE', `/big/${m.id}`)).status, 200);
 });
