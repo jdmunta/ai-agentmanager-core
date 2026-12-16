@@ -10,11 +10,16 @@ export function initCompany({ api, $, esc, toast }) {
   let token = null; // a new MCP token, shown once
   let problem = null;
 
+  let loading = 0; // a late answer from an earlier opening doesn't overwrite a newer one
   async function load() {
+    const n = ++loading;
     try {
-      [gw, mcp, hooks] = await Promise.all([api('GET', '/gateway'), api('GET', '/mcp-server'), api('GET', '/webhooks/out')]);
+      const got = await Promise.all([api('GET', '/gateway'), api('GET', '/mcp-server'), api('GET', '/webhooks/out')]);
+      if (n !== loading) return;
+      [gw, mcp, hooks] = got;
       problem = null;
     } catch (e) {
+      if (n !== loading) return;
       problem = e.message;
     }
     draw();
@@ -186,11 +191,14 @@ export function initCompany({ api, $, esc, toast }) {
     });
   });
 
-  // Closed: the token is gone from the page at once, not only at the next load.
+  // Closed: the token is gone from the page at once, and so is the rest: the next opening shows
+  // "Loading…" until it has what is set now, never a form from before that a reload would replace.
   return {
     load,
     forget() {
       token = null;
+      gw = mcp = hooks = null;
+      problem = null;
       draw();
     },
   };

@@ -285,8 +285,10 @@ const engineUi = initEngineUpdates({ api, esc, toast, $, restart: () => updateUi
 initMenu({ api, esc, toast, $ });
 // For a company, in Settings: its model gateway, the MCP server and outgoing webhooks (company.js).
 const companyUi = initCompany({ api, $, esc, toast: (m, ms) => toast(m, ms) });
-$('#settings-btn').addEventListener('click', () => companyUi.load());
-$('#settings-dialog').addEventListener('close', () => companyUi.forget()); // a new MCP token is shown once
+// Each opening starts from nothing (a new MCP token is shown once); the close event comes a moment
+// late, so it doesn't clear an opening that already began.
+$('#settings-btn').addEventListener('click', () => (companyUi.forget(), companyUi.load()));
+$('#settings-dialog').addEventListener('close', () => !$('#settings-dialog').open && companyUi.forget());
 const supportUi = initSupport({ api, $, esc, toast });
 $('#support-btn').onclick = () => supportUi.open();
 initMachine({ api, esc, toast, $, Terminal, FitAddon });

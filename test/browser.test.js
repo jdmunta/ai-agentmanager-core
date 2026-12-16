@@ -842,6 +842,43 @@ test('OS: this computer and its load, what an open session takes; the running co
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('Settings when AI Agent Manager is busy: opens at once, each part fills in when it comes, saves only what changed, and keeps what failed', { skip }, async () => {
+  const before = await api('GET', '/prereview');
+  // Stands in for a busy daemon: some answers come late, and one save fails.
+  await js(`(() => {
+    window.__realFetch ??= window.fetch;
+    window.__sent = [];
+    window.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if ((opts.method ?? 'GET') !== 'GET') window.__sent.push((opts.method ?? 'GET') + ' ' + u.replace(location.origin, ''));
+      if ((u.endsWith('/api/autonomy') || u.endsWith('/api/cleanup')) && (opts.method ?? 'GET') === 'GET') await new Promise((r) => setTimeout(r, 2500));
+      if (u.endsWith('/api/judge') && opts.method === 'PUT') return new Response(JSON.stringify({ error: 'busy, try again' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      return window.__realFetch(url, opts);
+    };
+  })()`);
+  try {
+    const t0 = Date.now();
+    await js(`document.querySelector('#settings-btn').click()`);
+    await until(`document.querySelector('#settings-dialog').open`, 'opens at once');
+    assert.ok(Date.now() - t0 < 1500, 'the window did not wait for the slow answers');
+    assert.equal(await js(`document.querySelector('#settings-save').disabled && document.querySelector('#settings-form').maxRunning.closest('fieldset').disabled`), true, 'the limits wait for what is set now');
+    await until(`!document.querySelector('#settings-review').hidden`, 'a quick part filled in already');
+    await until(`!document.querySelector('#settings-loading').hidden && /Loading .*open agents.*autonomy|Loading .*autonomy.*open agents/.test(document.querySelector('#settings-loading').textContent)`, 'says what it is still waiting for');
+    await until(`!document.querySelector('#settings-save').disabled && !document.querySelector('#settings-autonomy').hidden && document.querySelector('#settings-loading').hidden`, 'the slow parts came');
+    // Change two things: the judge (its save fails) and the review rounds.
+    await js(`(() => { const f = document.querySelector('#settings-form'); f.judgeOn.checked = !f.judgeOn.checked; f.roundsCritics.value = String(Number(f.roundsCritics.value) === 1 ? 2 : 1); f.requestSubmit(); })()`);
+    await until(`!document.querySelector('#settings-error').hidden`, 'the failure shown');
+    assert.match(await js(`document.querySelector('#settings-error').textContent`), /Not saved: the AI judge: busy, try again\. The rest is saved/);
+    assert.equal(await js(`document.querySelector('#settings-dialog').open`), true, 'the window stays open with the change');
+    assert.deepEqual((await js(`window.__sent`)).sort(), ['PUT /api/judge', 'PUT /api/prereview'], 'only what changed was sent');
+    await js(`document.querySelector('#settings-cancel').click()`);
+  } finally {
+    await js(`(() => { if (window.__realFetch) window.fetch = window.__realFetch; })()`);
+    await js(`document.querySelector('#settings-dialog').open && document.querySelector('#settings-dialog').close()`);
+    await api('PUT', '/prereview', { critics: before.critics });
+  }
+});
+
 test('review rounds and the AI judge: switches at the top of the inbox, and their numbers in Settings', { skip }, async () => {
   await js(`document.querySelector('[data-tab="inbox"]').click()`);
   const bar = `document.querySelector('#inbox-view .inbox-switches')?.textContent.replace(/\\s+/g, ' ')`;
@@ -851,7 +888,7 @@ test('review rounds and the AI judge: switches at the top of the inbox, and thei
   await until(`/Review rounds on · 2 critics, up to 4 rounds/.test(${bar})`, 'rounds on');
   // Settings: the same switch, with the numbers.
   await js(`document.querySelector('#inbox-view [data-inbox-settings]').click()`);
-  await until(`document.querySelector('#settings-dialog').open`, 'Settings');
+  await until(`document.querySelector('#settings-dialog').open && !document.querySelector('#settings-review').hidden && !document.querySelector('#settings-form').judgeOn.closest('label').hidden && !document.querySelector('#settings-save').disabled`, 'Settings');
   assert.equal(await js(`(() => { const f = document.querySelector('#settings-form'); return [f.roundsOn.checked, f.roundsMax.value, f.roundsCritics.value, f.roundsPr.checked, f.judgeOn.checked].join() })()`), 'true,4,2,true,false');
   await js(`(() => { const f = document.querySelector('#settings-form'); f.roundsMax.value = '3'; f.roundsCritics.value = '1'; f.roundsPr.checked = false; f.requestSubmit(); })()`);
   await until(`!document.querySelector('#settings-dialog').open && /Review rounds on · 1 critic, up to 3 rounds/.test(${bar})`, 'saved, and shown in the inbox');
@@ -2316,7 +2353,7 @@ test('Without you and ground rules: the level on a new agent and on one that run
   assert.deepEqual([sbx.on, sbx.for, sbx.net], [true, ['stack', 'proof', 'nightwatch'], ['registry.npmjs.org']]);
   await api('PUT', '/sandbox', { on: false });
   await js(`document.querySelector('#settings-btn').click()`);
-  await until(`document.querySelector('#settings-dialog').open && ${form}.groundRules.value`, 'settings open again');
+  await until(`document.querySelector('#settings-dialog').open && ${form}.groundRules.value && ${form}.autoModels.value === 'opus, sonnet'`, 'settings open again');
   assert.equal(await js(`${form}.groundRules.value`), 'Ask before adding a dependency\nNever force-push');
   assert.equal(await js(`${form}.autoModels.value`), 'opus, sonnet');
   await js(`document.querySelector('#settings-cancel').click()`);

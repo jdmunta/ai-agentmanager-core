@@ -189,6 +189,8 @@ npm link
 
 **Check your setup.** `agentmgr doctor` checks Node.js, Claude Code and its sign-in, git, `gh`, the data folder, the daemon's port and Chrome, and says how to fix anything missing.
 
+**When it's slow.** When something takes the daemon's only thread for a second or more, nothing else can answer until it's done. `daemon.log` then says how long the daemon was blocked and what it was last asked. To find what's taking the time, run `agentmgr doctor --profile` while it's slow, and keep using the app as you were, for example opening Settings. It lists how often the daemon was blocked in the last hour, records 15 seconds of where the daemon spends its time (`--profile 30` for longer), lists the functions that took the most, and saves the profile in `~/.agentmanager/profiles/` (the last ten are kept). The saved profile opens in Chrome DevTools, and you can send it to whoever is looking into it.
+
 ## Quick start on a new computer
 
 **A computer that runs agents.** After installing:
@@ -226,6 +228,7 @@ The hub listens on port 4720, on this Mac and on its Tailscale address (`--host`
 agentmgr ui                                   # start the daemon and open http://127.0.0.1:4717
 agentmgr service install                      # start the daemon at login (launchd / systemd --user)
 agentmgr doctor                               # check Node.js, Claude Code, git, gh, the port; says how to fix
+agentmgr doctor --profile [seconds]           # when it is slow: the stalls lately and where the daemon spends its time
 
 agentmgr add "Fix the flaky login test" -d ~/src/app
 agentmgr add -r https://github.com/org/repo.git \

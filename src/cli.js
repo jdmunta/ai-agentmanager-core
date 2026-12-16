@@ -4872,7 +4872,22 @@ export async function main(argv) {
   program
     .command('doctor')
     .description('Check what AI Agent Manager needs on this machine (Node.js, Claude Code, git, gh, the daemon) and how to fix it')
-    .action(async () => {
+    .option('--profile [seconds]', 'when it is slow: record where the daemon spends its time for a few seconds (default 15), and list the stalls lately')
+    .action(async (opts) => {
+      if (opts.profile !== undefined) {
+        const seconds = opts.profile === true ? 15 : Number(opts.profile);
+        const d = await api('GET', '/diagnostics');
+        const s = d.stalls.lastHour;
+        console.log(`Daemon ${d.pid}: up ${Math.round(d.uptimeSec / 60)} min, ${d.memoryMb} MB.`);
+        console.log(s.count ? `Blocked ${s.count} time${s.count === 1 ? '' : 's'} in the last hour, ${(s.totalMs / 1000).toFixed(1)} s in all, the longest ${(s.worstMs / 1000).toFixed(1)} s:` : 'Not blocked for a second or more in the last hour.');
+        for (const x of d.stalls.recent.slice(0, 8)) console.log(`  ${new Date(x.at).toLocaleTimeString()}  ${(x.ms / 1000).toFixed(1)} s${x.last ? dim(`  last asked: ${x.last}`) : ''}`);
+        console.log(`\nRecording ${seconds} s of where the time goes${dim(' (use the app as when it is slow, e.g. open Settings)')}…`);
+        const p = await api('POST', '/diagnostics/profile', { seconds });
+        console.log(`Busy ${p.busyPct}% of those ${p.seconds} s. Most of the time in:`);
+        for (const r of p.top.slice(0, 12)) console.log(`  ${String(r.pct).padStart(5)}%  ${String(r.ms).padStart(6)} ms  ${r.fn}${r.where ? dim(`  ${r.where}`) : ''}`);
+        console.log(dim(`\nSaved: ${p.file} (opens in Chrome DevTools → Performance, or send it for a closer look)`));
+        return;
+      }
       const { doctor } = await import('./doctor.js');
       const checks = await doctor();
       const mark = { ok: green('✓'), warn: yellow('!'), fail: red('✗'), info: dim('·') };

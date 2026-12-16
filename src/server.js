@@ -116,6 +116,7 @@ import { SkillDrafts } from './skillmedia.js';
 import { applyGateway, gatewaySettings, gatewayView } from './gateway.js';
 import { OutHooks } from './outhooks.js';
 import { Capture, looksLikeText } from './capture.js';
+import { Stalls, cpuProfile } from './stalls.js';
 import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
@@ -715,6 +716,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   });
   // Capture from anywhere: the capture page, an iPhone Shortcut, a script (capture.js).
   const capture = new Capture({ manager, backlog, skillDrafts, config, save: () => saveConfig({ capture: config.capture }) });
+  // The daemon blocked (stalls.js): said in the log with what it was last asked, and shown in doctor.
+  const stalls = new Stalls().start();
   // The bugs dashboard: Jira's bugs at a glance, with the agents on them, and the same made in Jira (bugboard.js).
   const bugBoard = new BugBoard({ config, save: () => saveConfig({ bugBoard: config.bugBoard }), agents: () => store.list(), capture });
   // Runbooks for the support team, from a release ticket, an epic, or the code changes of a time frame (runbooks.js).
@@ -1050,6 +1053,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     }
   };
   const fail = (status, message) => Object.assign(new Error(message), { status });
+  // What the daemon is answering, named in the log if it stalls (stalls.js).
+  api.use((req, _res, next) => {
+    stalls.doing(`${req.method} /api${req.path}`);
+    next();
+  });
   // A request the page made from your own click or key (it says so; an agent's never counts).
   api.use((req, _res, next) => {
     if (req.headers['x-agentmgr-you'] && !req.headers['x-agentmgr-agent']) yourTime.touch(/^\/agents\/([^/]+)/.exec(req.path)?.[1] ?? null);
@@ -1825,6 +1833,12 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     if (req.headers['x-agentmgr-agent']) throw fail(403, `${what} is the person's to do, not an agent's`);
   };
   api.post('/restart', wrap((req) => (personOnly(req, 'Restarting Agent Manager'), unlessWorking(req), updates.restartNow())));
+  // Why it is slow: the stalls lately, and a CPU profile of the next few seconds (stalls.js).
+  api.get('/diagnostics', wrap(() => ({ pid: process.pid, uptimeSec: Math.round(process.uptime()), memoryMb: Math.round(process.memoryUsage().rss / 1048576), stalls: stalls.view() })));
+  api.post(
+    '/diagnostics/profile',
+    wrap((req) => (personOnly(req, 'Profiling Agent Manager'), cpuProfile({ seconds: req.body?.seconds, dir: path.join(paths.home, 'profiles'), root: path.resolve(fileURLToPath(new URL('..', import.meta.url))) + '/' }))),
+  );
   // The engines' own versions (Claude Code, Codex…) and updating one the way it was installed.
   api.get('/engines/versions', wrap((req) => engineUpdates.list({ fresh: req.query.fresh === '1' })));
   api.post('/engines/:id/update', wrap((req) => (personOnly(req, 'Updating an engine'), engineUpdates.update(req.params.id))));
@@ -3533,6 +3547,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     await stopRemote();
     live.stop();
     hubLink.stop();
+    stalls.stop();
     server.close();
     process.exit(0);
   }
