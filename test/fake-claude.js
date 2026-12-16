@@ -406,6 +406,12 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       process.stdout.write('```json\n' + JSON.stringify(reply) + '\n```\n', () => process.exit(0));
       return;
     }
+    // Repo memory tidy: drops the lines marked #stale, merges exact repeats; #badtidy gives back nothing.
+    if (input.startsWith('You tidy the shared memory')) {
+      if (!ok || input.includes('#badtidy')) return json({ lines: [] });
+      const lines = section('learnings').split('\n').map((l) => l.replace(/^\d+\. /, ''));
+      return json({ lines: [...new Set(lines.filter((l) => !l.includes('#stale')))] });
+    }
     if (input.startsWith('You check one test of an autonomous agent')) return json({ pass: !section('input').includes('Invoice'), why: 'checked' });
     if (input.startsWith("You review an AI coding agent's changes before they become a pull request.")) {
       // Review rounds (prereview.js): a line "BUG: x" in the diff is a major finding, "NIT: x" a nit, and

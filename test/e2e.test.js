@@ -7079,6 +7079,38 @@ test('repo memory: agents learn into it, the next agent in the repo starts with 
   assert.equal((await call('PUT', `/agents/${a.id}/memory`, { text: 'x'.repeat(20_000) })).status, 413);
   const general = (await call('GET', '/agents')).body.find((x) => x.kind === 'general');
   if (general) assert.equal((await call('GET', `/agents/${general.id}/memory`)).status, 400);
+
+  // Full: a new learning is never refused. The oldest move to the archive, and a tidy follows by itself.
+  const old = Array.from({ length: 200 }, (_, i) => `- Learning number ${i} about the build${i % 3 === 0 ? ' #stale' : ''} (someone, 2026-01-0${(i % 9) + 1})`).join('\n');
+  assert.equal((await call('PUT', `/agents/${a.id}/memory`, { text: `# What agents learned here\n\n${old}\n` })).status, 200);
+  m = (await call('GET', `/agents/${a.id}/memory`)).body;
+  assert.ok(m.bytes > m.max * 0.6 && m.max === 16_000, `${m.bytes} of ${m.max}`);
+  let filled = null;
+  for (let i = 0; i < 80 && !filled?.archived; i++) filled = (await call('POST', `/agents/${a.id}/learn`, { text: `Another fact ${i} that fills the memory up to the brim` }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).body;
+  assert.equal(filled.added, true, 'added, not refused');
+  assert.ok(filled.archived > 0 && filled.bytes <= filled.max * 0.75 + 200, `${filled.archived} archived, ${filled.bytes} bytes now`);
+  assert.doesNotMatch(filled.text, /Learning number 0 about/, 'the oldest went first');
+  assert.match(filled.text, /Another fact \d+ that fills the memory up to the brim/, 'the new one is in');
+  const archived = fs.readFileSync(filled.archiveFile, 'utf8');
+  assert.match(archived, /## .*: the memory was full; the oldest moved here\n- Learning number 0 about the build #stale/);
+  // The tidy that followed by itself dropped the stale lines; they are in the archive too.
+  await waitFor(async () => {
+    const x = (await call('GET', `/agents/${a.id}/memory`)).body;
+    return !x.tidying && !/#stale/.test(x.text) ? x : null;
+  }, 20000, 'the tidy by itself');
+  assert.match(fs.readFileSync(filled.archiveFile, 'utf8'), /tidied: merged or out of date\n(- .*#stale.*\n)+/);
+
+  // Tidy on demand: the person's to do; a reply with nothing usable leaves the memory as it was.
+  assert.equal((await call('POST', `/agents/${a.id}/memory/tidy`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  await call('PUT', `/agents/${a.id}/memory`, { text: '- Use pnpm, not npm (you, 2026-12-01)\n- Old way: npm #stale (you, 2026-01-01)\n- Use pnpm, not npm (you, 2026-12-01)\n' });
+  const tidied = (await call('POST', `/agents/${a.id}/memory/tidy`)).body;
+  assert.deepEqual([tidied.before, tidied.after, tidied.removed], [3, 1, 2]);
+  assert.match(tidied.text, /\n- Use pnpm, not npm \(you, 2026-12-01\)\n$/);
+  await call('PUT', `/agents/${a.id}/memory`, { text: '- One #badtidy (you, 2026-12-01)\n- Two (you, 2026-12-01)\n' });
+  const bad = await call('POST', `/agents/${a.id}/memory/tidy`);
+  assert.equal(bad.status, 502);
+  assert.match(bad.body.error, /nothing usable; the memory is unchanged/);
+  assert.equal((await call('GET', `/agents/${a.id}/memory`)).body.entries, 2);
   await call('POST', `/agents/${b.id}/stop`);
 });
 

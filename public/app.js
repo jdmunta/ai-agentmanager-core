@@ -6121,8 +6121,7 @@ async function openMemory(a) {
   try {
     const m = await api('GET', `/agents/${a.id}/memory`);
     $('#memory-repo').textContent = a.projectInfo?.full || a.projectInfo?.name || a.repo || 'this repo';
-    f.text.value = m.text;
-    $('#memory-meta').textContent = `${m.entries} learning${m.entries === 1 ? '' : 's'} · ${(m.bytes / 1000).toFixed(1)} of ${m.max / 1000} KB`;
+    showMemory(m);
     $('#memory-dialog').showModal();
   } catch (err) {
     toast(`Error: ${err.message}`, 5000);
@@ -6140,6 +6139,32 @@ $('#memory-form').addEventListener('submit', async (e) => {
   }
 });
 $('#memory-close').onclick = () => $('#memory-dialog').close();
+function showMemory(m) {
+  $('#memory-form').text.value = m.text;
+  const full = m.bytes / m.max;
+  $('#memory-meta').textContent = `${m.entries} learning${m.entries === 1 ? '' : 's'} · ${(m.bytes / 1000).toFixed(1)} of ${m.max / 1000} KB${full >= 0.9 ? ' (nearly full: Tidy, or older ones move to the archive by themselves)' : ''}${m.archived ? ` · ${m.archived} older in the archive (${m.archiveFile.split('/').pop()})` : ''}${m.tidying ? ' · tidying now…' : ''}`;
+}
+// Tidy: an AI pass that merges duplicates and drops what is out of date; what it removes is archived.
+$('#memory-tidy').onclick = async () => {
+  const b = $('#memory-tidy');
+  const typed = $('#memory-form').text.value;
+  b.disabled = true;
+  b.textContent = 'Tidying…';
+  $('#memory-error').hidden = true;
+  try {
+    const cur = await api('GET', `/agents/${memoryAgent}/memory`);
+    if (typed !== cur.text && !confirm('Tidy what is saved? What you typed here and have not saved yet is left out.')) return;
+    const r = await api('POST', `/agents/${memoryAgent}/memory/tidy`);
+    showMemory(r);
+    toast(r.removed ? `Tidied: ${r.before} learnings → ${r.after}; what was dropped is kept in the archive` : 'Nothing to tidy', 6000);
+  } catch (err) {
+    $('#memory-error').hidden = false;
+    $('#memory-error').textContent = err.message;
+  } finally {
+    b.disabled = false;
+    b.textContent = 'Tidy';
+  }
+};
 
 async function openEdit(a, focus) {
   editing = a;

@@ -14134,3 +14134,12 @@ test('stalls: a blocked daemon is noticed and logged with what it was last asked
   assert.ok(fs.existsSync(p.file) && Array.isArray(p.top));
   await assert.rejects(Promise.all([cpuProfile({ seconds: 2, dir }), cpuProfile({ seconds: 2, dir })]), /already being recorded/);
 });
+
+test('repo memory: the cap from config.json, kept between 4 and 128 KB', async () => {
+  const { maxBytes, tidyPrompt } = await import('../src/memory.js');
+  assert.deepEqual([maxBytes({}), maxBytes({ memoryMaxKb: 32 }), maxBytes({ memoryMaxKb: 1 }), maxBytes({ memoryMaxKb: 999 }), maxBytes({ memoryMaxKb: 'x' })], [16_000, 32_000, 4_000, 128_000, 16_000]);
+  const p = tidyPrompt(['- Use pnpm (ada, 2026-12-01)', '- Tests need Postgres (ben, 2026-11-02)'], { budget: 9600 });
+  assert.match(p, /^You tidy the shared memory/);
+  assert.match(p, /<learnings>\n1\. Use pnpm \(ada, 2026-12-01\)\n2\. Tests need Postgres \(ben, 2026-11-02\)\n<\/learnings>/);
+  assert.match(p, /Aim for under 10 KB in all\.[\s\S]*Never invent facts|Never invent facts[\s\S]*Aim for under 10 KB/);
+});
