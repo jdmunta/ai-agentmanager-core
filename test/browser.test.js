@@ -106,7 +106,7 @@ before(async () => {
   const http = await import('node:http');
   notes = http.createServer((req, res) => res.end(req.url.endsWith('.ics') ? calIcs() : notesMd));
   await new Promise((r) => notes.listen(0, '127.0.0.1', r));
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ claudeBin: process.execPath, claudeArgs: [path.join(here, 'fake-claude.js')], updates: { check: false }, announce: { auto: false }, judge: { enabled: false, idleSec: 2, warmupSec: 0 }, localModels: { enabled: false }, preReview: { enabled: false }, shell: '/bin/sh', gitRefreshSec: 1, conflictRefreshSec: 0, engines: { codex: { bin: path.join(here, 'fake-codex.js') } }, news: { sources: [], custom: [{ id: 'local', lab: 'Anthropic', label: 'Local notes', url: `http://127.0.0.1:${notes.address().port}/notes.md` }] } }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ claudeBin: process.execPath, claudeArgs: [path.join(here, 'fake-claude.js')], updates: { check: false }, announce: { auto: false }, judge: { enabled: false, idleSec: 2, warmupSec: 0 }, localModels: { enabled: false }, preReview: { enabled: false }, shell: '/bin/sh', gitRefreshSec: 1, conflictRefreshSec: 0, engines: { codex: { bin: path.join(here, 'fake-codex.js') } }, aikido: { command: [process.execPath, path.join(here, 'fake-aikido.js')] }, news: { sources: [], custom: [{ id: 'local', lab: 'Anthropic', label: 'Local notes', url: `http://127.0.0.1:${notes.address().port}/notes.md` }] } }));
   // Quality: merged pull requests already looked at (GitHub is not asked in these tests).
   const mergedPr = (n, title, extra = {}) => [`https://github.com/acme/shop/pull/${n}`, { url: `https://github.com/acme/shop/pull/${n}`, number: n, title, repo: 'acme/shop', agentId: 'gone', agentName: `agent-${n}`, project: 'Shop', openedAt: new Date(Date.now() - 3 * 3_600_000 - 2000).toISOString(), mergedAt: new Date(Date.now() - 2000).toISOString(), facts: { mergeCommit: `sha${n}`, base: 'main', files: ['src/cache.js'], lines: 40 + n, changesRequested: n === 71 ? 2 : 0, reviews: 1 }, after: { reverted: null, fixes: [], checks: { state: 'passed', failed: [] } }, checkedAt: new Date().toISOString(), ...extra }];
   const qualityItems = Object.fromEntries([
@@ -3165,5 +3165,70 @@ test('Ask on the side: a question answered while the agent works, the message it
   assert.equal((await api('GET', `/agents/${a.id}/side`)).turns.at(-1).text, 'Use SQLite for the cache: it must survive restarts.');
   await js(`document.querySelector('#side-close').click()`);
   await api('DELETE', `/agents/${a.id}/side`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Design discussion: a new agent discusses first, options refined in the panel, settled into its design, built only on Build it', { skip }, async () => {
+  const dir = path.join(home, 'design-ui');
+  fs.mkdirSync(dir, { recursive: true });
+  await js(`document.querySelector('#new-btn')?.click()`);
+  await until(`document.querySelector('#new-dialog').open`, 'New agents');
+  await js(`(() => { const f = document.querySelector('#new-form'); f.intents.value = 'Make the cache survive restarts'; f.dir.value = ${JSON.stringify(dir)}; f.discussDesign.checked = true; f.requestSubmit(); })()`);
+  const dlg = `document.querySelector('#side-dialog')`;
+  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options');
+  const a = (await api('GET', '/agents')).find((x) => x.intent === 'Make the cache survive restarts');
+  assert.equal(a.runtime.running, false, 'not started: the design comes first');
+  assert.match(await js(`${dlg}.querySelector('.side-turn.buddy').textContent`), /Design partner[\s\S]*A\. JSON file[\s\S]*B\. SQLite[\s\S]*Recommended:/);
+  assert.equal(await js(`document.querySelector('[data-side-mode="design"]').classList.contains('on')`), true);
+  // Reply, then Settle on this: the recommended option picked, not built yet.
+  await js(`(() => { const f = document.querySelector('#side-form'); f.text.value = 'Only one copy runs'; f.requestSubmit(); })()`);
+  await until(`${dlg}.querySelectorAll('.side-turn.buddy').length === 2 && !document.querySelector('#side-settle-open').hidden`, 'revised');
+  await js(`document.querySelector('#side-settle-open').click()`);
+  assert.equal(await js(`document.querySelector('#side-form').choice.value`), 'A. JSON file', 'the recommended one');
+  await js(`(() => { document.querySelector('#side-form').build.checked = false; document.querySelector('#side-settle-go').click(); })()`);
+  await until(`!document.querySelector('#side-settled').hidden && document.querySelector('#side-build')`, 'settled, with Build it');
+  assert.match(await js(`document.querySelector('#side-settled').textContent`), /Settled on Persistent cache: written to the agent's DESIGN\.md/);
+  assert.equal((await api('GET', `/agents/${a.id}`)).runtime.running, false, 'still not started');
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().right <= 390 + 1 && document.querySelector('#side-thread').scrollWidth <= document.querySelector('#side-thread').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#side-build').click()`);
+  await until(`/The agent was told to build it/.test(document.querySelector('#side-settled').textContent)`, 'built');
+  for (let i = 0; i < 100 && !(await api('GET', `/agents/${a.id}`)).runtime.running; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await api('GET', `/agents/${a.id}`)).runtime.running, true, 'the agent started on it');
+  await js(`document.querySelector('#side-close').click()`);
+  await api('POST', `/agents/${a.id}/stop`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Aikido scan from the side panel: in the background with the findings shown and sent to the agent, or in its session', { skip }, async () => {
+  const dir = path.join(home, 'aikido-ui');
+  fs.mkdirSync(dir, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  g('commit', '-q', '--allow-empty', '-m', 'init');
+  fs.writeFileSync(path.join(dir, 'config.js'), 'export const key = "AKIAABCDEFGHIJKLMNOP";\n');
+  const [a] = await api('POST', '/agents', { intents: ['Load the config'], dir, start: false });
+  await js(`document.querySelector('[data-tab="agents"]')?.click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('#detail-body [data-act="side"]')`, 'Ask on the side');
+  await js(`document.querySelector('#detail-body [data-act="side"]').click()`);
+  const dlg = `document.querySelector('#side-dialog')`;
+  await until(`${dlg}.open`, 'the panel');
+  await js(`(() => { document.querySelector('.side-aikido').open = true; document.querySelector('[data-aikido="background"]').click(); })()`);
+  await until(`${dlg}.querySelector('.side-turn.aikido .side-findings') && !document.querySelector('#side-handoff').hidden`, 'the findings, and a message offered', 15_000);
+  assert.match(await js(`${dlg}.querySelector('.side-turn.aikido').textContent.replace(/\\s+/g, ' ')`), /Aikido scan · in the background ?1 issue \(1 high\) in 1 changed file\. ?high AWS access key in code config\.js:1 ?Move it to the vault and rotate the key/);
+  assert.match(await js(`document.querySelector('#side-form').handoff.value`), /^An Aikido security scan of your changes found 1 issue:/);
+  await js(`document.querySelector('#side-send').click()`);
+  await until(`${dlg}.querySelector('.side-turn.sent')`, 'sent to the agent');
+  // In its session: the agent is told to scan, fix and scan again.
+  await js(`(() => { document.querySelector('.side-aikido').open = true; document.querySelector('[data-aikido="foreground"]').click(); })()`);
+  await until(`[...${dlg}.querySelectorAll('.side-turn.sent')].some((t) => /Aikido scan in its session/.test(t.textContent))`, 'told to scan in its session');
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().right <= 390 + 1 && document.querySelector('#side-thread').scrollWidth <= document.querySelector('#side-thread').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#side-close').click()`);
+  await api('POST', `/agents/${a.id}/stop`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });

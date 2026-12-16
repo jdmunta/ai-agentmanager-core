@@ -46,6 +46,7 @@ process.env.FAKE_CODEX_LOG = path.join(home, 'fake-codex.log');
 process.env.ANTIGRAVITY_CLI_HOME = path.join(home, 'agy');
 process.env.FAKE_AGY_LOG = path.join(home, 'fake-agy.log');
 process.env.FAKE_ACP_DIR = path.join(home, 'fake-acp');
+process.env.FAKE_AIKIDO_LOG = path.join(home, 'fake-aikido.log');
 fs.writeFileSync(
   path.join(home, 'config.json'),
   JSON.stringify({
@@ -53,6 +54,8 @@ fs.writeFileSync(
     claudeArgs: [path.join(here, 'fake-claude.js')],
     // An ACP agent (fake-acp.js) as the engine "acp-fake".
     acp: { fake: { label: 'Fake ACP', command: [process.execPath, path.join(here, 'fake-acp.js')] } },
+    // Aikido's MCP server (fake-aikido.js) instead of npx @aikidosec/mcp.
+    aikido: { command: [process.execPath, path.join(here, 'fake-aikido.js')] },
     gitRefreshSec: 1,
     conflictRefreshSec: 0,
     handoffIdleSec: 1,
@@ -4428,6 +4431,132 @@ test('ask on the side: a buddy answers about the agent without disturbing it, dr
   assert.equal((await call('POST', `/agents/${a.id}/side/send`, { text: '' })).status, 400);
   assert.deepEqual((await call('DELETE', `/agents/${a.id}/side`)).body.turns, []);
   await call('POST', `/agents/${a.id}/stop`);
+});
+
+test('design discussion: options refined, settled into DESIGN.md, and built only when asked', async () => {
+  const dir = path.join(home, 'design-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
+  const [a] = (await call('POST', '/agents', { intent: 'Make the cache survive restarts', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000);
+  assert.equal((await call('POST', `/agents/${a.id}/side/settle`, {})).status, 400, 'nothing proposed yet');
+  assert.equal((await call('POST', `/agents/${a.id}/side`, { text: 'x', mode: 'nope' })).status, 400);
+
+  let t = (await call('POST', `/agents/${a.id}/side`, { text: 'Make the cache survive restarts', mode: 'design' })).body;
+  assert.equal(t.mode, 'design');
+  const first = t.turns.at(-1);
+  assert.deepEqual(first.design.options.map((o) => o.name), ['JSON file', 'SQLite']);
+  assert.match(first.text, /\*\*A\. JSON file\*\* · effort: small[\s\S]*\*\*B\. SQLite\*\*[\s\S]*\*\*Recommended:\*\* JSON file[\s\S]*Can two copies run at once\?/);
+  // The mode stays with the thread; a reply revises the options.
+  t = (await call('POST', `/agents/${a.id}/side`, { text: 'Only one copy runs' })).body;
+  assert.equal(t.mode, 'design');
+  assert.deepEqual(t.turns.at(-1).design.options.map((o) => o.name), ['JSON file']);
+  assert.equal((await agentNow(a.id)).status, 'stopped', 'nothing started while discussing');
+
+  // Settle: a reply without the design doc's sections writes nothing.
+  const bad = await call('POST', `/agents/${a.id}/side/settle`, { choice: 'A. JSON file', note: '#nosections' });
+  assert.equal(bad.status, 502);
+  const file = path.join(home, 'briefs', a.id, 'DESIGN.md');
+  assert.equal(fs.existsSync(file), false);
+  const settled = (await call('POST', `/agents/${a.id}/side/settle`, { choice: 'A. JSON file' })).body;
+  assert.match(fs.readFileSync(file, 'utf8'), /^# Design: Persistent cache\n## Summary\nChose A\. JSON file\./);
+  assert.deepEqual([settled.settled.name, settled.settled.built], ['Persistent cache', false]);
+  assert.equal((await agentNow(a.id)).status, 'stopped', 'settled, not built yet');
+  // Its decisions reach the decision log, as any design doc's do.
+  const logged = await waitFor(async () => (await call('GET', '/decisions')).body.items.find((d) => d.kind === 'design' && d.agentId === a.id), 10000, 'in the decision log');
+  assert.match(`${logged.title} ${logged.decision}`, /JSON file over SQLite/);
+
+  // Build it: the agent starts, told to build the settled design.
+  assert.equal((await call('POST', `/agents/${a.id}/side/build`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  t = (await call('POST', `/agents/${a.id}/side/build`)).body;
+  assert.equal(t.settled.built, true);
+  assert.match(t.turns.at(-1).text, /^The design is settled: read .*DESIGN\.md and build it\./);
+  await waitFor(async () => {
+    const x = await agentNow(a.id);
+    return x.runtime?.running && x.outbox === 0 ? x : null;
+  }, 20000, 'started and told');
+  // Settling again keeps the earlier design as DESIGN.prev.md.
+  await call('POST', `/agents/${a.id}/side/settle`, { choice: 'B. SQLite' });
+  assert.match(fs.readFileSync(path.join(home, 'briefs', a.id, 'DESIGN.prev.md'), 'utf8'), /Chose A\. JSON file/);
+  assert.match(fs.readFileSync(file, 'utf8'), /Chose B\. SQLite/);
+  await call('POST', `/agents/${a.id}/stop`);
+});
+
+test('aikido: a scan of the changed files in the background (findings, a message to send, sign-in links) or in the agent\'s session', async () => {
+  const dir = path.join(home, 'aikido-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'old.js'), 'const fine = 1;\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'init');
+  const [a] = (await call('POST', '/agents', { intent: 'Add a config loader', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000);
+  const scans = () => (fs.existsSync(process.env.FAKE_AIKIDO_LOG) ? fs.readFileSync(process.env.FAKE_AIKIDO_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+  // Nothing changed yet: nothing to scan, and Aikido isn't started.
+  let r = (await call('POST', `/agents/${a.id}/aikido`, { mode: 'wait' })).body;
+  assert.deepEqual([r.status, r.files, r.note], ['clean', 0, 'No changed files to scan']);
+  assert.equal(scans().length, 0);
+
+  // A changed file and a new one: only those are scanned, from the agent's folder.
+  fs.writeFileSync(path.join(dir, 'old.js'), 'const fine = 1;\nconst out = eval(input);\n');
+  fs.writeFileSync(path.join(dir, 'config.js'), 'export const key = "AKIAABCDEFGHIJKLMNOP";\n');
+  const t = (await call('POST', `/agents/${a.id}/aikido`, { mode: 'background' })).body;
+  assert.equal(t.turns.at(-1).status, 'running');
+  assert.equal((await call('POST', `/agents/${a.id}/aikido`, { mode: 'background' })).status, 409, 'one at a time');
+  const scanId = t.turns.at(-1).id;
+  const done = await waitFor(async () => (await call('GET', `/agents/${a.id}/side`)).body.turns.find((x) => x.id === scanId && x.status !== 'running'), 15000, 'the scan done');
+  assert.equal(done.status, 'done');
+  assert.deepEqual(done.issues.map((f) => [f.severity, f.title, f.file, f.line]), [['high', 'AWS access key in code', 'config.js', 1], ['medium', 'Use of eval', 'old.js', 2]], 'worst first');
+  assert.equal(done.text, '2 issues (1 high, 1 medium) in 2 changed files.');
+  assert.match(done.handoff, /^An Aikido security scan of your changes found 2 issues:\n- \[high\] AWS access key in code \(config\.js:1\): Move it to the vault/);
+  const last = scans().at(-1);
+  assert.deepEqual([last.root, [...last.paths].sort(), last.key, last.own], [dir, ['config.js', 'old.js'], false, false]);
+  assert.equal((await agentNow(a.id)).status, 'stopped', 'the agent was not disturbed');
+
+  // The key from the vault goes to Aikido's server as AIKIDO_API_KEY.
+  assert.equal((await call('PUT', '/vault/AIKIDO_API_KEY', { value: 'aik_test_123' })).status, 200);
+  r = (await call('POST', `/agents/${a.id}/aikido`, { mode: 'wait' })).body;
+  assert.equal(scans().at(-1).key, true);
+  await call('DELETE', '/vault/AIKIDO_API_KEY');
+
+  // Not signed in: the links to sign in, no findings.
+  fs.writeFileSync(path.join(dir, 'SIGNIN.txt'), 'x\n');
+  r = (await call('POST', `/agents/${a.id}/aikido`, { mode: 'wait' })).body;
+  assert.equal(r.status, 'signin');
+  assert.deepEqual(r.links, ['https://app.aikido.dev/login?state=abc&region=eu', 'https://app.us.aikido.dev/login?state=abc']);
+  fs.rmSync(path.join(dir, 'SIGNIN.txt'));
+
+  // In the agent's session: it is told to run the scan, fix and scan again.
+  const fg = (await call('POST', `/agents/${a.id}/aikido`, { mode: 'foreground' })).body;
+  assert.match(fg.turns.at(-1).text, /^Aikido scan in its session: Run an Aikido security scan of the files you changed[\s\S]*agentmgr\.js aikido`/);
+  await waitFor(async () => {
+    const x = await agentNow(a.id);
+    return x.runtime?.running && x.outbox === 0 ? x : null;
+  }, 20000, 'told');
+  // An agent may scan its own work, and only that; starting a scan otherwise is the person's.
+  assert.equal((await call('POST', `/agents/${a.id}/aikido`, { mode: 'wait' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 200);
+  assert.equal((await call('POST', `/agents/${a.id}/aikido`, { mode: 'background' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  assert.equal((await call('POST', `/agents/${a.id}/aikido`, { mode: 'nope' })).status, 400);
+  await call('POST', `/agents/${a.id}/stop`);
+
+  // An agent given Aikido's MCP server: that server is used, as set up (its own token), and named.
+  const [b] = (await call('POST', '/agents', { intent: 'Harden the config loader', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(b.id)).status === 'stopped' ? agentNow(b.id) : null), 20000);
+  assert.equal((await call('GET', `/agents/${b.id}/aikido`)).body.server, null);
+  const given = { mcpServers: { 'aikido-sec': { command: process.execPath, args: [path.join(here, 'fake-aikido.js'), '--own'], env: { AIKIDO_API_KEY: 'from-its-config' } } } };
+  assert.equal((await call('POST', `/agents/${b.id}/extras`, { mcp: JSON.stringify(given) })).status, 200);
+  assert.deepEqual((await call('GET', `/agents/${b.id}/aikido`)).body.server, { name: 'aikido-sec', source: 'given to this agent', remote: false });
+  r = (await call('POST', `/agents/${b.id}/aikido`, { mode: 'wait' })).body;
+  assert.deepEqual(r.via, { name: 'aikido-sec', source: 'given to this agent' });
+  assert.deepEqual([scans().at(-1).own, scans().at(-1).key], [true, true], 'its own server, with its own token');
+  assert.match(r.thread.turns.at(-1).text, /Scanned with the agent's own Aikido server \(aikido-sec, from given to this agent\)\./);
+  const told = (await call('POST', `/agents/${b.id}/aikido`, { mode: 'foreground' })).body;
+  assert.match(told.turns.at(-1).text, /You have Aikido's MCP server \(aikido-sec, from given to this agent\): call its aikido_scan_paths tool/);
+  await waitFor(async () => ((await agentNow(b.id)).outbox === 0 ? true : null), 20000, 'told');
+  await call('POST', `/agents/${b.id}/stop`);
 });
 
 test('decision inbox: questions from QUESTIONS.md, answered back into the session', async () => {

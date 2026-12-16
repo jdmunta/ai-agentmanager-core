@@ -2942,3 +2942,14 @@ body.held .toast { bottom: 76px; }
 .side-handoff label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
 .side-row { display: flex; gap: 8px; }
 @media (max-width: 600px) { .side-turn.you, .side-turn.buddy { margin-left: 0; margin-right: 0; } }
+.side-modes { display: flex; gap: 6px; }
+.side-modes button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.side-aikido { position: relative; }
+.side-aikido > summary { list-style: none; cursor: pointer; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.side-aikido > summary::-webkit-details-marker { display: none; }
+.side-aikido-menu { position: absolute; bottom: calc(100% + 4px); left: 0; display: grid; gap: 4px; padding: 6px; max-width: min(320px, 80vw); white-space: normal; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); z-index: 2; }
+.side-turn.aikido.failed, .side-turn.aikido.signin { border-color: var(--yellow); }
+.side-findings { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.sev { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); }
+.sev-critical, .sev-high { color: var(--red); border-color: var(--red); }
+.sev-medium { color: var(--yellow); border-color: var(--yellow); }

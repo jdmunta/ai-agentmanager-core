@@ -14143,3 +14143,30 @@ test('repo memory: the cap from config.json, kept between 4 and 128 KB', async (
   assert.match(p, /<learnings>\n1\. Use pnpm \(ada, 2026-12-01\)\n2\. Tests need Postgres \(ben, 2026-11-02\)\n<\/learnings>/);
   assert.match(p, /Aim for under 10 KB in all\.[\s\S]*Never invent facts|Never invent facts[\s\S]*Aim for under 10 KB/);
 });
+
+test("aikido: the agent's own Aikido MCP server is found where Claude Code would load it, the most specific first", async () => {
+  const { aikidoServerFor, isAikido, sessionScanMessage } = await import('../src/aikido.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aik-home-'));
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aik-work-')));
+  const agent = { id: 'aik-test-agent', workdir: work };
+  const write = (f, o) => (fs.mkdirSync(path.dirname(f), { recursive: true }), fs.writeFileSync(f, JSON.stringify(o)));
+  assert.equal(aikidoServerFor(agent, { home, env: {} }), null, 'none set up');
+  assert.ok(isAikido('security', { command: 'npx', args: ['-y', '@aikidosec/mcp@1.0.35'] }) && isAikido('aikido', { command: 'x' }) && !isAikido('github', { command: 'npx', args: ['@modelcontextprotocol/server-github'] }));
+
+  // The plugin, then the user's settings, then the folder's, then the repo's: the most specific wins.
+  const plugin = path.join(home, '.claude', 'plugins', 'cache', 'aikido');
+  write(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), { version: 2, plugins: { 'aikido@claude-plugins-official': [{ scope: 'user', installPath: plugin }] } });
+  write(path.join(plugin, '.mcp.json'), { mcpServers: { 'aikido-mcp': { command: 'npx', args: ['-y', '@aikidosec/mcp@1.0.35'] } } });
+  assert.deepEqual(aikidoServerFor(agent, { home, env: {} }), { name: 'aikido-mcp', source: 'the Aikido plugin', command: ['npx', '-y', '@aikidosec/mcp@1.0.35'], env: {} });
+  const claude = { mcpServers: { github: { command: 'gh-mcp' }, aikido: { command: 'npx', args: ['-y', '@aikidosec/mcp'], env: { AIKIDO_API_KEY: '${AIK_TOKEN}' } } } };
+  write(path.join(home, '.claude.json'), claude);
+  assert.deepEqual(aikidoServerFor(agent, { home, env: { AIK_TOKEN: 'tok-1' } }), { name: 'aikido', source: "Claude Code's user settings", command: ['npx', '-y', '@aikidosec/mcp'], env: { AIKIDO_API_KEY: 'tok-1' } }, '${VAR} expanded as Claude Code does');
+  write(path.join(home, '.claude.json'), { ...claude, projects: { [work]: { mcpServers: { sec: { command: 'node', args: ['/opt/aikido-mcp/index.js'] } } } } });
+  assert.equal(aikidoServerFor(agent, { home, env: {} }).source, "Claude Code's settings for this folder");
+  write(path.join(work, '.mcp.json'), { mcpServers: { aikido: { type: 'http', url: 'https://mcp.aikido.example/mcp' } } });
+  assert.deepEqual(aikidoServerFor(agent, { home, env: {} }), { name: 'aikido', source: "the repo's .mcp.json", url: 'https://mcp.aikido.example/mcp' });
+
+  // In its session, the agent is pointed at its own tools when it has them.
+  assert.match(sessionScanMessage('agentmgr', { name: 'aikido', source: "Claude Code's user settings" }), /You have Aikido's MCP server \(aikido, from Claude Code's user settings\): call its aikido_scan_paths tool/);
+  assert.match(sessionScanMessage('agentmgr', null), /Run `agentmgr aikido`: it scans your changed files/);
+});

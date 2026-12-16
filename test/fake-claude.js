@@ -414,6 +414,19 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       if (q.includes('#fail')) return process.exit(1);
       return json({ answer: `About "${q}": it keeps the cache in memory.${reads ? ' (read the repo)' : ''}${input.includes('<side_conversation>') ? ' (saw the earlier talk)' : ''}`, handoff: q.includes('#change') ? 'Use SQLite for the cache instead of memory, so it survives restarts.' : '' });
     }
+    // Design discussion: two options; once the person has replied, only the one they kept.
+    if (input.startsWith("You are the person's design partner")) {
+      const said = section('person');
+      const a = { name: 'JSON file', how: 'Write-through to one JSON file.', tradeoffs: ['No dependencies'], risks: ['Last writer wins'], effort: 'small' };
+      const b = { name: 'SQLite', how: 'One kv table.', tradeoffs: ['Safe with many writers'], risks: ['Needs a newer Node'], effort: 'medium' };
+      if (input.includes('<discussion_so_far>')) return json({ reply: `Noted: ${said}. That settles it.`, options: [a], recommendation: 'JSON file', questions: [] });
+      return json({ reply: 'Two ways to do it.', options: [a, b], recommendation: 'JSON file: simplest for one process', questions: ['Can two copies run at once?'] });
+    }
+    if (input.startsWith('Write the design the person settled on')) {
+      if (input.includes('#nosections')) return json({ markdown: 'Just text' });
+      const chose = input.match(/The person chose: (.*)/)?.[1] ?? 'the converged one';
+      return json({ markdown: `# Design: Persistent cache\n## Summary\nChose ${chose}.\n## Architecture\n- cache.js\n## Design\n- get/set\n## Data flow\n- set writes the file\n## Decisions and risks\n- JSON file over SQLite: one process only\n## Open questions\nNone.` });
+    }
     if (input.startsWith('Turn this side conversation')) return json({ message: input.includes('#change') ? 'Use SQLite for the cache, as we agreed: it must survive restarts.' : '' });
     // Repo memory tidy: drops the lines marked #stale, merges exact repeats; #badtidy gives back nothing.
     if (input.startsWith('You tidy the shared memory')) {

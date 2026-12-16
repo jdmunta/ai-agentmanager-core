@@ -386,6 +386,10 @@
         </label>
         <p class="hint auto-perm" id="new-autonomy-perm" hidden>It still stops at each permission prompt (running a command, reading outside the project): those are never answered for you. To be stopped less, choose Permission mode <b>Auto</b> under More options, where Claude Code approves what it judges safe. <button type="button" class="small" id="new-autonomy-auto">Use Auto</button></p>
         <label class="check">
+          <input type="checkbox" name="discussDesign" />
+          Discuss the design first <span class="hint">(options with trade-offs to refine with an AI design partner; the agent starts only when you settle on one and say Build it)</span>
+        </label>
+        <label class="check">
           <input type="checkbox" name="planReview" />
           Review the implementation plan first <span class="hint">(the agent writes a plan and waits for your approval before changing anything)</span>
         </label>
@@ -914,7 +918,11 @@
 
     <dialog id="side-dialog" class="side-dialog">
       <form id="side-form" method="dialog" class="alerts-body">
-        <h2>Ask on the side <span class="hint">about <b id="side-agent"></b></span></h2>
+        <h2><span id="side-title">Ask on the side</span> <span class="hint">about <b id="side-agent"></b></span></h2>
+        <div class="side-modes" role="tablist">
+          <button type="button" class="small" data-side-mode="ask" role="tab" title="Questions about what the agent is doing, while it works">Ask</button>
+          <button type="button" class="small" data-side-mode="design" role="tab" title="Work out the design with options before code: settle on one, then build it">Design discussion</button>
+        </div>
         <div id="side-thread" class="side-thread" aria-live="polite"></div>
         <div id="side-handoff" class="side-handoff" hidden>
           <label>Message for the agent <span class="hint">edit it as you like; it is typed into its session when it is idle</span>
@@ -922,11 +930,27 @@
           </label>
           <div class="side-row"><button type="button" id="side-send" class="primary small">Send to agent</button><button type="button" id="side-dismiss" class="ghost small">Not now</button></div>
         </div>
+        <div id="side-settle" class="side-handoff" hidden>
+          <label>Settle on <select name="choice"></select></label>
+          <label>Anything to add <span class="hint">optional</span><textarea name="note" rows="2" placeholder="e.g. keep the old API working until v3"></textarea></label>
+          <label class="check"><input type="checkbox" name="build" checked /> Then build it: the agent starts on the settled design</label>
+          <div class="side-row"><button type="button" id="side-settle-go" class="primary small">Write the design</button><button type="button" id="side-settle-cancel" class="ghost small">Not yet</button></div>
+        </div>
+        <div id="side-settled" class="hint" hidden></div>
         <textarea name="text" rows="3" placeholder="Why did it pick this approach? Is there a simpler way? (Enter to ask)" aria-label="Your question"></textarea>
         <p id="side-status" class="hint" role="status"></p>
         <div class="dialog-actions">
           <button type="button" id="side-clear" class="ghost small" hidden>Clear</button>
           <button type="button" id="side-draft" class="ghost" title="Turn this conversation into a message for the agent, to read and edit before sending">Message for the agent…</button>
+          <button type="button" id="side-settle-open" class="ghost" hidden title="Write the agreed design as the agent's DESIGN.md, and build it if you like">Settle on this…</button>
+          <details class="side-aikido">
+            <summary class="ghost small" title="An Aikido security scan (SAST, secrets, IaC) of the files this agent changed">Aikido scan</summary>
+            <div class="side-aikido-menu">
+              <button type="button" class="small" data-aikido="background" title="Runs apart from the agent: the findings show here, with a message ready to send them to it">In the background</button>
+              <button type="button" class="small" data-aikido="foreground" title="The agent runs the scan in its own session, fixes what it finds and scans again">In the agent's session</button>
+              <span class="hint" data-aikido-note></span>
+            </div>
+          </details>
           <span class="spacer"></span>
           <button type="button" id="side-close" class="ghost">Close</button>
           <button name="ask" class="primary">Ask</button>
