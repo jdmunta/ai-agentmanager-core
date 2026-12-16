@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.133.0 (2026-12-15)
+
+- **Ask on the side.** A new **Ask on the side** button on every agent, or `agentmgr side <agent> "…"`, opens a quick conversation with an AI buddy about what the agent is doing, while the agent keeps working. Ask why it chose an approach, what a change does, or whether there's a simpler way.
+  - The buddy knows the agent's request, state, conversation so far, changes, brief, spec and plan.
+  - It can read the agent's folder but changes nothing, and nothing you say reaches the agent until you send it.
+- **Send to agent.** When the talk should change what the agent does, the buddy drafts a short message for it. **Message for the agent…** (`--draft`) drafts one from the whole conversation.
+  - Read and edit it, then **Send to agent** (`--send`). It's typed into the session when the agent is idle.
+- Each agent keeps one side conversation (the last 40 turns), including what was sent. **Clear** (`--clear`) starts over.
+
 ## 1.132.0 (2026-12-15)
 
 - **Repo memory never fills up.** When a new learning doesn't fit in a repository's shared memory, it is added anyway.
