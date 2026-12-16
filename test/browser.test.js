@@ -3177,9 +3177,11 @@ test('Design discussion: a new agent discusses first, options refined in the pan
   fs.mkdirSync(dir, { recursive: true });
   await js(`document.querySelector('#new-btn')?.click()`);
   await until(`document.querySelector('#new-dialog').open`, 'New agents');
+  // Every toast is kept, so a wait that gives up can say what the page told the person.
+  await js(`(() => { window.__toasts = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('toast')) window.__toasts.push(n.textContent); }).observe(document.body, { childList: true, subtree: true }); })()`);
   await js(`(() => { const f = document.querySelector('#new-form'); f.intents.value = 'Make the cache survive restarts'; f.dir.value = ${JSON.stringify(dir)}; f.discussDesign.checked = true; f.requestSubmit(); })()`);
   const dlg = `document.querySelector('#side-dialog')`;
-  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options', 30_000, `[document.querySelector('#new-error')?.textContent, document.querySelector('#side-status')?.textContent, [...document.querySelectorAll('.toast')].map((t) => t.textContent)]`);
+  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options', 30_000, `({ newError: document.querySelector('#new-error')?.textContent, newOpen: document.querySelector('#new-dialog').open, sideOpen: document.querySelector('#side-dialog').open, title: document.querySelector('#side-title').textContent, status: document.querySelector('#side-status').textContent, thread: document.querySelector('#side-thread').textContent.slice(0, 300), typed: document.querySelector('#side-form').text.value, toasts: window.__toasts })`);
   const a = (await api('GET', '/agents')).find((x) => x.intent === 'Make the cache survive restarts');
   assert.equal(a.runtime.running, false, 'not started: the design comes first');
   assert.match(await js(`${dlg}.querySelector('.side-turn.buddy').textContent`), /Design partner[\s\S]*A\. JSON file[\s\S]*B\. SQLite[\s\S]*Recommended:/);
