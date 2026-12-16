@@ -1306,7 +1306,8 @@ test('Debug: asked beside the session, the report drawn with its animated diagra
   await js(`(() => { const t = document.querySelector('[data-debug-text]'); t.focus(); t.value = '1'; })()`);
   await js(`document.querySelector('[data-debug-fix]').click()`);
   await until(`document.querySelector('.debug-asked summary')?.textContent === 'Asked (2)' && document.querySelector('.debug-asked li:last-child').textContent.trim() === 'fix Apply fixes: 1'`, 'the fix asked for');
-  await js(`document.querySelector('#side-close').click()`);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
@@ -1375,7 +1376,8 @@ test('Reverse engineer: a target and a question beside the session, whether REA 
   await js(`document.querySelector('[data-side="debug"]').click()`);
   await until(`document.querySelector('[data-debug-text]') && !document.querySelector('[data-reverse-target]')`, 'the Debug tab');
   assert.equal(await js(`document.querySelectorAll('.debug-asked').length`), 0, 'nothing asked there');
-  await js(`document.querySelector('#side-close').click()`);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
@@ -2332,7 +2334,8 @@ test('Without you and ground rules: the level on a new agent and on one that run
   // Settings: your ground rules, one per line, and the level and models for agents that run without you.
   await js(`document.querySelector('#settings-btn').click()`);
   const form = `document.querySelector('#settings-form')`;
-  await until(`document.querySelector('#settings-dialog').open && !document.querySelector('#settings-autonomy').hidden && ${form}.autoModels.value`, 'settings open');
+  // Each part fills in when its answer comes: wait for the two typed into below (typing before would be replaced).
+  await until(`document.querySelector('#settings-dialog').open && !document.querySelector('#settings-autonomy').hidden && ${form}.autoModels.value && !document.querySelector('#settings-ground').hidden`, 'settings open');
   assert.equal(await js(`${form}.autoModels.value`), 'fable, opus, sonnet');
   assert.equal(await js(`${form}.autoLevel.value`), 'ask');
   assert.match(await js(`document.querySelector('#settings-ground').textContent.replace(/\\s+/g, ' ')`), /Ground rules Your own rules for every agent, in every repository, one per line/);
@@ -2749,7 +2752,7 @@ test('Ways of thinking: ticked in New agents onto its instructions; Think in its
   assert.deepEqual(await js(`[...document.querySelectorAll('#new-lenses label')].map((l) => [l.textContent.trim(), l.querySelector('input').checked])`), [['Critical', false], ['Systems', false], ['Differently', false]]);
   await js(`(() => { ${form}.intents.value = 'Add a rate limit'; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.start.checked = false; document.querySelector('#new-lenses input[data-lens="systems"]').click(); })()`);
   await js(`${form}.requestSubmit()`);
-  await until(`!document.querySelector('#new-dialog').open`, 'created');
+  await until(`!document.querySelector('#new-dialog').open`, 'created', 20_000, `[document.querySelector('#new-error')?.textContent, [...document.querySelectorAll('dialog[open]')].map((d) => d.id)]`);
   const a = (await api('GET', '/agents')).find((x) => x.intent === 'Add a rate limit');
   assert.deepEqual(a.lenses, ['systems']);
   // Think in its Brief: the review, with the lens it was started with.
@@ -3163,7 +3166,8 @@ test('Ask on the side: a question answered while the agent works, the message it
   await until(`${dlg}.querySelector('.side-turn.sent') && document.querySelector('#side-handoff').hidden`, 'sent');
   assert.match(await js(`${dlg}.querySelector('.side-turn.sent').textContent`), /Sent to .*Use SQLite for the cache: it must survive restarts\./);
   assert.equal((await api('GET', `/agents/${a.id}/side`)).turns.at(-1).text, 'Use SQLite for the cache: it must survive restarts.');
-  await js(`document.querySelector('#side-close').click()`);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   await api('DELETE', `/agents/${a.id}/side`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });
@@ -3173,9 +3177,11 @@ test('Design discussion: a new agent discusses first, options refined in the pan
   fs.mkdirSync(dir, { recursive: true });
   await js(`document.querySelector('#new-btn')?.click()`);
   await until(`document.querySelector('#new-dialog').open`, 'New agents');
+  // Every toast is kept, so a wait that gives up can say what the page told the person.
+  await js(`(() => { window.__toasts = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('toast')) window.__toasts.push(n.textContent); }).observe(document.body, { childList: true, subtree: true }); })()`);
   await js(`(() => { const f = document.querySelector('#new-form'); f.intents.value = 'Make the cache survive restarts'; f.dir.value = ${JSON.stringify(dir)}; f.discussDesign.checked = true; f.requestSubmit(); })()`);
   const dlg = `document.querySelector('#side-dialog')`;
-  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options');
+  await until(`${dlg}.open && document.querySelector('#side-title').textContent === 'Design discussion' && ${dlg}.querySelectorAll('.side-turn.buddy').length === 1`, 'the discussion opens with the options', 30_000, `({ newError: document.querySelector('#new-error')?.textContent, newOpen: document.querySelector('#new-dialog').open, sideOpen: document.querySelector('#side-dialog').open, title: document.querySelector('#side-title').textContent, status: document.querySelector('#side-status').textContent, thread: document.querySelector('#side-thread').textContent.slice(0, 300), typed: document.querySelector('#side-form').text.value, toasts: window.__toasts })`);
   const a = (await api('GET', '/agents')).find((x) => x.intent === 'Make the cache survive restarts');
   assert.equal(a.runtime.running, false, 'not started: the design comes first');
   assert.match(await js(`${dlg}.querySelector('.side-turn.buddy').textContent`), /Design partner[\s\S]*A\. JSON file[\s\S]*B\. SQLite[\s\S]*Recommended:/);
@@ -3196,7 +3202,8 @@ test('Design discussion: a new agent discusses first, options refined in the pan
   await until(`/The agent was told to build it/.test(document.querySelector('#side-settled').textContent)`, 'built');
   for (let i = 0; i < 100 && !(await api('GET', `/agents/${a.id}`)).runtime.running; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await api('GET', `/agents/${a.id}`)).runtime.running, true, 'the agent started on it');
-  await js(`document.querySelector('#side-close').click()`);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   await api('POST', `/agents/${a.id}/stop`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });
@@ -3228,7 +3235,39 @@ test('Aikido scan from the side panel: in the background with the findings shown
   await width(390);
   assert.ok(await js(`${dlg}.getBoundingClientRect().right <= 390 + 1 && document.querySelector('#side-thread').scrollWidth <= document.querySelector('#side-thread').clientWidth + 1`), 'fits a phone');
   await width(1600);
-  await js(`document.querySelector('#side-close').click()`);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   await api('POST', `/agents/${a.id}/stop`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Ask on the side closes on a phone: a tap on Close, and a click, with the question box focused', { skip }, async () => {
+  const a = (await api('GET', '/agents')).find((x) => x.intent === 'Task 3');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  try {
+    await js(`document.querySelector('[data-tab="agents"]')?.click()`);
+    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await until(`document.querySelector('#detail-body [data-act="side"]')`, 'Ask on the side');
+    const centre = async (q) => js(`(() => { const r = document.querySelector('${q}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; })()`);
+    for (const how of ['tap', 'click']) {
+      await js(`document.querySelector('#detail-body [data-act="side"]').click()`);
+      await until(`document.querySelector('#side-dialog').open`, 'the panel open');
+      await js(`document.querySelector('#side-form').text.focus()`);
+      const at = await centre('#side-chat-close');
+      assert.ok(at.w > 0 && at.h > 0, 'Close is on the screen');
+      if (how === 'tap') {
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+        await sleep(60);
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+      } else for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await until(`!document.querySelector('#side-dialog').open`, `closed by a ${how}`);
+    }
+  } finally {
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await width(1600);
+  }
   assert.deepEqual(errors, [], 'no errors on the page');
 });
