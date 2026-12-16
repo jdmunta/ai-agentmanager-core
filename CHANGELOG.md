@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.132.0 (2026-12-15)
+
+- **Repo memory never fills up.** When a new learning doesn't fit in a repository's shared memory, it is added anyway.
+  - The oldest learnings move to an archive next to the memory (`<repo>.archive.md`) until the memory is down to three quarters of its cap.
+  - A tidy then runs by itself, at most once per repo every ten minutes. Turn it off with `"memoryTidy": false`.
+- **Tidy** in the memory window, or `agentmgr memory <agent> --tidy`, shortens the memory with an AI pass: it merges duplicates and drops what's out of date or about a single task.
+  - It's kept only if it comes out shorter, or the memory is left as it was.
+  - Learnings added during the pass are kept.
+  - Every dropped line is kept in the archive, so you can copy any back.
+- **Choose the size.** `"memoryMaxKb"` in config.json sets the cap, from 4 to 128 KB (default 16 KB, about 4,000 tokens). Every agent in the repo reads the whole memory when it starts, so a bigger cap makes each agent's first prompt longer.
+- The memory window now shows how full the memory is and how many learnings are in the archive.
+
 ## 1.131.0 (2026-12-15)
 
 - **Settings opens at once, even when AI Agent Manager is busy.** Each part of Settings fills in as soon as its values arrive, instead of the whole window waiting for the slowest one. A line says what is still loading. A part can be changed only once it shows what is set now, so nothing from before is shown or overwritten.
