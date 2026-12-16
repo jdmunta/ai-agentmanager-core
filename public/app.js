@@ -5370,7 +5370,8 @@ $('#new-form').addEventListener('submit', async (e) => {
       outcome: Boolean(f.get('outcome')),
       autonomy: f.get('autonomy') || undefined,
       designDoc: Boolean(f.get('designDoc')),
-      start: Boolean(f.get('start')),
+      // Discussing the design first: nothing starts until the design is settled and you say Build it.
+      start: f.get('discussDesign') ? false : Boolean(f.get('start')),
       skills: f.get('skills') || undefined,
       mcp: f.get('mcp') || undefined,
       snippets: newSnippets.chosen(),
@@ -5384,7 +5385,8 @@ $('#new-form').addEventListener('submit', async (e) => {
       newFiles.clear();
     select(created[0].id);
     toast(`Created ${created.length} agent${created.length > 1 ? 's' : ''}`);
-    if (created.length === 1 && created[0].runtime.planning) term.open(created[0].id);
+    if (f.get('discussDesign')) sideChat.open(created[0], { design: true, start: created[0].intent });
+    else if (created.length === 1 && created[0].runtime.planning) term.open(created[0].id);
   } catch (err) {
     $('#new-error').textContent = err.message;
     $('#new-error').hidden = false;

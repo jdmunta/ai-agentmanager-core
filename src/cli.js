@@ -3291,6 +3291,32 @@ export async function main(argv) {
     });
 
   program
+    .command('aikido')
+    .description("An Aikido security scan (SAST, secrets, IaC) of the files an agent changed. Without options it runs now and prints the findings; agents run it on their own work")
+    .argument('[agent]', 'which agent (default: the agent this runs in)')
+    .option('--background', 'run it apart from the agent; the findings show in its side panel')
+    .option('--session', "have the agent run it in its own session, fix what it finds and scan again")
+    .option('--json', 'print the result as JSON')
+    .action(async (ref, o) => {
+      await daemon();
+      ref ??= process.env.AGENTMGR_AGENT_ID;
+      if (!ref) throw new Error('Say which agent (outside an agent there is no default)');
+      const a = await resolveAgent(ref);
+      if (o.background || o.session) {
+        await api('POST', `/agents/${a.id}/aikido`, { mode: o.session ? 'foreground' : 'background' });
+        return console.log(o.session ? `${green('→')} ${a.name} will run the Aikido scan in its session, fix what it finds and scan again` : `${green('→')} scanning ${a.name}'s changes in the background; the findings show in its side panel (Ask on the side)`);
+      }
+      if (!o.json) console.log(dim("Scanning the changed files with Aikido…"));
+      const r = await api('POST', `/agents/${a.id}/aikido`, { mode: 'wait' });
+      if (o.json) return console.log(JSON.stringify({ status: r.status, files: r.files, scanned: r.scanned, issues: r.issues, errors: r.errors, links: r.links, note: r.note ?? null }, null, 2));
+      const turn = r.thread.turns.at(-1);
+      console.log(turn.text);
+      for (const l of r.links ?? []) console.log(`  ${l}`);
+      for (const f of r.issues) console.log(`  ${f.severity.toUpperCase().padEnd(8)} ${f.title}${f.file ? dim(`  ${f.file}${f.line ? `:${f.line}` : ''}`) : ''}${f.remediation ? `\n           ${dim(f.remediation.split('\n')[0].slice(0, 160))}` : ''}`);
+      if (r.status === 'failed' || r.status === 'signin') process.exitCode = 1;
+    });
+
+  program
     .command('learn')
     .description("Add one line to the shared memory of an agent's repo (agents run this themselves)")
     .argument('<text>', 'the learning, one short line')
@@ -3328,11 +3354,25 @@ export async function main(argv) {
     .option('--draft', 'turn the conversation into a message for the agent (printed, not sent)')
     .option('--send <message>', "send a message to the agent's session (typed in when it is idle)")
     .option('--clear', 'clear the conversation')
+    .option('--design', 'design discussion: options with trade-offs to refine, before code')
+    .option('--settle [choice]', 'write the agreed design as the agent\'s DESIGN.md (optionally the option to settle on, e.g. "B")')
+    .option('--note <text>', 'with --settle: something to add to the design')
+    .option('--build', 'with --settle (or after it): tell the agent to build the settled design')
     .action(async (ref, words, o) => {
       await daemon();
       const a = await resolveAgent(ref);
+      if (o.settle !== undefined) {
+        console.log(dim('Writing the design (a minute or so)…'));
+        const choice = o.settle === true ? '' : String(o.settle);
+        const opts = (await api('GET', `/agents/${a.id}/side`)).turns.filter((t) => t.design).at(-1)?.design.options ?? [];
+        const pick = /^[A-Da-d]$/.test(choice) ? `${choice.toUpperCase()}. ${opts[choice.toUpperCase().charCodeAt(0) - 65]?.name ?? ''}` : choice;
+        const r = await api('POST', `/agents/${a.id}/side/settle`, { choice: pick, note: o.note ?? '', build: Boolean(o.build) });
+        console.log(r.markdown);
+        return console.log(`\n${green('✓')} ${r.turns.at(-1).text}${o.build ? '' : dim(`\nBuild it: agentmgr side ${a.id} --build`)}`);
+      }
+      if (o.build) return void (await api('POST', `/agents/${a.id}/side/build`), console.log(`${green('→')} ${a.name} is building the settled design`));
       const show = (t, from = 0) => {
-        for (const x of t.turns.slice(from)) console.log(`${x.role === 'you' ? bold('You') : x.role === 'sent' ? dim(`Sent to ${t.name}`) : bold('Buddy')}: ${x.text}${x.handoff ? `\n${dim('  Message for the agent (send with --send "…"):')} ${x.handoff}` : ''}\n`);
+        for (const x of t.turns.slice(from)) console.log(`${x.role === 'you' ? bold('You') : x.role === 'sent' ? dim(`Sent to ${t.name}`) : x.role === 'settled' ? dim('Settled') : bold(x.design ? 'Design partner' : 'Buddy')}: ${x.text}${x.handoff ? `\n${dim('  Message for the agent (send with --send "…"):')} ${x.handoff}` : ''}\n`);
       };
       if (o.clear) return void (await api('DELETE', `/agents/${a.id}/side`), console.log('Cleared'));
       if (o.send) return void (await api('POST', `/agents/${a.id}/side/send`, { text: o.send }), console.log(`${green('→')} sent to ${a.name}; typed in when it is idle`));
@@ -3343,7 +3383,7 @@ export async function main(argv) {
       const q = words.join(' ').trim();
       if (!q) return show(await api('GET', `/agents/${a.id}/side`));
       const before = (await api('GET', `/agents/${a.id}/side`)).turns.length;
-      show(await api('POST', `/agents/${a.id}/side`, { text: q }), before + 1);
+      show(await api('POST', `/agents/${a.id}/side`, { text: q, ...(o.design ? { mode: 'design' } : {}) }), before + 1);
     });
 
   program

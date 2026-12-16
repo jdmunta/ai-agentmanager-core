@@ -536,6 +536,49 @@ Tick **Review the implementation plan first** in New agent (or the backlog), or 
 - **One conversation per agent**, keeping the last 40 turns, including what was sent. **Clear** (`--clear`) starts over.
 - Only a person can ask, draft and send here; agents can't. Each question is one model call on your plan.
 
+### Aikido security scan
+
+**Aikido scan** in the side panel scans what the agent changed with [Aikido Security](https://aikido.dev), for code issues (SAST), secrets and infrastructure-as-code problems. It covers the files changed since the agent branched: committed, uncommitted and new. There are two ways to run it:
+
+- **In the background:**
+  - The scan runs apart from the agent, which keeps working undisturbed.
+  - The findings show in the panel, worst first, with Aikido's remediation, and a message with them is ready to **Send to agent**.
+  - From the command line: `agentmgr aikido <agent> --background`.
+- **In the agent's session:**
+  - The agent is told to run the scan itself: with Aikido's own tools if it has the [Aikido Claude Code plugin](https://github.com/AikidoSec/aikido-claude-plugin), otherwise with `agentmgr aikido`.
+  - It fixes what's found, following the remediation, scans again (at most three rounds), and says what it did about each finding.
+  - From the command line: `agentmgr aikido <agent> --session`.
+
+`agentmgr aikido [agent]` runs a scan now and prints the findings (`--json` for scripts). Inside an agent, it scans that agent's own work. Agents may only scan their own work; starting a scan of anything else is the person's to do.
+
+How it runs:
+- AI Agent Manager starts Aikido's MCP server itself (`npx @aikidosec/mcp`) and calls its `aikido_scan_paths` tool, 50 files at a time. No model is involved.
+- **Signing in:**
+  - Keep an Aikido personal access token in the vault as `AIKIDO_API_KEY`. Create it in Aikido under **Settings → Integrations → IDE → MCP**, and save it in Settings or with `agentmgr secret set AIKIDO_API_KEY`.
+  - Or use Aikido's one-time browser sign-in: its links show in the panel the first time, and Aikido remembers the sign-in after that.
+- **The agent's own Aikido server comes first.** If Aikido's MCP server is already set up for the agent, it's used as set up there, with its command, version and environment, including a token kept in it. AI Agent Manager looks for it in five places, in this order:
+  1. given to the agent in AI Agent Manager;
+  2. the repo's `.mcp.json`;
+  3. Claude Code's settings for the folder, in `~/.claude.json`;
+  4. Claude Code's user settings;
+  5. the Aikido plugin.
+
+  In the agent's session, the agent is then told to use its own Aikido tools. A remote (URL) Aikido server can't be started here, so a background scan uses Aikido's own server instead and says so. Opening the **Aikido scan** menu shows which server the scan will use.
+- `"aikido": { "command": [...] }` in config.json runs a different command for the server when the agent has none of its own.
+
+## Design discussion
+
+Work out the design with an AI design partner before any code is written. Tick **Discuss the design first** in New agent, or open **Ask on the side → Design discussion** on any agent. From the command line: `agentmgr side <agent> --design "…"` (create the agent with `agentmgr add --no-start` first).
+
+1. **Options.** Say what should be built and what matters. The design partner reads the repository and proposes two or three genuinely different options. For each it gives how it works, the trade-offs, the risks and a rough effort. Then it says which it recommends and why, and asks the questions whose answers would change the choice.
+2. **Refine.** Reply in your own words, for example ruling an option out, adding a constraint or answering its questions. It revises the options and says when the choice is clear.
+3. **Settle on this** (`--settle [A|B|C] [--note "…"]`). This writes the agreed design as the agent's `DESIGN.md`: summary, architecture, design and data flow (with diagrams), **Decisions and risks** (which says what was chosen over what, and why), and open questions.
+   - The decisions go to the decision log, and the design shows under **Designs** and as the agent's **Design doc**.
+   - An earlier design is kept as `DESIGN.prev.md`.
+4. **Build it** (`--build`). The agent is told to build the settled design: it's started if it isn't running, and it stops to say why if the code makes the design wrong. Until then, an agent created with **Discuss the design first** doesn't start.
+
+Each round is one model call on your plan, read-only in the agent's folder. Only a person can settle a design or say Build it.
+
 ## Acceptance: agree on what done means
 
 An agent can finish a correct change to the wrong target. Acceptance settles the target first: a short list of points you would check when the work is done, agreed between you and the agent, and then checked one by one.

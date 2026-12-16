@@ -41,7 +41,7 @@ import { WorkLog, summaryMarkdown } from './worklog.js';
 import { YourTime, termReply } from './yourtime.js';
 import { todayAside, todayItems, todaySpeech } from './today.js';
 import { Studio } from './studio.js';
-import { Memory } from './memory.js';
+import { Memory, learnCommand } from './memory.js';
 import { doctor } from './doctor.js';
 import { health, healthView, trimLog } from './health.js';
 import { Triggers, tokenMatches } from './triggers.js';
@@ -118,6 +118,7 @@ import { OutHooks } from './outhooks.js';
 import { Capture, looksLikeText } from './capture.js';
 import { Stalls, cpuProfile } from './stalls.js';
 import { SideChat } from './sidechat.js';
+import { aikidoServerFor, scanAgent } from './aikido.js';
 import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
@@ -128,7 +129,7 @@ import { Feedback } from './feedback.js';
 import { Trend } from './trend.js';
 import { Calendar } from './calendar.js';
 import { loadQuestions } from './inbox.js';
-import { parseJsonReply, readSpecDoc } from './brief.js';
+import { designPath, parseJsonReply, readSpecDoc } from './brief.js';
 import { Store } from './store.js';
 import { about, latestRelease } from './about.js';
 import { Support } from './support.js';
@@ -894,6 +895,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const sideChat = new SideChat({
     manager,
     parse: parseJsonReply,
+    designFile: designPath,
+    bin: learnCommand().replace(/ learn$/, ''),
+    // Aikido (aikido.js): its MCP server, signed in with AIKIDO_API_KEY from the vault or its own browser sign-in.
+    scan: (agent) => scanAgent(agent, { command: config.aikido?.command, apiKey: vaultSecret('AIKIDO_API_KEY'), repoName: agent.repo ? git.repoNameFromUrl(agent.repo) : null }),
+    aikidoServer: (agent) => aikidoServerFor(agent),
     ask: (prompt, agent) => {
       const writer = manager.writerFor(agent);
       const read = agent.workdir && writer.engine.repoReadArgs ? { repoRead: true, cwd: agent.workdir } : {};
@@ -2045,7 +2051,27 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/agents/:id/memory', wrap((req) => memory.read(req.params.id)));
   api.put('/agents/:id/memory', wrap((req) => memory.write(req.params.id, req.body?.text)));
   api.get('/agents/:id/side', wrap((req) => sideChat.thread(req.params.id)));
-  api.post('/agents/:id/side', wrap((req) => (personOnly(req, 'Asking on the side'), sideChat.askAbout(req.params.id, req.body?.text))));
+  api.post('/agents/:id/side', wrap((req) => (personOnly(req, 'Asking on the side'), sideChat.askAbout(req.params.id, req.body?.text, { mode: req.body?.mode }))));
+  api.post('/agents/:id/side/settle', wrap((req) => (personOnly(req, 'Settling the design'), sideChat.settle(req.params.id, { choice: req.body?.choice, note: req.body?.note, build: req.body?.build === true }))));
+  // An Aikido scan: background or in the agent's session (the person's to start); "wait" also for an agent scanning its own work.
+  // Which Aikido server a scan of this agent uses: its own (where it is set up), or Aikido's from npm.
+  api.get(
+    '/agents/:id/aikido',
+    wrap((req) => {
+      const s = aikidoServerFor(manager.mustGet(req.params.id));
+      return { server: s ? { name: s.name, source: s.source, remote: Boolean(s.url) } : null, vaultKey: Boolean(vaultSecret('AIKIDO_API_KEY')) };
+    }),
+  );
+  api.post(
+    '/agents/:id/aikido',
+    wrap((req) => {
+      const mode = req.body?.mode ?? 'background';
+      const caller = req.headers['x-agentmgr-agent'];
+      if (caller && !(mode === 'wait' && manager.mustGet(req.params.id).id === manager.mustGet(caller).id)) throw fail(403, 'An agent may only run an Aikido scan of its own work');
+      return sideChat.aikido(req.params.id, { mode });
+    }),
+  );
+  api.post('/agents/:id/side/build', wrap((req) => (personOnly(req, 'Building the settled design'), sideChat.build(req.params.id))));
   api.post('/agents/:id/side/draft', wrap((req) => (personOnly(req, 'Drafting a message for the agent'), sideChat.draft(req.params.id))));
   api.post('/agents/:id/side/send', wrap((req) => (personOnly(req, 'Sending to the agent from the side conversation'), sideChat.send(req.params.id, req.body?.text))));
   api.delete('/agents/:id/side', wrap((req) => (personOnly(req, 'Clearing the side conversation'), sideChat.clear(req.params.id))));
