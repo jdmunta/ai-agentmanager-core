@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.134.0 (2026-12-15)
+
+- **Design discussion.** Work out a design with an AI design partner before any code is written. Tick **Discuss the design first** in New agent, open **Ask on the side → Design discussion** on any agent, or run `agentmgr side <agent> --design "…"`.
+  - It reads the repository and proposes two or three options, each with how it works, trade-offs, risks and effort, plus its recommendation and the questions that would change the choice.
+  - Reply in your own words and it revises the options.
+  - **Settle on this** writes the agreed design as the agent's `DESIGN.md`. The options not taken appear under Decisions and risks, and those decisions reach the decision log.
+  - **Build it** starts the agent on that design. An agent made to discuss first doesn't start until you say Build it.
+- **Aikido security scans.** **Aikido scan** in the side panel checks the files an agent changed with [Aikido Security](https://aikido.dev): code issues (SAST), secrets and infrastructure-as-code.
+  - **In the background:** the findings show in the panel, worst first, with Aikido's remediation and a message ready to **Send to agent**.
+  - **In the agent's session:** the agent runs the scan, fixes what it finds and scans again.
+  - **Its own Aikido server comes first.** If Aikido's MCP server is already set up for the agent (given to it, in the repo's `.mcp.json`, in Claude Code's settings, or through the Aikido plugin), that setup is used as it is. Otherwise keep a token in the vault as `AIKIDO_API_KEY`, or sign in through Aikido's link the first time.
+  - From the command line: `agentmgr aikido [agent]`, with `--background` or `--session`.
+- **Fix: a resumed session was closed again within seconds.** With **Close sessions idle for N hours** set in Settings, resuming an agent that had been quiet for hours (**Resume session**, or **Resume & open terminal**) closed it again within seconds, and Claude showed "exited with code 129". A session now counts as active from the moment it starts, so it gets the full idle time again.
+- **Fix:** Ask on the side sent each question to the buddy twice. Each question now goes once.
+
 ## 1.133.0 (2026-12-15)
 
 - **Ask on the side.** A new **Ask on the side** button on every agent, or `agentmgr side <agent> "…"`, opens a quick conversation with an AI buddy about what the agent is doing, while the agent keeps working. Ask why it chose an approach, what a change does, or whether there's a simpler way.
