@@ -522,6 +522,20 @@ Tick **Review the implementation plan first** in New agent (or the backlog), or 
 - **After approval**, edits to the plan count as progress updates and don't ask again. A restarted agent is told its plan was approved.
 - **Default.** Set `"planReview": true` in config.json to turn it on for every new agent.
 
+## Ask on the side
+
+**Ask on the side** on an agent (or `agentmgr side <agent> "…"`) opens a quick conversation about it with an AI buddy while the agent keeps working, for questions like "Why did it pick this approach?", "What does this change do?" or "Is there a simpler way?".
+
+- **The agent isn't disturbed.** The buddy is a separate call, not the agent:
+  - It's given what the agent is doing: its request and state, the conversation so far, its changes, brief, spec and plan.
+  - It can read the agent's folder, but changes nothing.
+  - Nothing you say reaches the agent until you send it.
+- **When the talk changes what the agent should do**, such as a decision, a correction, a constraint or a better approach, the buddy drafts a message for it.
+  - You can also ask for one with **Message for the agent…** (`agentmgr side <agent> --draft`).
+  - Read and edit it, then **Send to agent** (`--send "…"`). It goes into the same queue as Message, so it's typed into the session when the agent is idle.
+- **One conversation per agent**, keeping the last 40 turns, including what was sent. **Clear** (`--clear`) starts over.
+- Only a person can ask, draft and send here; agents can't. Each question is one model call on your plan.
+
 ## Acceptance: agree on what done means
 
 An agent can finish a correct change to the wrong target. Acceptance settles the target first: a short list of points you would check when the work is done, agreed between you and the agent, and then checked one by one.

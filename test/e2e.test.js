@@ -4390,6 +4390,46 @@ test('tell: a message is typed into the session once the agent is idle', async (
   await call('POST', `/agents/${a.id}/stop`);
 });
 
+test('ask on the side: a buddy answers about the agent without disturbing it, drafts a message, and Send to agent queues it', async () => {
+  const dir = path.join(home, 'side-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
+  const [a] = (await call('POST', '/agents', { intent: 'Add a cache', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000);
+  assert.deepEqual((await call('GET', `/agents/${a.id}/side`)).body.turns, []);
+  // The person's to do, not an agent's.
+  assert.equal((await call('POST', `/agents/${a.id}/side`, { text: 'Why?' }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403);
+  assert.equal((await call('POST', `/agents/${a.id}/side`, { text: '  ' })).status, 400);
+
+  let t = (await call('POST', `/agents/${a.id}/side`, { text: 'Where does it keep the cache?' })).body;
+  assert.deepEqual(t.turns.map((x) => x.role), ['you', 'buddy']);
+  assert.equal(t.turns[1].text, 'About "Where does it keep the cache?": it keeps the cache in memory. (read the repo)', 'read-only in its folder');
+  assert.equal(t.turns[1].handoff, undefined, 'nothing to pass on');
+  assert.equal((await agentNow(a.id)).status, 'stopped', 'the agent was not started or told anything');
+
+  t = (await call('POST', `/agents/${a.id}/side`, { text: 'It must survive restarts #change' })).body;
+  assert.match(t.turns[3].text, /\(saw the earlier talk\)/);
+  assert.equal(t.turns[3].handoff, 'Use SQLite for the cache instead of memory, so it survives restarts.');
+  assert.deepEqual((await call('POST', `/agents/${a.id}/side/draft`)).body, { message: 'Use SQLite for the cache, as we agreed: it must survive restarts.' });
+
+  // A failed answer leaves the question in the thread and says why.
+  const failed = await call('POST', `/agents/${a.id}/side`, { text: 'Break #fail' });
+  assert.equal(failed.status, 502);
+  assert.match(failed.body.error, /The buddy could not answer/);
+
+  // Send to agent: queued for its session (it starts to take it), and kept in the thread.
+  t = (await call('POST', `/agents/${a.id}/side/send`, { text: 'Use SQLite for the cache, as we agreed.' })).body;
+  assert.deepEqual(t.turns.at(-1).role, 'sent');
+  await waitFor(async () => {
+    const x = await agentNow(a.id);
+    return x.runtime?.running && x.outbox === 0 ? x : null;
+  }, 20000, 'delivered to its session');
+  assert.equal((await call('POST', `/agents/${a.id}/side/send`, { text: '' })).status, 400);
+  assert.deepEqual((await call('DELETE', `/agents/${a.id}/side`)).body.turns, []);
+  await call('POST', `/agents/${a.id}/stop`);
+});
+
 test('decision inbox: questions from QUESTIONS.md, answered back into the session', async () => {
   const [a] = (await call('POST', '/agents', { intent: 'Build the cache #question' })).body;
   await runningAgent(a.id);

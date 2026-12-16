@@ -3321,6 +3321,32 @@ export async function main(argv) {
     });
 
   program
+    .command('side')
+    .description('Ask on the side: a quick conversation about an agent with an AI buddy, while the agent keeps working (nothing reaches the agent unless you --send it)')
+    .argument('<agent>')
+    .argument('[question...]', 'what to ask; without one, the conversation so far')
+    .option('--draft', 'turn the conversation into a message for the agent (printed, not sent)')
+    .option('--send <message>', "send a message to the agent's session (typed in when it is idle)")
+    .option('--clear', 'clear the conversation')
+    .action(async (ref, words, o) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const show = (t, from = 0) => {
+        for (const x of t.turns.slice(from)) console.log(`${x.role === 'you' ? bold('You') : x.role === 'sent' ? dim(`Sent to ${t.name}`) : bold('Buddy')}: ${x.text}${x.handoff ? `\n${dim('  Message for the agent (send with --send "…"):')} ${x.handoff}` : ''}\n`);
+      };
+      if (o.clear) return void (await api('DELETE', `/agents/${a.id}/side`), console.log('Cleared'));
+      if (o.send) return void (await api('POST', `/agents/${a.id}/side/send`, { text: o.send }), console.log(`${green('→')} sent to ${a.name}; typed in when it is idle`));
+      if (o.draft) {
+        const r = await api('POST', `/agents/${a.id}/side/draft`);
+        return console.log(r.message ? `${r.message}\n\n${dim(`Send it: agentmgr side ${a.id} --send "<message>"`)}` : 'Nothing in the conversation changes what the agent does.');
+      }
+      const q = words.join(' ').trim();
+      if (!q) return show(await api('GET', `/agents/${a.id}/side`));
+      const before = (await api('GET', `/agents/${a.id}/side`)).turns.length;
+      show(await api('POST', `/agents/${a.id}/side`, { text: q }), before + 1);
+    });
+
+  program
     .command('autonomy')
     .description('How far agents go without you. Without an agent: the default level and the models used. With one: its level and what was answered, sent or merged for you')
     .argument('[agent]')

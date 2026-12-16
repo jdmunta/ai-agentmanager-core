@@ -406,6 +406,15 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       process.stdout.write('```json\n' + JSON.stringify(reply) + '\n```\n', () => process.exit(0));
       return;
     }
+    // Ask on the side: an answer that names the question and says whether it could read the repo;
+    // #change in the question also drafts a message for the agent. The handoff drafts one only when #change was said.
+    if (input.startsWith("You are the person's AI buddy")) {
+      const q = section('question');
+      const reads = args[args.indexOf('--tools') + 1] === 'Read,Grep,Glob';
+      if (q.includes('#fail')) return process.exit(1);
+      return json({ answer: `About "${q}": it keeps the cache in memory.${reads ? ' (read the repo)' : ''}${input.includes('<side_conversation>') ? ' (saw the earlier talk)' : ''}`, handoff: q.includes('#change') ? 'Use SQLite for the cache instead of memory, so it survives restarts.' : '' });
+    }
+    if (input.startsWith('Turn this side conversation')) return json({ message: input.includes('#change') ? 'Use SQLite for the cache, as we agreed: it must survive restarts.' : '' });
     // Repo memory tidy: drops the lines marked #stale, merges exact repeats; #badtidy gives back nothing.
     if (input.startsWith('You tidy the shared memory')) {
       if (!ok || input.includes('#badtidy')) return json({ lines: [] });

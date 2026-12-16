@@ -45,6 +45,7 @@ import { initCloud } from '/cloudui.js';
 import { initDesign, initFocus, needClass } from '/thinking.js';
 import { initMenu } from '/menu.js';
 import { initCompany } from '/company.js';
+import { initSideChat } from '/sidechat.js';
 import { initScreen } from '/screen.js';
 import { initSupport } from '/support.js';
 import { initCode } from '/code.js';
@@ -285,6 +286,7 @@ const engineUi = initEngineUpdates({ api, esc, toast, $, restart: () => updateUi
 initMenu({ api, esc, toast, $ });
 // For a company, in Settings: its model gateway, the MCP server and outgoing webhooks (company.js).
 const companyUi = initCompany({ api, $, esc, toast: (m, ms) => toast(m, ms) });
+const sideChat = initSideChat({ api, $, esc, md: (t) => md(t), toast: (m, ms) => toast(m, ms) });
 // Each opening starts from nothing (a new MCP token is shown once); the close event comes a moment
 // late, so it doesn't clear an opening that already began.
 $('#settings-btn').addEventListener('click', () => (companyUi.forget(), companyUi.load()));
@@ -3103,6 +3105,7 @@ function renderDetail() {
             ? ''
             : `<button data-act="start" ${a.status === 'preparing' ? 'disabled' : ''}>Resume in background</button>`}
         <button data-act="shell" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="A separate terminal in this agent's folder for running commands by hand">Open shell</button>
+        ${a.kind === 'assistant' ? '' : '<button data-act="side" title="A quick conversation about this agent with an AI buddy, while it keeps working. Send what matters to the agent when you like">Ask on the side</button>'}
         ${noRepo(a) ? '' : `<button data-act="changes" ${a.workdir && a.status !== 'preparing' ? '' : 'disabled'} title="Read its changes, comment on lines for the agent, commit and open a pull request">Review changes${a.git?.dirtyFiles ? ` <span class="count">${a.git.dirtyFiles}</span>` : ''}</button>`}
         ${a.aiReview?.verdict ? `<button data-act="overview" title="The AI review: what's done, what's missing, the risks">Overview${a.aiReview.seen ? '' : ' <span class="count">new</span>'}</button>` : ''}
         ${a.questions?.length ? `<button data-act="questions" title="What the agent asked you, and your answers">Questions${openQuestions(a) ? ` <span class="count">${openQuestions(a)}</span>` : ''}</button>` : ''}
@@ -4960,6 +4963,8 @@ $('#detail-body').addEventListener('click', async (e) => {
       btn.textContent = 'Explaining…';
       act(async () => upsert(await api('POST', `/agents/${a.id}/explain`)));
       break;
+    case 'side':
+      return sideChat.open(a);
     case 'shell':
       term.open(a.id, 'shell:1');
       break;
