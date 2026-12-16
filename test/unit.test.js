@@ -14095,3 +14095,42 @@ test('hub/Dockerfile copies every file the hub imports, and installs every packa
   walk('src/hub.js');
   for (const f of seen) assert.ok(copied.has(f), `hub/Dockerfile doesn't copy ${f}, which the hub imports`);
 });
+
+test('stalls: a blocked daemon is noticed and logged with what it was last asked; a CPU profile names where the time went', async () => {
+  const { Stalls, topFunctions, cpuProfile } = await import('../src/stalls.js');
+  const said = [];
+  const s = new Stalls({ thresholdMs: 300, log: (m) => said.push(m) }).start();
+  try {
+    s.doing('GET /api/settings-ish');
+    const until = Date.now() + 700;
+    while (Date.now() < until); // blocks the thread, as a heavy synchronous job would
+    await new Promise((r) => setTimeout(r, 450));
+    const v = s.view();
+    assert.equal(v.lastHour.count, 1);
+    assert.ok(v.lastHour.worstMs >= 400, `blocked ${v.lastHour.worstMs} ms`);
+    assert.equal(v.recent[0].last, 'GET /api/settings-ish');
+    assert.match(said[0], /the daemon was blocked for 0\.\d s \(last asked: GET \/api\/settings-ish\); agentmgr doctor --profile/);
+  } finally {
+    s.stop();
+  }
+  // Self time per function, idle left out; the busiest first, with its share of the time.
+  const profile = {
+    nodes: [
+      { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 } },
+      { id: 2, callFrame: { functionName: 'scanTranscript', url: 'file:///app/src/tracker.js', lineNumber: 41 } },
+      { id: 3, callFrame: { functionName: '(idle)', url: '', lineNumber: -1 } },
+      { id: 4, callFrame: { functionName: 'stringify', url: '', lineNumber: -1 } },
+    ],
+    samples: [2, 2, 2, 4, 3, 3],
+    timeDeltas: [1000, 1000, 1000, 1000, 1000, 1000],
+  };
+  const t = topFunctions(profile, { root: '/app/' });
+  assert.equal(t.busyPct, 67);
+  assert.deepEqual(t.top.map((r) => [r.fn, r.where, r.ms]), [['scanTranscript', 'src/tracker.js:42', 3], ['stringify', '', 1]]);
+  // A real profile of this process.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prof-'));
+  const p = await cpuProfile({ seconds: 2, dir });
+  assert.equal(p.seconds, 2);
+  assert.ok(fs.existsSync(p.file) && Array.isArray(p.top));
+  await assert.rejects(Promise.all([cpuProfile({ seconds: 2, dir }), cpuProfile({ seconds: 2, dir })]), /already being recorded/);
+});

@@ -95,28 +95,76 @@ export function initMenu({ api, esc, toast, $ }) {
       toast(`Error: ${err.message}`, 6000);
     }
   };
-  $('#settings-btn').onclick = async () => {
+  // Settings opens at once and each part fills in as its answer comes: when AI Agent Manager is
+  // busy (many agents, a long refresh) one slow answer no longer holds up the whole window, and a
+  // part is only editable (and only saved) once it has shown what is set now.
+  let opening = 0; // which opening the answers belong to (a late answer from an earlier one is dropped)
+  let core = null; // the open-agents limits as the dialog opened (/cleanup)
+  let updates = null; // the update settings as the dialog opened (/update)
+  const fieldsetOf = (name) => form[name].closest('fieldset');
+  const waitingFor = new Set();
+  const showWaiting = () => {
+    const el = $('#settings-loading');
+    el.hidden = !waitingFor.size;
+    el.textContent = waitingFor.size ? `Loading ${[...waitingFor].join(', ')}… AI Agent Manager is busy; each part can be changed once it shows.` : '';
+  };
+  /** Asks for one part; `fill` runs with the answer (or null when it failed) if this opening is still current. */
+  const part = (n, label, p, fill) => {
+    const t = setTimeout(() => n === opening && (waitingFor.add(label), showWaiting()), 1500);
+    return Promise.resolve(p)
+      .catch(() => null)
+      .then((x) => {
+        clearTimeout(t);
+        if (n !== opening) return;
+        waitingFor.delete(label);
+        showWaiting();
+        fill(x);
+      });
+  };
+  $('#settings-btn').onclick = () => {
+    const n = ++opening;
     $('#settings-error').hidden = true;
-    try {
-      // All at once: the dialog waits for the quick ones only. Docker and the login service run
-      // programs that can be slow (Docker Desktop stopped or starting), so they fill in after it opens.
-      const get = (p) => api('GET', p).catch(() => null);
-      const local = !remote();
-      const slow = local ? [get('/isolation'), get('/service'), get('/sandbox')] : [null, null, null];
-      const [c, rules, feats, rds, jdg, gr, auto, u, jr] = await Promise.all([api('GET', '/cleanup'), get('/rules'), get('/features'), get('/prereview'), get('/judge'), get('/ground-rules'), get('/autonomy'), get('/update'), local ? get('/jira') : null]);
+    waitingFor.clear();
+    showWaiting();
+    const get = (p) => api('GET', p).catch(() => null);
+    const local = !remote();
+    core = updates = service = containers = sandbox = features = rounds = judge = ground = autonomy = jira = null;
+    $('#settings-running').textContent = '';
+    for (const id of ['#settings-features', '#settings-review', '#settings-ground', '#settings-autonomy', '#settings-service', '#settings-sandbox']) $(id).hidden = true;
+    for (const name of ['maxRunning', 'updateCheck', 'jiraSite']) fieldsetOf(name).disabled = true;
+    // Nothing from an earlier opening shows: each part is hidden or empty until its answer comes.
+    for (const k of ['roundsOn', 'roundsMax', 'roundsCritics', 'roundsPr', 'judgeOn']) form[k].closest('label').hidden = true;
+    for (const k of ['maxRunning', 'idleHours', 'jiraSite', 'jiraEmail', 'groundRules', 'autoModels', 'me', 'sandboxNet']) form[k].value = '';
+    $('#settings-save').disabled = true;
+    $('#settings-containers').hidden = !local;
+    dialog.showModal();
+
+    part(n, 'open agents', api('GET', '/cleanup'), (c) => {
+      if (!c) return void (($('#settings-error').textContent = 'Could not read the open-agents settings; close and open Settings again.'), ($('#settings-error').hidden = false));
+      core = c;
       form.maxRunning.value = c.maxRunning ?? '';
       form.idleHours.value = c.idleHours ?? '';
       $('#settings-running').textContent = `Open now: ${c.running}.`;
-      service = null;
-      containers = null;
-      showRules(rules);
+      fieldsetOf('maxRunning').disabled = false;
+      $('#settings-save').disabled = false;
+    });
+    part(n, 'updates', get('/update'), (u) => {
+      updates = u ?? { check: true, auto: false };
+      form.updateCheck.checked = updates.check !== false;
+      form.updateAuto.checked = updates.auto === true;
+      fieldsetOf('updateCheck').disabled = !u;
+    });
+    part(n, 'approved rules', get('/rules'), showRules);
+    part(n, 'features', get('/features'), (feats) => {
       features = feats;
       $('#settings-features').hidden = !features;
       for (const k of FEATURE_KEYS) form[`feat_${k}`].checked = features?.features?.[k] !== false;
       form.me.value = features?.me ?? '';
+    });
+    const review = () => ($('#settings-review').hidden = !rounds && !judge);
+    part(n, 'review rounds', get('/prereview'), (rds) => {
       rounds = rds;
-      judge = jdg;
-      $('#settings-review').hidden = !rounds && !judge;
+      review();
       for (const k of ['roundsOn', 'roundsMax', 'roundsCritics', 'roundsPr']) form[k].closest('label').hidden = !rounds;
       form.roundsOn.checked = Boolean(rounds?.enabled);
       form.roundsMax.value = rounds?.rounds ?? '';
@@ -125,61 +173,63 @@ export function initMenu({ api, esc, toast, $ }) {
       form.roundsCritics.max = rounds?.maxCritics ?? 3;
       form.roundsPr.checked = Boolean(rounds?.openPr);
       $('#settings-review-state').textContent = rounds ? `Can review here: ${rounds.engines.map((e) => e.label).join(', ') || 'no engine (install Claude Code or Codex)'}.` : '';
+    });
+    part(n, 'the AI judge', get('/judge'), (jdg) => {
+      judge = jdg;
+      review();
       form.judgeOn.closest('label').hidden = !judge;
       form.judgeOn.checked = Boolean(judge?.enabled);
       $('#settings-judge-state').textContent = judge?.enabled ? `${judge.calls} of ${judge.cap} calls today.` : '';
+    });
+    part(n, 'ground rules', get('/ground-rules'), (gr) => {
       ground = gr;
       $('#settings-ground').hidden = !ground;
       form.groundRules.value = ground?.text ?? '';
       form.groundTell.checked = false;
+    });
+    part(n, 'autonomy', get('/autonomy'), (auto) => {
       autonomy = auto;
       $('#settings-autonomy').hidden = !autonomy;
       form.autoLevel.value = autonomy?.level ?? 'ask';
       form.autoModels.value = modelList(autonomy);
       $('#settings-autonomy-state').textContent = autonomy ? `${autonomy.agents} agent${autonomy.agents === 1 ? '' : 's'} running without you now; ${autonomy.calls} of ${autonomy.dailyCalls} calls today${autonomy.lastModel ? `, last answered by ${autonomy.lastModel}` : ''}.` : '';
-      form.updateCheck.checked = u?.check !== false;
-      form.updateAuto.checked = u?.auto === true;
-      $('#settings-containers').hidden = !local;
-      $('#settings-service').hidden = true;
-      if (local) {
-        jira = jr;
-        form.jiraSite.value = jira?.site ?? '';
-        form.jiraEmail.value = jira?.email ?? '';
-        form.jiraToken.value = '';
-        form.jiraToken.placeholder = jira?.hasToken ? 'saved (type to replace)' : '';
-        dialog.querySelector('[data-jira-result]').textContent = '';
-        form.claudeToken.value = '';
-        $('#settings-containers-state').textContent = 'Checking Docker…';
-        $('#containers-build').disabled = true;
-        form.containerDefault.disabled = true;
-        slow[0].then((x) => {
-          containers = x;
-          showContainers();
-          form.claudeToken.placeholder = containers?.hasClaudeToken ? 'saved (type to replace)' : 'from claude setup-token';
-          form.containerDefault.checked = containers?.default === 'container';
-        });
-        sandbox = null;
-        $('#settings-sandbox').hidden = true;
-        slow[2].then((x) => {
-          sandbox = x;
-          $('#settings-sandbox').hidden = !sandbox;
-          if (!sandbox) return;
-          form.sandboxOn.checked = sandbox.on;
-          $('#settings-sandbox-kinds').innerHTML = sandbox.kinds.map((k) => `<label class="check"><input type="checkbox" data-sandbox-kind="${esc(k.kind)}" ${k.on ? 'checked' : ''} /> ${esc(k.words)}</label>`).join('');
-          form.sandboxNet.value = sandbox.net.join(', ');
-          $('#settings-sandbox-state').textContent = sandbox.ready ? `Set up: unkernel ${sandbox.unkernel} on Node ${sandbox.node}.` : `Not set up yet (${sandbox.problems.join('; ')}): run ${sandbox.setup} in a terminal.`;
-        });
-        slow[1].then((x) => {
-          service = x;
-          $('#settings-service').hidden = !service?.supported;
-          form.startAtLogin.checked = Boolean(service?.installed);
-          $('#settings-service-state').textContent = service?.installed ? (service.loaded ? 'On: the login service is loaded.' : 'On; loads at the next login.') : 'Off now.';
-        });
-      }
-      dialog.showModal();
-    } catch (err) {
-      toast(`Error: ${err.message}`, 5000);
-    }
+    });
+    if (!local) return;
+    form.jiraToken.value = '';
+    form.claudeToken.value = '';
+    dialog.querySelector('[data-jira-result]').textContent = '';
+    part(n, 'Jira', get('/jira'), (jr) => {
+      jira = jr;
+      form.jiraSite.value = jira?.site ?? '';
+      form.jiraEmail.value = jira?.email ?? '';
+      form.jiraToken.placeholder = jira?.hasToken ? 'saved (type to replace)' : '';
+      fieldsetOf('jiraSite').disabled = !jira;
+    });
+    // Docker and the login service run programs that can be slow (Docker Desktop stopped or starting).
+    $('#settings-containers-state').textContent = 'Checking Docker…';
+    $('#containers-build').disabled = true;
+    form.containerDefault.disabled = true;
+    part(n, 'Docker', get('/isolation'), (x) => {
+      containers = x;
+      showContainers();
+      form.claudeToken.placeholder = containers?.hasClaudeToken ? 'saved (type to replace)' : 'from claude setup-token';
+      form.containerDefault.checked = containers?.default === 'container';
+    });
+    part(n, 'the sandbox', get('/sandbox'), (x) => {
+      sandbox = x;
+      $('#settings-sandbox').hidden = !sandbox;
+      if (!sandbox) return;
+      form.sandboxOn.checked = sandbox.on;
+      $('#settings-sandbox-kinds').innerHTML = sandbox.kinds.map((k) => `<label class="check"><input type="checkbox" data-sandbox-kind="${esc(k.kind)}" ${k.on ? 'checked' : ''} /> ${esc(k.words)}</label>`).join('');
+      form.sandboxNet.value = sandbox.net.join(', ');
+      $('#settings-sandbox-state').textContent = sandbox.ready ? `Set up: unkernel ${sandbox.unkernel} on Node ${sandbox.node}.` : `Not set up yet (${sandbox.problems.join('; ')}): run ${sandbox.setup} in a terminal.`;
+    });
+    part(n, 'start at login', get('/service'), (x) => {
+      service = x;
+      $('#settings-service').hidden = !service?.supported;
+      form.startAtLogin.checked = Boolean(service?.installed);
+      $('#settings-service-state').textContent = service?.installed ? (service.loaded ? 'On: the login service is loaded.' : 'On; loads at the next login.') : 'Off now.';
+    });
   };
   /** Allowed rules, newest first, each with what it has saved and a Remove button. */
   const showRules = (r) => {
@@ -200,6 +250,9 @@ export function initMenu({ api, esc, toast, $ }) {
     }
   });
   $('#settings-cancel').onclick = () => dialog.close();
+  // Answers still on their way are for a closed window. The close event comes a moment after the
+  // window closed: when Settings was opened again meanwhile, that opening's answers are kept.
+  dialog.addEventListener('close', () => !dialog.open && opening++);
   dialog.addEventListener('click', (e) => {
     const go = e.target.closest('[data-open]');
     if (!go) return;
@@ -229,62 +282,104 @@ export function initMenu({ api, esc, toast, $ }) {
       b.disabled = false;
     }
   });
+  // Save sends only what changed, all at once, and says so while it waits: one busy part doesn't
+  // hold up the rest. What failed stays in the window, with why, to save again; the rest is kept.
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
-      const c = await api('PUT', '/cleanup', { maxRunning: form.maxRunning.value.trim() || null, idleHours: form.idleHours.value.trim() || null });
-      await api('PUT', '/update', { check: form.updateCheck.checked || form.updateAuto.checked, auto: form.updateAuto.checked }).catch(() => {});
-      if (features) {
-        const want = Object.fromEntries(FEATURE_KEYS.map((k) => [k, form[`feat_${k}`].checked]));
-        if (FEATURE_KEYS.some((k) => want[k] !== features.features[k]) || form.me.value.trim() !== (features.me ?? '')) {
-          const r = await api('PUT', '/features', { features: want, me: form.me.value });
-          document.dispatchEvent(new CustomEvent('agentmgr:features', { detail: r.features }));
-        }
-      }
-      // Only what changed: each is kept in config.json.
-      if (rounds) {
-        const want = { enabled: form.roundsOn.checked, rounds: Number(form.roundsMax.value), critics: Number(form.roundsCritics.value), openPr: form.roundsPr.checked };
-        const changed = Object.fromEntries(Object.entries(want).filter(([k, v]) => v !== rounds[k]));
-        if (Object.keys(changed).length) rounds = await api('PUT', '/prereview', changed);
-      }
-      if (judge && form.judgeOn.checked !== Boolean(judge.enabled)) judge = await api('PUT', '/judge', { enabled: form.judgeOn.checked });
-      if (ground && form.groundRules.value.trim() !== ground.text.trim()) {
-        const g = await api('PUT', '/ground-rules', { text: form.groundRules.value, tell: form.groundTell.checked });
-        toast(`${g.rules.length} ground rule${g.rules.length === 1 ? '' : 's'}: agents get them when they start${g.told ? `, and ${g.told} running now ${g.told === 1 ? 'was' : 'were'} told` : ''}`, 5000);
-      }
-      if (autonomy) {
-        const want = { ...(form.autoLevel.value !== autonomy.level ? { level: form.autoLevel.value } : {}), ...(form.autoModels.value.trim() && form.autoModels.value.trim() !== modelList(autonomy) ? { models: form.autoModels.value } : {}) };
-        if (Object.keys(want).length) autonomy = await api('PUT', '/autonomy', want);
-      }
-      document.dispatchEvent(new CustomEvent('agentmgr:review-settings'));
-      if (!remote() && jira && (form.jiraSite.value.trim() !== (jira.site ?? '') || form.jiraEmail.value.trim() !== (jira.email ?? '') || form.jiraToken.value.trim())) {
-        const j = await api('PUT', '/jira', { site: form.jiraSite.value.trim(), email: form.jiraEmail.value.trim(), token: form.jiraToken.value.trim() || undefined });
-        toast(j.problem ? `Jira saved, but it doesn't work yet: ${j.problem}` : j.assigned !== null && j.assigned !== undefined ? `Jira works: ${j.assigned} open issue${j.assigned === 1 ? '' : 's'} assigned to you` : 'Jira saved', j.problem ? 10_000 : 4000);
-      }
-      if (!remote() && containers?.available) {
-        if (form.claudeToken.value.trim()) await api('PUT', '/isolation/token', { token: form.claudeToken.value.trim() });
-        if (form.containerDefault.checked !== (containers.default === 'container')) await api('PUT', '/isolation/default', { container: form.containerDefault.checked });
-      }
-      if (!remote() && sandbox) {
-        const kinds = [...dialog.querySelectorAll('[data-sandbox-kind]')].filter((b) => b.checked).map((b) => b.dataset.sandboxKind);
-        const net = form.sandboxNet.value.split(/[\s,]+/).filter(Boolean);
-        if (form.sandboxOn.checked !== sandbox.on || kinds.join() !== sandbox.for.join() || net.join() !== sandbox.net.join()) {
-          sandbox = await api('PUT', '/sandbox', { on: form.sandboxOn.checked, for: kinds, net });
-          if (sandbox.on && !sandbox.ready) toast(`The sandbox is on, but not set up: run ${sandbox.setup} in a terminal (checks say so until then)`, 8000);
-        }
-      }
-      // Only when it changed: installing touches launchd / systemd.
-      if (!remote() && service?.supported && form.startAtLogin.checked !== Boolean(service.installed)) {
-        const s = await api('PUT', '/service', { enabled: form.startAtLogin.checked });
-        toast(s.installed ? `Starts at login from now on${s.note ? `. ${s.note}` : ''}` : 'No longer starts at login', 6000);
-      }
-      dialog.close();
-      const idle = c.idleHours ? `; sessions idle ${c.idleHours} h close` : '';
-      toast(c.maxRunning ? `At most ${c.maxRunning} agents open; the ones idle longest close above that${idle}` : `No limit on open agents${idle}`);
-    } catch (err) {
-      $('#settings-error').textContent = err.message;
-      $('#settings-error').hidden = false;
+    if (!core) return;
+    const jobs = []; // { what, run }: run() saves one part and returns what to say, if anything
+    const job = (what, run) => jobs.push({ what, run });
+    const limits = { maxRunning: form.maxRunning.value.trim() || null, idleHours: form.idleHours.value.trim() || null };
+    if (String(limits.maxRunning ?? '') !== String(core.maxRunning ?? '') || String(limits.idleHours ?? '') !== String(core.idleHours ?? '')) {
+      job('open agents', async () => {
+        core = { ...core, ...(await api('PUT', '/cleanup', limits)) };
+        const idle = core.idleHours ? `; sessions idle ${core.idleHours} h close` : '';
+        return core.maxRunning ? `At most ${core.maxRunning} agents open; the ones idle longest close above that${idle}` : `No limit on open agents${idle}`;
+      });
     }
+    if (updates && !fieldsetOf('updateCheck').disabled) {
+      const want = { check: form.updateCheck.checked || form.updateAuto.checked, auto: form.updateAuto.checked };
+      if (want.check !== (updates.check !== false) || want.auto !== (updates.auto === true)) job('updates', async () => void (updates = await api('PUT', '/update', want).catch(() => want)));
+    }
+    if (features) {
+      const want = Object.fromEntries(FEATURE_KEYS.map((k) => [k, form[`feat_${k}`].checked]));
+      if (FEATURE_KEYS.some((k) => want[k] !== (features.features?.[k] !== false)) || form.me.value.trim() !== (features.me ?? '')) {
+        job('features', async () => {
+          const r = await api('PUT', '/features', { features: want, me: form.me.value });
+          features = { ...features, features: r.features, me: form.me.value.trim() };
+          document.dispatchEvent(new CustomEvent('agentmgr:features', { detail: r.features }));
+        });
+      }
+    }
+    if (rounds) {
+      const want = { enabled: form.roundsOn.checked, rounds: Number(form.roundsMax.value), critics: Number(form.roundsCritics.value), openPr: form.roundsPr.checked };
+      const changed = Object.fromEntries(Object.entries(want).filter(([k, v]) => v !== rounds[k]));
+      if (Object.keys(changed).length) job('review rounds', async () => void (rounds = await api('PUT', '/prereview', changed)));
+    }
+    if (judge && form.judgeOn.checked !== Boolean(judge.enabled)) job('the AI judge', async () => void (judge = await api('PUT', '/judge', { enabled: form.judgeOn.checked })));
+    if (ground && form.groundRules.value.trim() !== ground.text.trim()) {
+      job('ground rules', async () => {
+        const g = await api('PUT', '/ground-rules', { text: form.groundRules.value, tell: form.groundTell.checked });
+        ground = { ...ground, text: form.groundRules.value };
+        return `${g.rules.length} ground rule${g.rules.length === 1 ? '' : 's'}: agents get them when they start${g.told ? `, and ${g.told} running now ${g.told === 1 ? 'was' : 'were'} told` : ''}`;
+      });
+    }
+    if (autonomy) {
+      const want = { ...(form.autoLevel.value !== autonomy.level ? { level: form.autoLevel.value } : {}), ...(form.autoModels.value.trim() && form.autoModels.value.trim() !== modelList(autonomy) ? { models: form.autoModels.value } : {}) };
+      if (Object.keys(want).length) job('autonomy', async () => void (autonomy = await api('PUT', '/autonomy', want)));
+    }
+    if (!remote() && jira && (form.jiraSite.value.trim() !== (jira.site ?? '') || form.jiraEmail.value.trim() !== (jira.email ?? '') || form.jiraToken.value.trim())) {
+      job('Jira', async () => {
+        const j = await api('PUT', '/jira', { site: form.jiraSite.value.trim(), email: form.jiraEmail.value.trim(), token: form.jiraToken.value.trim() || undefined });
+        jira = { site: j.site, email: j.email, hasToken: j.hasToken };
+        form.jiraToken.value = '';
+        return j.problem ? `Jira saved, but it doesn't work yet: ${j.problem}` : j.assigned !== null && j.assigned !== undefined ? `Jira works: ${j.assigned} open issue${j.assigned === 1 ? '' : 's'} assigned to you` : 'Jira saved';
+      });
+    }
+    if (!remote() && containers?.available) {
+      if (form.claudeToken.value.trim()) job('the Claude token for containers', async () => void (await api('PUT', '/isolation/token', { token: form.claudeToken.value.trim() }), (form.claudeToken.value = '')));
+      if (form.containerDefault.checked !== (containers.default === 'container')) job('containers', async () => void (await api('PUT', '/isolation/default', { container: form.containerDefault.checked }), (containers = { ...containers, default: form.containerDefault.checked ? 'container' : 'host' })));
+    }
+    if (!remote() && sandbox) {
+      const kinds = [...dialog.querySelectorAll('[data-sandbox-kind]')].filter((b) => b.checked).map((b) => b.dataset.sandboxKind);
+      const net = form.sandboxNet.value.split(/[\s,]+/).filter(Boolean);
+      if (form.sandboxOn.checked !== sandbox.on || kinds.join() !== sandbox.for.join() || net.join() !== sandbox.net.join()) {
+        job('the sandbox', async () => {
+          sandbox = await api('PUT', '/sandbox', { on: form.sandboxOn.checked, for: kinds, net });
+          if (sandbox.on && !sandbox.ready) return `The sandbox is on, but not set up: run ${sandbox.setup} in a terminal (checks say so until then)`;
+        });
+      }
+    }
+    // Only when it changed: installing touches launchd / systemd.
+    if (!remote() && service?.supported && form.startAtLogin.checked !== Boolean(service.installed)) {
+      job('start at login', async () => {
+        const s = await api('PUT', '/service', { enabled: form.startAtLogin.checked });
+        service = { ...service, installed: s.installed };
+        return s.installed ? `Starts at login from now on${s.note ? `. ${s.note}` : ''}` : 'No longer starts at login';
+      });
+    }
+    if (!jobs.length) return dialog.close();
+
+    const save = $('#settings-save');
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    $('#settings-error').hidden = true;
+    const slow = setTimeout(() => {
+      $('#settings-loading').hidden = false;
+      $('#settings-loading').textContent = 'Still saving: AI Agent Manager is busy. Your changes are on their way; keep this window open.';
+    }, 3000);
+    const results = await Promise.allSettled(jobs.map((j) => j.run()));
+    clearTimeout(slow);
+    $('#settings-loading').hidden = true;
+    save.disabled = false;
+    save.textContent = 'Save';
+    document.dispatchEvent(new CustomEvent('agentmgr:review-settings'));
+    const said = results.filter((r) => r.status === 'fulfilled' && r.value).map((r) => r.value);
+    const failed = results.map((r, i) => (r.status === 'rejected' ? `${jobs[i].what}: ${r.reason?.message ?? r.reason}` : null)).filter(Boolean);
+    if (said.length) toast(said.join('. '), 6000);
+    if (!failed.length) return dialog.close();
+    $('#settings-error').textContent = `Not saved: ${failed.join('; ')}. The rest is saved; press Save to try these again.`;
+    $('#settings-error').hidden = false;
   });
 
   // ------------------------------------------------------------ Theme
