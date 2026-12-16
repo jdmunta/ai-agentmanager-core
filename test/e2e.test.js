@@ -7076,17 +7076,17 @@ test('repo memory: agents learn into it, the next agent in the repo starts with 
 
   const edited = (await call('PUT', `/agents/${a.id}/memory`, { text: '- Use pnpm, not npm\n' })).body;
   assert.equal(edited.entries, 1);
-  assert.equal((await call('PUT', `/agents/${a.id}/memory`, { text: 'x'.repeat(20_000) })).status, 413);
+  assert.equal((await call('PUT', `/agents/${a.id}/memory`, { text: 'x'.repeat(40_000) })).status, 413);
   const general = (await call('GET', '/agents')).body.find((x) => x.kind === 'general');
   if (general) assert.equal((await call('GET', `/agents/${general.id}/memory`)).status, 400);
 
   // Full: a new learning is never refused. The oldest move to the archive, and a tidy follows by itself.
-  const old = Array.from({ length: 200 }, (_, i) => `- Learning number ${i} about the build${i % 3 === 0 ? ' #stale' : ''} (someone, 2026-01-0${(i % 9) + 1})`).join('\n');
+  const old = Array.from({ length: 450 }, (_, i) => `- Learning number ${i} about the build${i % 3 === 0 ? ' #stale' : ''} (someone, 2026-01-0${(i % 9) + 1})`).join('\n');
   assert.equal((await call('PUT', `/agents/${a.id}/memory`, { text: `# What agents learned here\n\n${old}\n` })).status, 200);
   m = (await call('GET', `/agents/${a.id}/memory`)).body;
-  assert.ok(m.bytes > m.max * 0.6 && m.max === 16_000, `${m.bytes} of ${m.max}`);
+  assert.ok(m.bytes > m.max * 0.6 && m.max === 32_000, `${m.bytes} of ${m.max}`);
   let filled = null;
-  for (let i = 0; i < 80 && !filled?.archived; i++) filled = (await call('POST', `/agents/${a.id}/learn`, { text: `Another fact ${i} that fills the memory up to the brim` }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).body;
+  for (let i = 0; i < 200 && !filled?.archived; i++) filled = (await call('POST', `/agents/${a.id}/learn`, { text: `Another fact ${i} that fills the memory up to the brim` }, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).body;
   assert.equal(filled.added, true, 'added, not refused');
   assert.ok(filled.archived > 0 && filled.bytes <= filled.max * 0.75 + 200, `${filled.archived} archived, ${filled.bytes} bytes now`);
   assert.doesNotMatch(filled.text, /Learning number 0 about/, 'the oldest went first');

@@ -3,7 +3,7 @@
 // again. One Markdown file per repo under ~/.agentmanager/memory, read by every agent in that
 // repo, added to with `agentmgr learn "<one line>"`, and editable by people in the UI.
 //
-// It is capped (config "memoryMaxKb", default 16) because every agent in the repo reads all of it
+// It is capped (config "memoryMaxKb", default 32) because every agent in the repo reads all of it
 // when it starts. When a learning doesn't fit, nothing is refused: the oldest learnings move to an
 // archive file next to it (<repo>.archive.md) until it is down to three quarters of the cap, and
 // a tidy runs in the background: an AI pass that merges duplicates and drops what is out of date,
@@ -25,8 +25,8 @@ export const memoryText = (key) => {
 };
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'agentmgr.js');
-export const MAX_BYTES = 16_000;
-/** The cap from config.json "memoryMaxKb" (4 to 128 KB), else 16 KB. */
+export const MAX_BYTES = 32_000; // about 8,000 tokens in every agent's first prompt
+/** The cap from config.json "memoryMaxKb" (4 to 128 KB), else 32 KB. */
 export const maxBytes = (config = {}) => {
   const kb = Number(config.memoryMaxKb);
   return Number.isFinite(kb) && kb > 0 ? Math.round(Math.min(128, Math.max(4, kb)) * 1000) : MAX_BYTES;
