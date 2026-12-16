@@ -14178,3 +14178,10 @@ test("aikido: the agent's own Aikido MCP server is found where Claude Code would
   assert.match(sessionScanMessage('agentmgr', { name: 'aikido', source: "Claude Code's user settings" }), /You have Aikido's MCP server \(aikido, from Claude Code's user settings\): call its aikido_scan_paths tool/);
   assert.match(sessionScanMessage('agentmgr', null), /Run `agentmgr aikido`: it scans your changed files/);
 });
+
+test('the page has no id twice: a handler looked up by id must find the element it is meant for', () => {
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const ids = [...html.matchAll(/\sid="([^"$]+)"/g)].map((m) => m[1]);
+  const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+  assert.deepEqual(twice, [], `ids used more than once in index.html: ${twice.join(', ')}`);
+});

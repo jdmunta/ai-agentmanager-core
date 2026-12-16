@@ -249,7 +249,7 @@ export function initSideChat({ api, $, esc, md, toast }) {
     draw(await api('DELETE', `/agents/${agentId}/side`));
     offer(null);
   };
-  $('#side-close').onclick = () => dialog.close();
+  $('#side-chat-close').onclick = () => dialog.close(); // not #side-close: that is the split pane's ✕
   dialog.addEventListener('close', () => {
     agentId = null;
     clearTimeout(poll);
