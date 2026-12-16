@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.131.0 (2026-12-15)
+
+- **Settings opens at once, even when AI Agent Manager is busy.** Each part of Settings fills in as soon as its values arrive, instead of the whole window waiting for the slowest one. A line says what is still loading. A part can be changed only once it shows what is set now, so nothing from before is shown or overwritten.
+- **Saving settings is reliable.** Save sends only what you changed, all at once, and shows that it's saving. If one part fails, the window stays open with the reason, everything else is saved, and Save tries the failed part again.
+- **Fix:** reopening Settings quickly could leave it stuck, with parts never filling in and Save greyed out. The company section could also briefly show an old form that was replaced while you typed.
+- **Finding out why it's slow.** `daemon.log` now notes each time the daemon was blocked for a second or more, and what it was last asked to do. When it's slow, `agentmgr doctor --profile` lists these stalls and records a few seconds of where the daemon spends its time, with the functions that take the most. The profile is saved in `~/.agentmanager/profiles/`.
+
 ## 1.130.0 (2026-12-13)
 
 - **SSO through hub plugins.** A hub plugin can now add its own browser sign-in, such as single sign-on with your company's identity provider. Its login and callback pages are reached before anyone is signed in, the hub's login page shows its button, and it starts the hub's normal session with the person's email, name and roles. See `api.signIn` in [docs/plugins.md](docs/plugins.md).
