@@ -1443,7 +1443,18 @@ agentmgr playbook ls
 
 Agents in the same repository share what they learn. When an agent finds out something non-obvious that would save the next one time (how to build or run the tests, a gotcha, where something lives, a convention that isn't written down), it records one line with `agentmgr learn "…"`, which it may run without asking. Every agent that starts in that repo afterwards gets the list with its instructions. Each line says which agent added it and when, and the same thing isn't added twice.
 
-**Repo memory → View and edit** on an agent's Workspace card shows the file to tidy (keep it short and true; it is capped at 16 KB), and `agentmgr memory <agent>` prints it. The files live in `~/.agentmanager/memory/`, one per repository. Turn it off with `"memory": false` in config.json.
+**Repo memory → View and edit** on an agent's Workspace card shows the file and how full it is. `agentmgr memory <agent>` prints it. The files live in `~/.agentmanager/memory/`, one per repository.
+
+**Size.** Every agent in the repo reads the whole memory when it starts, so it's capped at 16 KB. Set `"memoryMaxKb"` in config.json to change the cap (4 to 128 KB). A bigger memory makes each agent's first prompt longer.
+- **When it's full**, a new learning is still added:
+  - The oldest learnings move to an archive next to the memory file (`<repo>.archive.md`) until the memory is down to three quarters of the cap.
+  - A tidy then runs in the background, at most once every ten minutes per repo. Turn this off with `"memoryTidy": false`.
+- **Tidy** in the memory window (or `agentmgr memory <agent> --tidy`) shortens it with an AI pass: it merges duplicates and drops what's out of date or about a single task.
+  - The result has to come out shorter, or the memory is left as it was.
+  - Learnings added during the pass are kept.
+  - Every line it drops is kept in the archive, so you can copy any back.
+
+Turn the memory off with `"memory": false` in config.json.
 
 ## Decision inbox
 

@@ -3309,11 +3309,14 @@ export async function main(argv) {
     .description("Show the shared memory of an agent's repo (what agents learned there)")
     .argument('<agent>')
     .option('--clear', 'empty it')
+    .option('--tidy', 'shorten it with an AI pass: duplicates merged, what is out of date dropped (removed lines go to the archive)')
     .action(async (ref, o) => {
       await daemon();
       const a = await resolveAgent(ref);
-      const r = o.clear ? await api('PUT', `/agents/${a.id}/memory`, { text: '' }) : await api('GET', `/agents/${a.id}/memory`);
-      console.log(dim(`${r.file} · ${r.entries} learnings · ${r.bytes} of ${r.max} bytes`));
+      if (o.tidy) console.log(dim('Tidying (an AI pass, up to a minute or two)…'));
+      const r = o.clear ? await api('PUT', `/agents/${a.id}/memory`, { text: '' }) : o.tidy ? await api('POST', `/agents/${a.id}/memory/tidy`) : await api('GET', `/agents/${a.id}/memory`);
+      if (o.tidy) console.log(`Tidied: ${r.before} learnings → ${r.after}; what was dropped is kept in ${r.archiveFile}`);
+      console.log(dim(`${r.file} · ${r.entries} learnings · ${r.bytes} of ${r.max} bytes${r.archived ? ` · ${r.archived} in the archive` : ''}`));
       if (r.text) console.log(r.text.trimEnd());
     });
 

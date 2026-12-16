@@ -2033,6 +2033,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.get('/agents/:id/memory', wrap((req) => memory.read(req.params.id)));
   api.put('/agents/:id/memory', wrap((req) => memory.write(req.params.id, req.body?.text)));
+  api.post('/agents/:id/memory/tidy', wrap((req) => (personOnly(req, 'Tidying the repo memory'), memory.tidy(req.params.id))));
   api.post('/agents/:id/learn', wrap((req) => memory.learn(req.params.id, req.body?.text, { by: req.headers['x-agentmgr-agent'] ? undefined : 'you' })));
   // The agent builder (agentkit agents built from a task, each developed in an agent session
   // working in its folder): build, change, test, run, package, download. Agents started here
