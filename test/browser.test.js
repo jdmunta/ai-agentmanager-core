@@ -3129,11 +3129,11 @@ test('Repo memory: how full it is, Tidy merges and drops what is out of date, wh
   await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
   await until(`document.querySelector('[data-act="memory"]')`, 'Repo memory on the agent');
   await js(`document.querySelector('[data-act="memory"]').click()`);
-  await until(`document.querySelector('#memory-dialog').open && /3 learnings · 0\\.\\d of 32 KB/.test(document.querySelector('#memory-meta').textContent)`, 'the memory and how full it is');
+  await until(`document.querySelector('#memory-dialog').open && /3 learnings · 0\\.\\d of 16 KB/.test(document.querySelector('#memory-meta').textContent)`, 'the memory and how full it is');
   await js(`document.querySelector('#memory-tidy').click()`);
   await until(`[...document.querySelectorAll('.toast')].some((t) => /Tidied: 3 learnings → 1; what was dropped is kept in the archive/.test(t.textContent))`, 'tidied', 15_000);
   assert.equal(await js(`document.querySelector('#memory-form').text.value`), '# What agents learned here\n\n- Use pnpm, not npm (you, 2026-12-01)\n');
-  assert.match(await js(`document.querySelector('#memory-meta').textContent`), /^1 learning · 0\.\d of 32 KB · 1 older in the archive \(.+\.archive\.md\)$/);
+  assert.match(await js(`document.querySelector('#memory-meta').textContent`), /^1 learning · 0\.\d of 16 KB · 1 older in the archive \(.+\.archive\.md\)$/);
   assert.equal(await js(`document.querySelector('#memory-tidy').textContent`), 'Tidy');
   await js(`document.querySelector('#memory-close').click()`);
   await api('PUT', `/agents/${a.id}/memory`, { text: '' });

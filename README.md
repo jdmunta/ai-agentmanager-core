@@ -1445,7 +1445,7 @@ Agents in the same repository share what they learn. When an agent finds out som
 
 **Repo memory → View and edit** on an agent's Workspace card shows the file and how full it is. `agentmgr memory <agent>` prints it. The files live in `~/.agentmanager/memory/`, one per repository.
 
-**Size.** Every agent in the repo reads the whole memory when it starts, so it's capped at 32 KB, about 8,000 tokens. Set `"memoryMaxKb"` in config.json to change the cap (4 to 128 KB). A bigger memory makes each agent's first prompt longer: 64 KB is about 16,000 tokens.
+**Size.** Every agent in the repo reads the whole memory when it starts, so it's capped at 16 KB. Set `"memoryMaxKb"` in config.json to change the cap (4 to 128 KB). A bigger memory makes each agent's first prompt longer.
 - **When it's full**, a new learning is still added:
   - The oldest learnings move to an archive next to the memory file (`<repo>.archive.md`) until the memory is down to three quarters of the cap.
   - A tidy then runs in the background, at most once every ten minutes per repo. Turn this off with `"memoryTidy": false`.
