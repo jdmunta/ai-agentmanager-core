@@ -43,6 +43,8 @@ export function initSideChat({ api, $, esc, md, toast }) {
                 ? `<div class="side-turn sent"><div class="side-who">Sent to ${esc(t.name)}</div><div>${esc(x.text)}</div></div>`
                 : x.role === 'aikido'
                   ? aikidoTurn(x)
+                : x.role === 'models'
+                  ? modelsTurn(x)
                 : x.role === 'settled'
                   ? `<div class="side-turn sent"><div class="side-who">Settled</div><div>${esc(x.text)}</div></div>`
                 : `<div class="side-turn buddy"><div class="side-who">${x.design ? 'Design partner' : 'Buddy'}</div><div class="md">${md(x.text)}</div>${x.handoff ? '<div class="hint">This could change what the agent does: a message for it is ready below.</div>' : ''}</div>`,
@@ -67,17 +69,24 @@ export function initSideChat({ api, $, esc, md, toast }) {
       .join('');
     return `<div class="side-turn aikido ${esc(x.status)}">${head}<div>${esc(x.text ?? '')}</div>${links ? `<div>${links}</div>` : ''}${list ? `<ul class="side-findings">${list}</ul>` : ''}${x.handoff ? '<div class="hint">A message with these findings is ready below, to send to the agent.</div>' : ''}</div>`;
   };
+  // A models scan: the models and their prices, and the suggestions, as a report; tasks from it.
+  const modelsTurn = (x) => {
+    const head = '<div class="side-who">Models scan</div>';
+    if (x.status === 'running') return `<div class="side-turn models">${head}<div>Reading the code, then checking prices on the providers' pages… (a few minutes)</div></div>`;
+    const changes = (x.advice ?? []).filter((a) => a.verdict !== 'keep').length;
+    return `<div class="side-turn models ${esc(x.status)}">${head}<div>${esc(x.text ?? '')}</div>${x.report ? `<details class="side-report" open><summary>Report</summary><div class="md">${md(x.report)}</div><button type="button" class="small ghost" data-models-copy="${esc(x.id)}">Copy report</button></details>` : ''}${changes ? `<div class="side-row"><button type="button" class="small" data-models-tasks="${esc(x.id)}" title="One backlog task for each suggestion; each checks the cheaper option on real inputs before switching">Turn into backlog tasks</button></div><div class="hint">Or send the suggestions to the agent: the message is ready below.</div>` : ''}</div>`;
+  };
   // While a scan runs in the background, the thread is read again every few seconds.
   let poll = null;
   const watch = (t) => {
     clearTimeout(poll);
-    if (!t.turns.some((x) => x.role === 'aikido' && x.status === 'running')) return;
+    if (!t.turns.some((x) => (x.role === 'aikido' || x.role === 'models') && x.status === 'running')) return;
     const id = t.agent;
     poll = setTimeout(async () => {
       if (id !== agentId || !dialog.open) return;
       const next = await api('GET', `/agents/${id}/side`).catch(() => null);
       if (!next || id !== agentId) return;
-      const was = t.turns.find((x) => x.role === 'aikido' && x.status === 'running');
+      const was = t.turns.find((x) => (x.role === 'aikido' || x.role === 'models') && x.status === 'running');
       draw(next);
       const now = next.turns.find((x) => x.id === was?.id);
       if (now && now.status !== 'running' && now.handoff) offer(now.handoff);
@@ -125,7 +134,33 @@ export function initSideChat({ api, $, esc, md, toast }) {
     if (e.target.closest('#side-build')) buildIt();
     const scan = e.target.closest('[data-aikido]');
     if (scan) aikido(scan.dataset.aikido);
+    const tasks = e.target.closest('[data-models-tasks]');
+    if (tasks) modelsTasks(tasks);
+    const copy = e.target.closest('[data-models-copy]');
+    if (copy) {
+      const turn = thread?.turns.find((x) => x.id === copy.dataset.modelsCopy);
+      navigator.clipboard?.writeText(turn?.report ?? '').then(() => toast('Report copied as Markdown', 3000), () => toast('Could not copy', 4000));
+    }
   });
+  $('#side-models').onclick = async () => {
+    try {
+      draw(await api('POST', `/agents/${agentId}/models-scan`, {}));
+      toast("Scanning the models this repository uses; prices are checked on the providers' pages", 5000);
+    } catch (err) {
+      toast(err.message, 7000);
+    }
+  };
+  async function modelsTasks(b) {
+    b.disabled = true;
+    try {
+      const r = await api('POST', `/agents/${agentId}/models-scan/tasks`, { turn: b.dataset.modelsTasks });
+      draw(r);
+      toast(`${r.added} task${r.added === 1 ? '' : 's'} added to the backlog`, 5000);
+    } catch (err) {
+      toast(err.message, 7000);
+      b.disabled = false;
+    }
+  }
   // Opening the menu says which Aikido server the scan uses: the agent's own, if it has one.
   dialog.querySelector('.side-aikido').addEventListener('toggle', async (e) => {
     if (!e.target.open || !agentId) return;

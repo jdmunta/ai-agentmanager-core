@@ -3271,3 +3271,36 @@ test('Ask on the side closes on a phone: a tap on Close, and a click, with the q
   }
   assert.deepEqual(errors, [], 'no errors on the page');
 });
+
+test('Models scan in the side panel: the models and their prices as a report, the suggestions sent or turned into tasks', { skip }, async () => {
+  const dir = path.join(home, 'models-ui');
+  fs.mkdirSync(path.join(dir, 'app'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'app', 'classify.py'), 'from openai import OpenAI\nclient = OpenAI()\ndef label(t):\n    return client.chat.completions.create(model="gpt-4o", messages=[])\n');
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  g('add', '.');
+  g('commit', '-q', '-m', 'init');
+  const [a] = await api('POST', '/agents', { intents: ['Cut AI costs'], dir, start: false });
+  await js(`document.querySelector('[data-tab="agents"]')?.click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('#detail-body [data-act="side"]')`, 'Ask on the side');
+  await js(`document.querySelector('#detail-body [data-act="side"]').click()`);
+  const dlg = `document.querySelector('#side-dialog')`;
+  await until(`${dlg}.open`, 'the panel');
+  await js(`document.querySelector('#side-models').click()`);
+  await until(`${dlg}.querySelector('.side-turn.models .side-report') && !document.querySelector('#side-handoff').hidden`, 'the report, and the suggestions to send', 20_000);
+  assert.match(await js(`${dlg}.querySelector('.side-turn.models').textContent.replace(/\\s+/g, ' ')`), /1 model found; 1 suggestion to cut costs\./);
+  assert.ok(await js(`[...${dlg}.querySelectorAll('.side-report table td')].some((td) => td.textContent === 'gpt-4o')`), 'the models table');
+  assert.match(await js(`${dlg}.querySelector('.side-report').textContent`), /Switch gpt-4o → gpt-4o-mini \(about 94% less\)/);
+  assert.match(await js(`document.querySelector('#side-form').handoff.value`), /^A models scan of this repository suggests/);
+  await js(`${dlg}.querySelector('[data-models-tasks]').click()`);
+  await until(`[...${dlg}.querySelectorAll('.side-turn.sent')].some((t) => /1 task added to the backlog from the models scan/.test(t.textContent))`, 'turned into a task');
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().right <= 390 + 1 && document.querySelector('#side-thread').scrollWidth <= document.querySelector('#side-thread').clientWidth + 1`), 'fits a phone (the table scrolls in its own box)');
+  await width(1600);
+  await js(`document.querySelector('#side-chat-close').click()`);
+  await until(`!${dlg}.open`, 'closed');
+  for (const i of (await api('GET', '/backlog')).items.filter((x) => /gpt-4o-mini/.test(x.title ?? x.intent ?? ''))) await api('DELETE', `/backlog/${i.id}`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});

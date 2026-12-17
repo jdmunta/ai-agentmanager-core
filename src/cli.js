@@ -3291,6 +3291,29 @@ export async function main(argv) {
     });
 
   program
+    .command('models-scan')
+    .description("List the AI models (LLMs and embedding models) an agent's repository uses, with their prices from the providers' pages, and suggest what would cost less")
+    .argument('[agent]', 'which agent (default: the agent this runs in)')
+    .option('--list', 'only list the models and where they are used (no price lookup, no suggestions, no model call)')
+    .option('--tasks', 'after the scan, add a backlog task for each suggestion')
+    .option('--json', 'print the result as JSON')
+    .action(async (ref, o) => {
+      await daemon();
+      ref ??= process.env.AGENTMGR_AGENT_ID;
+      if (!ref) throw new Error('Say which agent');
+      const a = await resolveAgent(ref);
+      if (!o.json) console.log(dim(o.list ? 'Reading the code…' : "Reading the code, then checking prices on the providers' pages (a few minutes)…"));
+      const r = await api('POST', `/agents/${a.id}/models-scan`, { wait: true, advise: !o.list });
+      if (o.json) return console.log(JSON.stringify({ models: r.models, sdks: r.sdks, envModels: r.envModels, advice: r.advice, alternatives: r.alternatives, pricesCheckedAt: r.pricesCheckedAt, notes: r.notes }, null, 2));
+      console.log(r.markdown ?? r.note ?? '');
+      if (o.tasks && (r.advice ?? []).some((x) => x.verdict !== 'keep')) {
+        const t = await api('POST', `/agents/${a.id}/models-scan/tasks`, {});
+        console.log(`\n${green('✓')} ${t.added} task${t.added === 1 ? '' : 's'} added to the backlog`);
+      }
+      if (r.status === 'failed') process.exitCode = 1;
+    });
+
+  program
     .command('aikido')
     .description("An Aikido security scan (SAST, secrets, IaC) of the files an agent changed. Without options it runs now and prints the findings; agents run it on their own work")
     .argument('[agent]', 'which agent (default: the agent this runs in)')

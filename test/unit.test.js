@@ -14185,3 +14185,40 @@ test('the page has no id twice: a handler looked up by id must find the element 
   const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
   assert.deepEqual(twice, [], `ids used more than once in index.html: ${twice.join(', ')}`);
 });
+
+test('models scan: model names recognized in string values (not lookalikes), their kind, prices kept a week, savings from prices', async () => {
+  const { modelOf, kindOf } = await import('../src/modelscan.js');
+  const { PriceBook, baseName, blended, CLAUDE_PRICES } = await import('../src/modeladvice.js');
+  const pick = (v) => modelOf(v) && [modelOf(v).provider, modelOf(v).kind];
+  assert.deepEqual(pick('gpt-4o-mini'), ['openai', 'chat']);
+  assert.deepEqual(pick('text-embedding-3-small'), ['openai', 'embedding']);
+  assert.deepEqual(pick('us.anthropic.claude-sonnet-4-6-v1:0'), ['anthropic', 'chat']);
+  assert.deepEqual(pick('claude-3-5-haiku-20241022'), ['anthropic', 'chat']);
+  assert.deepEqual(pick('gemini-2.5-flash'), ['google', 'chat']);
+  assert.deepEqual(pick('amazon.titan-embed-text-v2:0'), ['bedrock', 'embedding']);
+  assert.deepEqual(pick('embed-english-v3.0'), ['cohere', 'embedding']);
+  assert.deepEqual(pick('rerank-english-v3.0'), ['cohere', 'rerank']);
+  assert.deepEqual(pick('BAAI/bge-small-en-v1.5'), ['huggingface', 'embedding']);
+  assert.deepEqual(pick('llama3.1:8b'), ['open', 'chat']);
+  assert.deepEqual(pick('whisper-1'), ['openai', 'audio']);
+  for (const no of ['command', 'hello', 'gpt', 'claude', 'o1x', 'a gpt-4o model', 'https://api.openai.com/v1', 'mistral']) assert.equal(modelOf(no), null, no);
+  assert.deepEqual(['text-embedding-004', 'rerank-v3.5', 'tts-1', 'dall-e-3', 'gpt-4.1'].map(kindOf), ['embedding', 'rerank', 'audio', 'image', 'chat']);
+  assert.equal(baseName('us.anthropic.claude-opus-4-8-v1:0'), 'claude-opus-4-8');
+  assert.equal(baseName('claude-3-5-sonnet-20241022'), 'claude-3-5-sonnet');
+  // Chat: 3 input tokens per output token; embeddings: input only.
+  assert.equal(blended({ input: 3, output: 15 }, 'chat'), 6);
+  assert.equal(blended({ input: 0.13, output: null }, 'embedding'), 0.13);
+  assert.equal(blended(null, 'chat'), null);
+  // Claude's list prices to start with; a price looked up is used, and looked up again after a week.
+  let t = Date.parse('2026-12-16T00:00:00Z');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'prices-'));
+  const book = new PriceBook({ home, now: () => t });
+  assert.deepEqual([book.get('claude-haiku-5-5').input, book.get('claude-haiku-5-5').fresh], [CLAUDE_PRICES['claude-haiku-5-5'][0], false]);
+  assert.equal(book.get('gpt-4o'), null);
+  assert.equal(book.needsLookup('gpt-4o'), true);
+  book.put([{ model: 'gpt-4o', provider: 'openai', input: 2.5, output: 10, url: 'u' }, { model: 'bad', input: 'x' }]);
+  assert.deepEqual([book.get('gpt-4o').input, book.needsLookup('gpt-4o'), book.get('bad')], [2.5, false, null]);
+  assert.equal(new PriceBook({ home, now: () => t }).get('gpt-4o').output, 10, 'kept on disk');
+  t += 8 * 86400_000;
+  assert.equal(book.needsLookup('gpt-4o'), true, 'a week later it is checked again');
+});

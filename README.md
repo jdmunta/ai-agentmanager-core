@@ -566,6 +566,31 @@ How it runs:
   In the agent's session, the agent is then told to use its own Aikido tools. A remote (URL) Aikido server can't be started here, so a background scan uses Aikido's own server instead and says so. Opening the **Aikido scan** menu shows which server the scan will use.
 - `"aikido": { "command": [...] }` in config.json runs a different command for the server when the agent has none of its own.
 
+### Models scan: what the repo's AI costs, and what would cost less
+
+**Models scan** in the side panel (or `agentmgr models-scan <agent>`) lists the AI models the agent's repository uses, with their prices, and suggests what would cost less for the same job.
+
+1. **The models and where they're used**, read straight from the code with no model call:
+   - **What it finds:** chat models, embedding models, rerankers, speech and image models, from OpenAI, Anthropic, Google, Amazon Bedrock, Cohere, Mistral and Voyage, plus open models (Ollama, Llama, Qwen, DeepSeek...) and Hugging Face embedding models.
+   - **Where it looks:** every string and setting in the tracked files and in new files not ignored. It skips dependencies, builds and lockfiles, and lists uses in tests last.
+   - **What else it lists:** the AI SDKs and frameworks imported (openai, the Anthropic SDK, LangChain, LlamaIndex, LiteLLM, Bedrock...), and the settings a model is read from at run time.
+2. **Prices from the providers' own pricing pages.** One call with web search looks up the price of each model found, and up to three cheaper models of the same kind from each provider.
+   - Each price keeps its source link and the day it was checked, and is reused for a week. They're kept in `~/.agentmanager/model-prices.json`.
+   - Anthropic's list prices are the starting point for Claude models.
+   - A model whose price can't be found shows as "price unknown", never a guess.
+3. **Suggestions, place by place.** One read-only pass over the repository works out what each call does and how often it runs, then gives one of three verdicts:
+   - **keep**, with why;
+   - **switch** to a cheaper model from the price list;
+   - **optimize** the call: the Batch API for work that can wait, prompt caching for a long repeated prompt, a lower token cap, fewer calls.
+
+   Each suggestion comes with its risk and how to check it first. Savings are worked out from the looked-up prices, counting 3 input tokens per output token for chat, and only for models the scan found in the repository. Switching an embedding model is flagged as needing everything stored to be re-embedded.
+4. **What you can do with the result:**
+   - **Copy report** gives it as Markdown.
+   - **Send to agent** hands the suggestions to the agent, which checks each cheaper option on real inputs before changing anything.
+   - **Turn into backlog tasks** (`--tasks`) adds one task per suggestion.
+
+`agentmgr models-scan <agent> --list` only lists the models, with no price lookup and no model calls. `--json` prints the result for scripts. A scan takes a few minutes and makes two model calls on your plan: the price lookup and the suggestions. Only a person can start one.
+
 ## Design discussion
 
 Work out the design with an AI design partner before any code is written. Tick **Discuss the design first** in New agent, or open **Ask on the side → Design discussion** on any agent. From the command line: `agentmgr side <agent> --design "…"` (create the agent with `agentmgr add --no-start` first).

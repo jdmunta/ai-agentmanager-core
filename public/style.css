@@ -2953,3 +2953,9 @@ body.held .toast { bottom: 76px; }
 .sev { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); }
 .sev-critical, .sev-high { color: var(--red); border-color: var(--red); }
 .sev-medium { color: var(--yellow); border-color: var(--yellow); }
+
+.side-report { margin-top: 6px; }
+.side-report > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.side-report .md { overflow-x: auto; }
+.side-report table { border-collapse: collapse; font-size: 12px; }
+.side-report th, .side-report td { border: 1px solid var(--border); padding: 3px 6px; text-align: left; vertical-align: top; }

@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findingsMessage, sessionScanMessage } from './aikido.js';
+import { suggestionsMessage } from './modeladvice.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const MAX_TURNS = 40;
@@ -130,8 +131,8 @@ export class SideChat {
    * @param ask       (prompt, agent) -> reply text: the buddy's call (read-only in the agent's folder)
    * @param parse     reply text -> object (parseJsonReply)
    */
-  constructor({ manager, ask, parse, designFile = null, scan = null, bin = 'agentmgr', aikidoServer = () => null }) {
-    Object.assign(this, { manager, ask, parse, designFile, scan, bin, aikidoServer });
+  constructor({ manager, ask, parse, designFile = null, scan = null, bin = 'agentmgr', aikidoServer = () => null, models = null, addTasks = null }) {
+    Object.assign(this, { manager, ask, parse, designFile, scan, bin, aikidoServer, models, addTasks });
   }
 
   get threads() {
@@ -310,6 +311,67 @@ export class SideChat {
     if (mode === 'wait') return { ...(await run), thread: this.thread(agent.id) };
     run.catch(() => {});
     return this.thread(agent.id);
+  }
+
+  /**
+   * Models scan of the agent's repository (modelscan.js, modeladvice.js): the models used and
+   * where, their prices from the providers' pages, and what would cost less. Runs in the
+   * background; `wait` returns the result (the CLI). `advise: false` only lists the models.
+   */
+  async modelsScan(ref, { wait = false, advise = true } = {}) {
+    const agent = this.manager.mustGet(ref);
+    if (!this.models) throw err(400, 'Models scans are not available here');
+    if (!agent.workdir) throw err(409, 'The agent has no folder to scan yet');
+    this.modelScanning ??= new Set();
+    if (this.modelScanning.has(agent.id)) throw err(409, 'A models scan of this agent is already running');
+    const id = `models-${Date.now().toString(36)}`;
+    this.add(agent.id, { role: 'models', id, status: 'running' });
+    this.modelScanning.add(agent.id);
+    const run = (async () => {
+      let r;
+      try {
+        r = await this.models(agent, { advise });
+      } catch (e) {
+        r = { status: 'failed', note: e.message, models: [], advice: [] };
+      } finally {
+        this.modelScanning.delete(agent.id);
+      }
+      const turn = this.threads[agent.id]?.turns.find((x) => x.id === id);
+      if (turn) {
+        const changes = (r.advice ?? []).filter((a) => a.verdict !== 'keep');
+        const n = r.models?.length ?? 0;
+        Object.assign(turn, {
+          status: r.status,
+          finishedAt: new Date().toISOString(),
+          text: r.status === 'failed' ? `The models scan failed: ${r.note}` : `${n} model${n === 1 ? '' : 's'} found${changes.length ? `; ${changes.length} suggestion${changes.length === 1 ? '' : 's'} to cut costs` : ''}.${(r.notes ?? []).length ? ` ${r.notes.join(' ')}` : ''}`,
+          report: r.markdown ?? null,
+          advice: r.advice ?? [],
+          models: (r.models ?? []).map((m) => ({ model: m.model, kind: m.kind, provider: m.provider, uses: m.uses, price: m.price ? { input: m.price.input, output: m.price.output, url: m.price.url } : null })),
+          ...(changes.length ? { handoff: suggestionsMessage(r) } : {}),
+        });
+        this.manager.store.save();
+      }
+      return r;
+    })();
+    if (wait) return { ...(await run), thread: this.thread(agent.id) };
+    run.catch(() => {});
+    return this.thread(agent.id);
+  }
+
+  /** Suggestions of a models scan as backlog tasks for the agent's project: one each, checked before switching. */
+  modelsTasks(ref, { turn, ids } = {}) {
+    const agent = this.manager.mustGet(ref);
+    const t = (this.threads[agent.id]?.turns ?? []).find((x) => x.role === 'models' && (turn ? x.id === turn : x.status === 'done') && x.advice);
+    if (!t) throw err(404, 'No models scan with suggestions');
+    const picked = t.advice.filter((a) => a.verdict !== 'keep' && (!ids?.length || ids.includes(a.id)));
+    if (!picked.length) throw err(400, 'No suggestions to turn into tasks');
+    if (!this.addTasks) throw err(400, 'The backlog is not available here');
+    const items = this.addTasks(
+      agent,
+      picked.map((a) => suggestionsMessage({ advice: [a] }).replace(/^A models scan of this repository suggests these changes to cut AI costs:\n/, '')),
+    );
+    this.add(agent.id, { role: 'sent', text: `${items.length} task${items.length === 1 ? '' : 's'} added to the backlog from the models scan.` });
+    return { ...this.thread(agent.id), added: items.length };
   }
 
   clear(ref) {
