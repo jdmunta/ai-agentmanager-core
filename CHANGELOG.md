@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.135.0 (2026-12-16)
+
+- **Models scan: what your repo's AI costs, and what would cost less.** **Models scan** in an agent's side panel, or `agentmgr models-scan <agent>`, looks at the AI models the agent's repository uses.
+  - **The models and where they're used:** LLMs, embedding models, rerankers, speech and image models, from OpenAI, Anthropic, Google, Bedrock, Cohere, Mistral, Voyage, open models and Hugging Face, each with file and line. It also lists the AI SDKs imported and the settings a model is read from.
+  - **Their prices,** checked on the providers' own pricing pages, along with cheaper models of the same kind. Each price shows its source and date, and is reused for a week. A price it can't find shows as unknown, never a guess.
+  - **Suggestions, call by call:** keep, switch to a cheaper model, or call it more cheaply (Batch API, prompt caching, a lower token cap). Each comes with the saving, the risk, and how to check before switching.
+  - **What to do with them:** **Copy report**, **Send to agent**, or **Turn into backlog tasks**. `--list` finds the models without any price lookup or model call.
+
 ## 1.134.1 (2026-12-16)
 
 - **Fix: Close in Ask on the side now closes the panel.** It did nothing before, on phones and computers alike, because it shared its id with the split pane's close button. A test now checks that the page doesn't use any id twice.
