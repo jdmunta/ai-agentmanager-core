@@ -4559,6 +4559,62 @@ test('aikido: a scan of the changed files in the background (findings, a message
   await call('POST', `/agents/${b.id}/stop`);
 });
 
+test('models scan: the models a repo uses and where, priced on the providers\' pages, with suggestions, sent to the agent or turned into tasks', async () => {
+  const dir = path.join(home, 'models-repo');
+  fs.mkdirSync(path.join(dir, 'app'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'node_modules', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'app', 'classify.py'), 'from openai import OpenAI\nclient = OpenAI()\ndef label(t):\n    return client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "content": t}])\n');
+  fs.writeFileSync(path.join(dir, 'app', 'search.py'), 'import openai\nEMBED = "text-embedding-3-large"\n');
+  fs.writeFileSync(path.join(dir, 'app', 'summary.py'), 'import anthropic\nMODEL = os.environ.get("SUMMARY_MODEL", "claude-sonnet-4-6")\n');
+  fs.writeFileSync(path.join(dir, 'tests', 'test_classify.py'), 'MODEL = "gpt-4o-mini"\n');
+  fs.writeFileSync(path.join(dir, 'node_modules', 'x', 'index.js'), 'const m = "gpt-3.5-turbo";\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  g('add', '.');
+  g('commit', '-q', '-m', 'init');
+  const [a] = (await call('POST', '/agents', { intent: 'Cut AI costs', dir, start: false })).body;
+  await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000);
+
+  // Only listing: no model call.
+  let r = (await call('POST', `/agents/${a.id}/models-scan`, { wait: true, advise: false })).body;
+  assert.deepEqual(r.models.map((m) => [m.model, m.kind, m.provider, m.onlyTests]), [['gpt-4o', 'chat', 'openai', false], ['text-embedding-3-large', 'embedding', 'openai', false], ['claude-sonnet-4-6', 'chat', 'anthropic', false], ['gpt-4o-mini', 'chat', 'openai', true]], 'ignored files skipped; tests last');
+  assert.deepEqual(r.models[0].sites.map((x) => `${x.file}:${x.line}`), ['app/classify.py:4']);
+  assert.deepEqual(r.sdks.map((x) => x.sdk).sort(), ['anthropic', 'openai']);
+  assert.deepEqual(r.envModels.map((e) => [e.name, e.file]), [['SUMMARY_MODEL', 'app/summary.py']]);
+  assert.equal(r.models[2].price.input, 3, "Claude's list price, before any lookup");
+  assert.equal(r.advice.length, 0);
+
+  // The whole scan: prices looked up with web search, then suggestions with savings worked out here.
+  r = (await call('POST', `/agents/${a.id}/models-scan`, { wait: true })).body;
+  const gpt = r.models.find((m) => m.model === 'gpt-4o');
+  assert.deepEqual([gpt.price.input, gpt.price.output, gpt.price.url, gpt.price.notes], [2.5, 10, 'https://pricing.example/gpt-4o', 'checked on the web']);
+  assert.deepEqual(r.advice.map((x) => [x.verdict, x.model, x.to, x.savings]), [['switch', 'gpt-4o', 'gpt-4o-mini', 94], ['switch', 'text-embedding-3-large', 'text-embedding-3-small', 85], ['optimize', 'claude-sonnet-4-6', null, null]]);
+  assert.match(r.markdown, /\| gpt-4o \| chat \| openai \| \$2\.5 in \/ \$10 out \(checked on the web\) \| 1× in 1 file \|/);
+  assert.match(r.markdown, /\*\*Switch gpt-4o → gpt-4o-mini \(about 94% less\)\*\* at `app\/classify\.py:4`: Labels support tickets \(every ticket\)\./);
+  assert.match(r.markdown, /\*\*Cheaper calls to claude-sonnet-4-6\*\*[\s\S]*How: use the Batch API\./);
+  assert.match(r.markdown, /Sources: .*https:\/\/pricing\.example\/gpt-4o/);
+  // The prices are kept for a week: the next scan asks only about what it doesn't know.
+  const book = JSON.parse(fs.readFileSync(path.join(home, 'model-prices.json'), 'utf8'));
+  assert.equal(book.models['gpt-4o-mini'].input, 0.15);
+
+  // In the side panel: in the background, with the suggestions ready to send, or as tasks.
+  const t = (await call('POST', `/agents/${a.id}/models-scan`, {})).body;
+  const id = t.turns.at(-1).id;
+  const done = await waitFor(async () => (await call('GET', `/agents/${a.id}/side`)).body.turns.find((x) => x.id === id && x.status !== 'running'), 20000, 'the scan in the panel');
+  assert.equal(done.text, '4 models found; 3 suggestions to cut costs.');
+  assert.match(done.handoff, /^A models scan of this repository suggests these changes to cut AI costs:\n- Switch gpt-4o to gpt-4o-mini at app\/classify\.py:4 \(Labels support tickets\)\. Risk: Some labels may slip\. Before changing it, check: Label 50 past tickets with both\./);
+  const before = (await call('GET', '/backlog')).body.items.length;
+  const tasks = (await call('POST', `/agents/${a.id}/models-scan/tasks`, { turn: id })).body;
+  assert.equal(tasks.added, 3);
+  const items = (await call('GET', '/backlog')).body.items.slice(-3);
+  assert.equal((await call('GET', '/backlog')).body.items.length, before + 3);
+  assert.match(items.map((i) => i.title ?? i.intent).join('\n'), /Switch gpt-4o to gpt-4o-mini at app\/classify\.py:4/);
+  assert.equal((await call('POST', `/agents/${a.id}/models-scan`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, "the person's to start");
+  for (const i of items) await call('DELETE', `/backlog/${i.id}`);
+});
+
 test('decision inbox: questions from QUESTIONS.md, answered back into the session', async () => {
   const [a] = (await call('POST', '/agents', { intent: 'Build the cache #question' })).body;
   await runningAgent(a.id);

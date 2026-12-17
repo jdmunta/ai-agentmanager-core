@@ -428,6 +428,26 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       return json({ markdown: `# Design: Persistent cache\n## Summary\nChose ${chose}.\n## Architecture\n- cache.js\n## Design\n- get/set\n## Data flow\n- set writes the file\n## Decisions and risks\n- JSON file over SQLite: one process only\n## Open questions\nNone.` });
     }
     if (input.startsWith('Turn this side conversation')) return json({ message: input.includes('#change') ? 'Use SQLite for the cache, as we agreed: it must survive restarts.' : '' });
+    // Models scan: prices (with web search) for the models asked about, and cheaper ones; then advice.
+    if (input.includes("Look up current list prices on the providers' own official pricing pages")) {
+      const web = args.includes('--allowedTools') && /WebSearch/.test(args[args.indexOf('--allowedTools') + 1]);
+      const asked = [...section('models').matchAll(/^- (\S+) /gm)].map((m) => m[1]);
+      const table = { 'gpt-4o': [2.5, 10], 'text-embedding-3-large': [0.13, null], 'claude-sonnet-4-6': [3, 15] };
+      return json({
+        prices: asked.filter((m) => table[m]).map((m) => ({ model: m, provider: m.startsWith('claude') ? 'anthropic' : 'openai', input: table[m][0], output: table[m][1], url: `https://pricing.example/${m}`, asOf: '2026-12-01', notes: web ? 'checked on the web' : 'NO WEB' })),
+        alternatives: [{ for: 'gpt-4o', model: 'gpt-4o-mini', provider: 'openai', kind: 'chat', input: 0.15, output: 0.6, url: 'https://pricing.example/gpt-4o-mini', why: 'Small tasks' }, { for: 'text-embedding-3-large', model: 'text-embedding-3-small', provider: 'openai', kind: 'embedding', input: 0.02, output: null, url: 'https://pricing.example/te3s', why: 'Cheaper embeddings' }],
+      });
+    }
+    if (input.startsWith('You review how a software repository uses AI models')) {
+      return json({
+        sites: [
+          { model: 'gpt-4o', where: 'app/classify.py:4', task: 'Labels support tickets', volume: 'every ticket', verdict: 'switch', to: 'gpt-4o-mini', why: 'A short classification', risk: 'Some labels may slip', check: 'Label 50 past tickets with both' },
+          { model: 'text-embedding-3-large', where: 'app/search.py:2', task: 'Embeds documents for search', volume: 'on upload', verdict: 'switch', to: 'text-embedding-3-small', why: 'Plenty for this corpus', risk: 'Search quality', check: 'Compare top-5 results on 20 queries' },
+          { model: 'claude-sonnet-4-6', where: 'app/summary.py:3', task: 'Summarizes a long report nightly', volume: 'nightly', verdict: 'optimize', how: 'use the Batch API', why: 'It can wait', risk: 'Results come later', check: 'One night in batch' },
+        ],
+        summary: 'Two switches and one batch job.',
+      });
+    }
     // Repo memory tidy: drops the lines marked #stale, merges exact repeats; #badtidy gives back nothing.
     if (input.startsWith('You tidy the shared memory')) {
       if (!ok || input.includes('#badtidy')) return json({ lines: [] });

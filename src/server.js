@@ -119,6 +119,8 @@ import { Capture, looksLikeText } from './capture.js';
 import { Stalls, cpuProfile } from './stalls.js';
 import { SideChat } from './sidechat.js';
 import { aikidoServerFor, scanAgent } from './aikido.js';
+import { scanModels } from './modelscan.js';
+import { PriceBook, modelsReport } from './modeladvice.js';
 import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
@@ -900,6 +902,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     // Aikido (aikido.js): its MCP server, signed in with AIKIDO_API_KEY from the vault or its own browser sign-in.
     scan: (agent) => scanAgent(agent, { command: config.aikido?.command, apiKey: vaultSecret('AIKIDO_API_KEY'), repoName: agent.repo ? git.repoNameFromUrl(agent.repo) : null }),
     aikidoServer: (agent) => aikidoServerFor(agent),
+    // Models scan: the code read here; prices looked up on the providers' pages (web search); advice read in the repo.
+    models: (agent, { advise }) => {
+      const writer = manager.writerFor({ engine: 'claude' });
+      return modelsReport(agent, {
+        scan: scanModels,
+        parse: parseJsonReply,
+        book: new PriceBook({ home: paths.home }),
+        advise,
+        repoName: agent.repo ? git.repoNameFromUrl(agent.repo) : null,
+        webShot: (prompt) => manager.oneShot(null, prompt, { ...writer, web: ['WebSearch', 'WebFetch'], timeoutMs: 600_000 }),
+        repoShot: (prompt) => manager.oneShot(agent, prompt, { ...writer, ...(writer.engine.repoReadArgs ? { repoRead: true, cwd: agent.workdir } : {}), timeoutMs: 600_000 }),
+      });
+    },
+    addTasks: (agent, texts) => {
+      const shortcut = manager.projectInfo(agent)?.shortcut;
+      return backlog.add(texts, { ...(shortcut ? { project: shortcut } : agent.repo ? { repo: agent.repo } : { dir: agent.workdir }), priority: 2 });
+    },
     ask: (prompt, agent) => {
       const writer = manager.writerFor(agent);
       const read = agent.workdir && writer.engine.repoReadArgs ? { repoRead: true, cwd: agent.workdir } : {};
@@ -2071,6 +2090,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       return sideChat.aikido(req.params.id, { mode });
     }),
   );
+  // Models scan of the agent's repository: in the background (the side panel) or waited for (the CLI).
+  api.post('/agents/:id/models-scan', wrap((req) => (personOnly(req, 'A models scan'), sideChat.modelsScan(req.params.id, { wait: req.body?.wait === true, advise: req.body?.advise !== false }))));
+  api.post('/agents/:id/models-scan/tasks', wrap((req) => (personOnly(req, 'Adding tasks from a models scan'), sideChat.modelsTasks(req.params.id, { turn: req.body?.turn, ids: req.body?.ids }))));
   api.post('/agents/:id/side/build', wrap((req) => (personOnly(req, 'Building the settled design'), sideChat.build(req.params.id))));
   api.post('/agents/:id/side/draft', wrap((req) => (personOnly(req, 'Drafting a message for the agent'), sideChat.draft(req.params.id))));
   api.post('/agents/:id/side/send', wrap((req) => (personOnly(req, 'Sending to the agent from the side conversation'), sideChat.send(req.params.id, req.body?.text))));
