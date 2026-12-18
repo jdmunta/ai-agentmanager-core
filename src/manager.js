@@ -5651,6 +5651,16 @@ export class AgentManager extends EventEmitter {
     return (rt.lastLimit = { ...found, at: new Date(t).toISOString(), resumedAt: null });
   }
 
+  /** An engine's limit lifted before the time it gave (usage.js): its agents waiting on it go on now. */
+  limitLifted(engineId, t = Date.now()) {
+    for (const [id, rt] of this.runtimes) {
+      const a = this.store.get(id);
+      if (!a || engineOf(a).id !== engineId || !rt.limited || rt.limited.kind !== 'limit' || rt.limited.resumedAt) continue;
+      rt.limited.resetAt = new Date(t - 60_000).toISOString(); // due now (resumeLimited waits a minute past a reset)
+    }
+    this.resumeLimited(t);
+  }
+
   /**
    * Agents stopped at a limit get "continue" once it resets (a busy service: a few minutes on),
    * at most three times an hour each. config.json "limits": { "autoResume": false } turns it off.

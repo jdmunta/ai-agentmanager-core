@@ -5,7 +5,8 @@
 //                 Sessions started here get a status line that records them (statusline.js).
 //   Codex       - the rate limits Codex writes in its session logs, when it reports them.
 //   any engine  - a limit an agent actually hit ("usage limit reached… resets 3pm") counts as used
-//                 up until it resets.
+//                 up until it resets, or until a reading taken after it shows every window below
+//                 its limit (a reset or more usage bought early: a reply was had, so it lifted).
 // Engines that report nothing are listed as that. These are numbers the engines already hand out on
 // this computer; nothing else is asked of any service. "Read now" is the one thing that uses a
 // model: a one-word session on Claude Code's smallest model, so there is a reply to report after.
@@ -75,8 +76,8 @@ export class EngineUsage {
    * plain)`: an alert; `store`: where the readings are kept between restarts; `probe()`: takes a
    * reading of Claude Code's limits now (a short session), resolving true once it is written.
    */
-  constructor({ store, config, engines, notify = null, probe = null, onChange = () => {}, file = usageFile(), now = () => Date.now(), log = (m) => console.log(`[agentmgr] ${m}`), timer = true }) {
-    Object.assign(this, { store, config, engines, notify, probe, onChange, file, now, log });
+  constructor({ store, config, engines, notify = null, probe = null, onChange = () => {}, onLifted = () => {}, file = usageFile(), now = () => Date.now(), log = (m) => console.log(`[agentmgr] ${m}`), timer = true }) {
+    Object.assign(this, { store, config, engines, notify, probe, onChange, onLifted, file, now, log });
     this.fileAt = null;
     if (timer) {
       this.timer = setInterval(() => this.tick(), 20_000);
@@ -127,6 +128,14 @@ export class EngineUsage {
       e.windows[w.id] = { id: w.id, label: w.label, used: w.used, resetsAt: w.resetsAt ?? null, at };
     }
     Object.assign(e, { at, source });
+    // A limit an agent hit, with a reading taken after it that has room in every window: lifted early
+    // (reset, or more usage bought). The engine only reports to a session that had a reply.
+    if (e.limited && Date.parse(at) > Date.parse(e.limited.at) && Object.values(e.windows).every((w) => w.at === at ? w.used < 100 : true) && windows.every((w) => w.used < 100)) {
+      this.log(`${engineId}: the limit lifted early (a reading at ${at} has room: ${windows.map((w) => `${w.label} ${w.used}%`).join(', ')})`);
+      e.limited = null;
+      changed = true;
+      this.onLifted(engineId);
+    }
     if (changed) {
       this.store.save();
       this.onChange();
