@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.135.1 (2026-12-17)
+
+- **Fix: a usage limit reset early now clears at once.** After an agent hit a usage limit, Agent Manager kept showing "at its limit" until the reset time in the limit message, even when the limit had been reset early. Now the next reading with room in every window (from a running session, or **Read now** in Usage) clears it. Agents that stopped at that limit continue straight away.
+
 ## 1.135.0 (2026-12-16)
 
 - **Models scan: what your repo's AI costs, and what would cost less.** **Models scan** in an agent's side panel, or `agentmgr models-scan <agent>`, looks at the AI models the agent's repository uses.
