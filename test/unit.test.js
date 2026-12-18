@@ -14222,3 +14222,43 @@ test('models scan: model names recognized in string values (not lookalikes), the
   t += 8 * 86400_000;
   assert.equal(book.needsLookup('gpt-4o'), true, 'a week later it is checked again');
 });
+
+test('usage: a limit an agent hit is cleared by a later reading with room in every window (a reset before its time), and its agents go on', async () => {
+  const { EngineUsage } = await import('../src/usage.js');
+  let clock = Date.parse('2026-12-17T03:00:00Z');
+  const iso = () => new Date(clock).toISOString();
+  const lifted = [];
+  const engines = [{ id: 'claude', label: 'Claude Code', installed: true }];
+  const u = new EngineUsage({ store: { data: {}, save() {} }, config: { usage: { warnAt: 80 } }, engines: () => engines, file: '/nonexistent', now: () => clock, log() {}, timer: false, onLifted: (e) => lifted.push(e) });
+  u.limited('claude', { text: 'Usage limit reached · limit resets 8am', resetAt: '2026-12-17T16:00:00Z' });
+  const level = () => u.view().engines[0].level;
+  assert.equal(level(), 'limited');
+  // A reading from before the limit, read late, changes nothing; one that is still full neither.
+  u.record('claude', [{ id: 'five_hour', label: '5-hour session', used: 100, resetsAt: '2026-12-17T08:00:00Z' }], { at: new Date(clock - 60_000).toISOString() });
+  assert.equal(level(), 'limited');
+  clock += 10 * 60_000;
+  u.record('claude', [{ id: 'five_hour', label: '5-hour session', used: 100, resetsAt: '2026-12-17T08:00:00Z' }, { id: 'seven_day', label: 'Week', used: 40, resetsAt: '2026-12-18T08:00:00Z' }], { at: iso() });
+  assert.equal(level(), 'limited', 'a window still at 100%: the limit holds');
+  assert.deepEqual(lifted, []);
+  // Reset early: the next reading has room everywhere, so the limit is gone now, not at 8am.
+  clock += 10 * 60_000;
+  u.record('claude', [{ id: 'five_hour', label: '5-hour session', used: 9, resetsAt: '2026-12-17T13:00:00Z' }, { id: 'seven_day', label: 'Week', used: 13, resetsAt: '2026-12-18T08:00:00Z' }], { at: iso() });
+  assert.deepEqual([level(), u.view().engines[0].limited, lifted], ['ok', null, ['claude']]);
+});
+
+test('a limit lifted early: the agents stopped at it on that engine are told to continue now', () => {
+  const t = Date.parse('2026-12-17T03:30:00Z');
+  const told = [];
+  const rt = (engine, limited) => ({ pty: {}, busy: false, limited, engine });
+  const runtimes = new Map([
+    ['a', rt('claude', { kind: 'limit', text: 'Usage limit reached', resetAt: '2026-12-17T16:00:00Z', resumedAt: null })],
+    ['b', rt('codex', { kind: 'limit', text: 'Rate limit', resetAt: '2026-12-17T16:00:00Z', resumedAt: null })],
+    ['c', rt('claude', null)],
+  ]);
+  const agents = { a: { id: 'a', engine: 'claude' }, b: { id: 'b', engine: 'codex' }, c: { id: 'c', engine: 'claude' } };
+  const fake = { runtimes, config: {}, store: { get: (id) => agents[id] }, tell: (id, text) => told.push([id, text]), resumeLimited: AgentManager.prototype.resumeLimited };
+  AgentManager.prototype.limitLifted.call(fake, 'claude', t);
+  assert.deepEqual(told, [['a', 'Continue where you left off.']], 'only the Claude agent stopped at the limit');
+  assert.ok(runtimes.get('a').limited.resumedAt);
+  assert.equal(runtimes.get('b').limited.resumedAt, null, 'the Codex one waits for its own reset');
+});

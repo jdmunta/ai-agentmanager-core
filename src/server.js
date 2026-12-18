@@ -687,6 +687,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     engines: () => listEngines(config).filter((e) => !e.local),
     probe: () => manager.readUsage(),
     onChange: () => pushUsage(),
+    // A limit that lifted early (a reset): agents waiting on it go on now, not at the time it gave.
+    onLifted: (engineId) => manager.limitLifted(engineId),
     notify: async (text, plain) => {
       const n = loadNotify();
       if (!n.enabled || !n.events.usage) return;
