@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.138.0 (2026-12-19)
+
+- **Colors: five palettes for the whole page.** Switch with the palette button in the top bar, or **☰ → Colors**: Ocean, Grape, Forest, Sunset and Graphite, each in light and dark. Classic stays the default, the layout is the same, and each browser keeps its own choice.
+  - The top bar, the views and the terminal bar are a deep frame around the work, and each view has an icon in its section's color.
+  - Each project has a color in the agent list.
+  - Status stands out: red needs you, green is working, blue is waiting. The same color is at the top of the agent's page.
+- **Removed: the "new look" of 1.137.0.** A browser that had it turned on goes back to the current design.
+
 ## 1.137.0 (2026-12-19)
 
 - **A new look you can try.** Turn it on with **☰ → Try the new look**. The current design stays the default, and **··· → Use the current design** goes back. Each browser keeps its own choice.
