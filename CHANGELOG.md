@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.137.0 (2026-12-19)
+
+- **A new look you can try.** Turn it on with **☰ → Try the new look**. The current design stays the default, and **··· → Use the current design** goes back. Each browser keeps its own choice.
+  - Five places (Today, Agents, Review, Projects and Results) replace the column of views. Everything else is under **···**.
+  - Today opens with what needs you, as large cards you answer right there. Cards keep their order when new ones arrive, and a click just after they change does nothing, so an answer does not land on the wrong question.
+  - An open session has the whole page; **Details** shows its brief, documents and actions.
+  - On a phone the five places are a bar at the bottom.
+
 ## 1.136.0 (2026-12-19)
 
 - **Remote Control comes back by itself after a network outage.** When Claude Code gives up reconnecting Remote Control ("/rc failed"), AI Agent Manager now runs `/remote-control` in that agent's session for you.
