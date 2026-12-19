@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.136.0 (2026-12-19)
+
+- **Remote Control comes back by itself after a network outage.** When Claude Code gives up reconnecting Remote Control ("/rc failed"), AI Agent Manager now runs `/remote-control` in that agent's session for you.
+  - It types the command only when the agent is idle at an empty input box, with no question, permission prompt or menu open, and nobody has typed in it for a minute.
+  - It tries at most once every 5 minutes, and 3 times an hour, per agent.
+  - It leaves a session alone while Claude Code is still reconnecting, or if it was ended from another device.
+  - To turn it off, set `"remoteControl": { "autoReconnect": false }` in config.json.
+
 ## 1.135.1 (2026-12-17)
 
 - **Fix: a usage limit reset early now clears at once.** After an agent hit a usage limit, Agent Manager kept showing "at its limit" until the reset time in the limit message, even when the limit had been reset early. Now the next reading with room in every window (from a running session, or **Read now** in Usage) clears it. Agents that stopped at that limit continue straight away.
