@@ -241,6 +241,42 @@ const STRIP_ENV = [
 // Matched against output with ANSI codes and all whitespace removed, because
 // Claude's TUI positions words with cursor moves instead of spaces.
 const ANSI = /\x1b(\[[0-9;?<>=]*[ -\/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-B]|[=>78c])/g;
+
+/**
+ * Claude Code's Remote Control, as its screen shows it now: 'ok' ("/rc" in the footer), 'pending'
+ * ("/rc connecting…", "/rc reconnecting": it is still trying by itself), 'lost' ("/rc failed", or
+ * "Remote Control disconnected — … run /remote-control to reconnect": it gave up, as after a network
+ * outage), 'ended' (ended or archived from another device: someone's choice), or null (not in use).
+ * The latest of these on the screen is the state.
+ */
+/**
+ * Whether Claude Code waits at an empty input box: the last "❯" on the screen opens a box with
+ * nothing typed, and no menu is up ("❯ 1 …" choices, "enter to confirm", "esc to cancel").
+ */
+export function promptReady(screen) {
+  const s = String(screen ?? '').slice(-1500);
+  const at = s.lastIndexOf('❯');
+  if (at < 0) return false;
+  if (/enter to (confirm|select)|esc to (cancel|go back)|↑\/↓ to|Do you want to/i.test(s.slice(Math.max(0, at - 600)))) return false;
+  const box = s.slice(at + 1).split('\n')[0].replace(/[\s│─╭╮╰╯]/g, '');
+  return box === '';
+}
+
+export function remoteState(screen) {
+  const s = String(screen ?? '').replace(/\s+/g, ' ');
+  const last = (re) => {
+    let i = -1;
+    for (const m of s.matchAll(re)) i = m.index;
+    return i;
+  };
+  const ended = last(/Remote Control disconnected [—·-] this session was ended or archived/g);
+  const lost = Math.max(last(/\/rc ?failed/g), last(/Remote Control failed/g), last(/Remote Control disconnected [—·-] (?!this session was ended or archived)/g));
+  const pending = last(/\/rc ?(?:re)?connecting/g);
+  const ok = last(/\/rc(?! ?(?:failed|connecting|reconnecting))(?![\w-])/g);
+  const top = Math.max(ended, lost, pending, ok);
+  if (top < 0) return null;
+  return top === lost ? 'lost' : top === ended ? 'ended' : top === pending ? 'pending' : 'ok';
+}
 // When a link is found from several sources, the higher-ranked source is kept.
 const SOURCE_RANK = { manual: 5, intent: 4, session: 3, branch: 2, mentioned: 1 };
 const BUSY_IDLE_MS = 3000;
@@ -5662,6 +5698,34 @@ export class AgentManager extends EventEmitter {
   }
 
   /**
+   * Remote Control that gave up (a network outage: "/rc failed") is turned on again: /remote-control,
+   * typed like any queued message (idle, no prompt open, nobody typing in it for a minute), at most
+   * once every 5 minutes and 3 times an hour per agent. Not while it is still reconnecting by itself,
+   * and never when it was ended from another device. config.json "remoteControl": { "autoReconnect": false } turns it off.
+   */
+  reconnectRemote(t = Date.now()) {
+    if (this.config.remoteControl?.autoReconnect === false || held()) return;
+    for (const [id, rt] of this.runtimes) {
+      const a = this.store.get(id);
+      if (!a || !rt.pty || rt.busy || rt.attention || rt.planning || a.desktop || engineOf(a).id !== 'claude' || this.outbox.get(id)?.length) continue;
+      if (t - (this.inputAt.get(id) ?? 0) < 60_000 || t - (rt.startedAt ?? 0) < 60_000) continue;
+      const screen = this.screenText(rt);
+      const state = remoteState(screen.slice(-1200)); // the footer and the line over the input box: now, not before
+      if (state === 'lost' && !promptReady(screen)) continue; // a menu or text in the box: not now
+      if (state !== 'lost') {
+        if (state === 'ok') rt.rcTries = [];
+        continue;
+      }
+      rt.rcTries = (rt.rcTries ?? []).filter((x) => t - x < 3_600_000);
+      if (rt.rcTries.length >= 3 || t - (rt.rcTries.at(-1) ?? 0) < 5 * 60_000) continue;
+      rt.rcTries.push(t);
+      console.log(`[agentmgr] ${a.name}: Remote Control was lost; turning it on again (/remote-control, try ${rt.rcTries.length} this hour)`);
+      if (!this.outbox.has(id)) this.outbox.set(id, []);
+      this.outbox.get(id).push({ text: '/remote-control', source: 'system', at: now() });
+    }
+  }
+
+  /**
    * Agents stopped at a limit get "continue" once it resets (a busy service: a few minutes on),
    * at most three times an hour each. config.json "limits": { "autoResume": false } turns it off.
    */
@@ -5734,6 +5798,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     this.resumeLimited(t);
+    if (this.tickCount % 30 === 0) this.reconnectRemote(t);
     this.deliverOutbox(t);
     this.remindBrief(t);
     this.scanSignIns();
