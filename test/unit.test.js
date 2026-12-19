@@ -14262,3 +14262,50 @@ test('a limit lifted early: the agents stopped at it on that engine are told to 
   assert.ok(runtimes.get('a').limited.resumedAt);
   assert.equal(runtimes.get('b').limited.resumedAt, null, 'the Codex one waits for its own reset');
 });
+
+test('Remote Control lost (a network outage) is turned on again at an empty prompt; not while reconnecting, at a menu, typing, or ended elsewhere', async () => {
+  const { remoteState, promptReady } = await import('../src/manager.js');
+  // Claude Code's own words (from real sessions), the latest on the screen deciding.
+  assert.equal(remoteState('Opus 5.5 /rc · 5h 2%'), 'ok');
+  assert.equal(remoteState('/rc connecting…'), 'pending');
+  assert.equal(remoteState('/rc reconnecting'), 'pending');
+  assert.equal(remoteState("Remote Control failed · Couldn't reconnect to your Remote Control session. Retry, or start a fresh session without …\n/rc failed"), 'lost');
+  assert.equal(remoteState('Remote Control disconnected · could not reach the Remote Control server for about 30 minutes\n/rc failed'), 'lost');
+  assert.equal(remoteState('Remote Control disconnected — could not reach the Remote Control server for about 30 minutes — run /remote-control to reconnect'), 'lost');
+  assert.equal(remoteState('Remote Control disconnected — this session was ended or archived from another device or app (code 4090)'), 'ended');
+  assert.equal(remoteState('/rc failed … later … Opus 5.5 /rc'), 'ok', 'reconnected since');
+  assert.equal(remoteState('nothing here about it'), null);
+  assert.equal(remoteState('run /remote-control to see it'), null, '/remote-control is not the footer');
+  // Ready: an empty input box; not a menu, not text in the box.
+  assert.equal(promptReady('────\n ❯ \n────\n Opus 5.5 /rc failed'), true);
+  assert.equal(promptReady('────\n ❯ half a message\n────'), false);
+  assert.equal(promptReady(' ❯ 1 Resume from summary (instant, recommended)\n 2. Resume full session as-is\n enter to confirm · esc to cancel'), false);
+
+  // The daemon: queued (like any message) at most once every 5 minutes, 3 an hour.
+  const min = 60_000;
+  let t = Date.parse('2026-12-18T10:00:00Z');
+  const screen = '────\n ❯ \n────\n Remote Control failed · Couldn\'t reconnect\n /rc failed';
+  const rt = { pty: {}, busy: false, tail: screen, startedAt: t - 3600_000 };
+  const fake = { config: {}, runtimes: new Map([['a', rt], ['b', { ...rt, tail: '❯ \n /rc' }], ['c', { ...rt, attention: 'Permission' }]]), store: { get: (id) => ({ id, name: id, engine: 'claude' }) }, outbox: new Map(), inputAt: new Map([['d', t]]), screenText: AgentManager.prototype.screenText };
+  const queued = () => [...fake.outbox].map(([id, q]) => [id, q.map((m) => m.text)]);
+  AgentManager.prototype.reconnectRemote.call(fake, t);
+  assert.deepEqual(queued(), [['a', ['/remote-control']]], 'only the lost one at an empty prompt; not the connected one, not the one asking for permission');
+  fake.outbox.clear();
+  AgentManager.prototype.reconnectRemote.call(fake, (t += min));
+  assert.deepEqual(queued(), [], 'not again within 5 minutes');
+  for (let i = 0; i < 3; i++) AgentManager.prototype.reconnectRemote.call(fake, (t += 6 * min)), fake.outbox.clear();
+  assert.equal(rt.rcTries.length, 3);
+  AgentManager.prototype.reconnectRemote.call(fake, (t += 6 * min));
+  assert.deepEqual(queued(), [], 'at most 3 an hour');
+  // Back: the count starts over; typed in a moment ago, or turned off: left alone.
+  rt.tail = '❯ \n Opus 5.5 /rc';
+  AgentManager.prototype.reconnectRemote.call(fake, (t += min));
+  assert.deepEqual(rt.rcTries, []);
+  rt.tail = screen;
+  fake.inputAt.set('a', t);
+  AgentManager.prototype.reconnectRemote.call(fake, (t += 10_000));
+  assert.deepEqual(queued(), [], 'someone typed in it a moment ago');
+  fake.config.remoteControl = { autoReconnect: false };
+  AgentManager.prototype.reconnectRemote.call(fake, (t += 10 * min));
+  assert.deepEqual(queued(), []);
+});

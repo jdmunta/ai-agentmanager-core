@@ -350,6 +350,12 @@ A session still open in a terminal or the desktop app is marked **open in a term
 
 With Remote Control on (`"remoteControlAtStartup": true` in `~/.claude/settings.json`), running agents also show in the Claude apps while they run, as live sessions.
 
+**Remote Control after a network outage.** When Claude Code gives up reconnecting Remote Control, showing "/rc failed" or "Remote Control disconnected · … run /remote-control to reconnect", AI Agent Manager types `/remote-control` into that agent's session for you.
+- **When:** only once the agent is idle at an empty input box, with no question, permission prompt or menu open, and nobody has typed in it for a minute.
+- **When not:** never while Claude Code is still reconnecting by itself ("/rc reconnecting"), and never when the session was ended or archived from another device.
+- **How often:** at most once every 5 minutes, and 3 times an hour, per agent.
+- **Turn it off:** `"remoteControl": { "autoReconnect": false }` in config.json.
+
 ## Hold: stop what goes on by itself
 
 **⏸ Hold** by the connection light, or `agentmgr hold on`, stops everything the app does by itself. Use it when something looks wrong and you want it to stop now. It works from the phone too. While it's on:
