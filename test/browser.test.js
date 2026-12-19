@@ -3337,7 +3337,8 @@ test('Colors: Classic until a palette is chosen, from the top bar or the menu; k
       assert.equal(await colors(), c);
       for (const t of ['light', 'dark']) {
         await js(`document.querySelector('#menu [data-theme-set="${t}"]').click()`);
-        await new Promise((r) => setTimeout(r, 200)); // buttons fade to their color
+        // Buttons fade to their color: end the fades (reading a style starts them), so the final colors are measured.
+        await js(`getComputedStyle(document.body).color; document.getAnimations().filter((x) => x instanceof CSSTransition).forEach((x) => x.finish()); void 0`);
         seen.add(await js(`getComputedStyle(document.querySelector('.topbar')).backgroundColor`));
         const low = await worst();
         if (low.ratio < 4.5) faint.push(`${c} ${t}: ${low.what} ${low.ratio}`);
