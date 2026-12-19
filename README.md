@@ -1544,6 +1544,19 @@ Agents in the same repository share what they learn. When an agent finds out som
 
 Turn the memory off with `"memory": false` in config.json.
 
+## The new look
+
+A simpler page you can try beside the current design, which stays the default. Turn it on with **☰ → Try the new look**; **··· → Use the current design** goes back. It is kept per browser, so your phone and your computer can differ.
+
+- **Five places** instead of the column of views: **Today**, **Agents**, **Review**, **Projects** and **Results**. Each lists the views it brings together, with their counts. Everything else (Terminal, Screen, MCP, Settings and so on) is under **···**, and **Go to** (Ctrl+K or ⌘K) finds any of them.
+- **Today** opens with what needs you: the first question large, the next ones beside it, each answered right there. A command an agent wants to run is shown as it would look in a terminal. What can wait is further down, under **When you have time**.
+- **A question keeps its place.** New ones go after those already on screen, and for a moment after the cards move a click does nothing, so an answer never lands on a question you did not read.
+- **Agents** is denser: needing you, working, open and closed, with a filter.
+- **An open session has the whole page**; **Details** shows its brief, documents and actions above it.
+- On a phone the five places are a bar at the bottom.
+
+The views themselves are the same in both designs.
+
 ## Decision inbox
 
 The **Inbox** tab (and `agentmgr inbox`) lists what needs you, across all agents:

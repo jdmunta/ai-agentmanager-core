@@ -4,7 +4,7 @@ import { marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import { touchScroll } from '/touchscroll.js';
 import { pulseStrip } from '/pulse.js';
-import { cancelDialog } from '/back.js';
+import { cancelDialog, overPage } from '/back.js';
 import { initBackground } from '/background.js';
 import { initHold } from '/hold.js';
 import { initDictate } from '/dictate.js';
@@ -97,6 +97,7 @@ import { initReadFirst, readFirstRow } from '/readfirst.js';
 import { initGlance } from '/glance.js';
 import { checklistRows } from '/checklist.js';
 import { initColumns } from '/columns.js';
+import { initNewLook } from '/newlook.js';
 import { initDock } from '/dock.js';
 import { initUnderstand } from '/understand.js';
 import { richCopy } from '/termcopy.js';
@@ -123,6 +124,8 @@ let moreFor = null;
 // Views docked in the pane at the right (dock.js) and the columns shown (columns.js), set up at the end.
 let dock = null;
 let columns = null;
+// The new look (newlook.js), off until turned on; set up at the end.
+let newLook = null;
 const loginHash = location.hash.match(/(?:^#|&)login=([\w-]+)/)?.[1] ?? null;
 // From the hub: #ticket=<one-time ticket>&go=<agent>/term
 const ticketHash = location.hash.match(/(?:^#|&)ticket=([\w-]+)/)?.[1] ?? null;
@@ -537,7 +540,7 @@ initPalette({
 $('#keys-btn').onclick = () => keysUi.help();
 
 /** The agents in the list as shown (collapsed projects left out), top to bottom. */
-const listedIds = () => [...document.querySelectorAll('#agent-list li.agent[data-id]')].filter((li) => li.offsetParent).map((li) => li.dataset.id);
+const listedIds = () => newLook?.isOn() ? newLook.ids() : [...document.querySelectorAll('#agent-list li.agent[data-id]')].filter((li) => li.offsetParent).map((li) => li.dataset.id);
 
 /** The next or previous agent in the list; from a terminal (Ctrl+Shift), its terminal. */
 function stepAgent(dir, { withTerm = false } = {}) {
@@ -567,6 +570,7 @@ function shortcut(act) {
   if (act === 'new') return $('#new-btn').click();
   if (act === 'ask') return $('#ask-btn').click();
   if (act === 'filter') {
+    if (newLook?.isOn()) return newLook.focusFilter();
     $('#filter').focus();
     return $('#filter').select();
   }
@@ -1747,6 +1751,7 @@ function showTab(tab) {
   if (tab === 'land') landUi.load();
   renderBacklog();
   renderInbox();
+  newLook?.onTab(tab);
 }
 for (const b of document.querySelectorAll('.side-tab')) b.onclick = () => showTab(b.dataset.tab);
 
@@ -3292,6 +3297,7 @@ const VIEWS = {
   standup: () => standupUi?.render(),
   glance: () => glanceUi?.render(),
   readfirst: () => readFirstUi.render(),
+  look: () => newLook?.render(),
 };
 const ALL_VIEWS = Object.keys(VIEWS);
 
@@ -3359,6 +3365,7 @@ function select(id) {
   // Closing the terminal puts its agent in the address; the one switched to goes there after.
   if (term.agentId && term.agentId !== id) term.close();
   history.replaceState(null, '', id ? `#${id}` : '#');
+  newLook?.onSelect(id);
   render();
 }
 
@@ -5634,7 +5641,7 @@ function handleEvent(msg) {
     else if (msg.agent.hunting) bugsUi.changed();
     // The detail, terminal and document views show one agent; another agent's update leaves them be.
     return invalidate([
-      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst',
+      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst', 'look',
       ...(watchUi.isOpen() ? ['watch'] : []),
       ...(groupsUi?.count() ? ['groups'] : []),
       ...(standupUi.isOpen() ? ['standup'] : []),
@@ -6604,6 +6611,30 @@ columns = initColumns({
 // Map takes the same pane in the three columns; a view or an agent picked there closes it.
 const closeMap = () => mapUi.isOpen() && mapUi.show(false);
 dock = initDock({ $, onDock: () => (columns.showPage(), closeMap()), onCloseAll: () => dock.columns() && closeMap() });
+newLook = initNewLook({
+  $,
+  esc,
+  morph,
+  overPage,
+  ago,
+  agents,
+  statusOf,
+  describe,
+  needs: () => inboxItems().filter((i) => !focusState.on || needClass(i.kind) === 'judgement'),
+  needCard,
+  groupCards: (items) => promptGroups(items).map(groupCard),
+  projects: () => projectsState,
+  select,
+  // A running agent opens with its session, as picking it from a list on a phone does.
+  openAgent: (id) => (select(id), agents.get(id)?.runtime.running && term.open(id)),
+  selected: () => selectedId,
+  showTab,
+  closeViews: () => (closeMap(), watchUi.isOpen() && watchUi.show(false)),
+  sortAgents: (list) => [...list].sort((a, b) => rank(a) - rank(b) || usedAt(b).localeCompare(usedAt(a))),
+  redraw: () => render(),
+});
+$('#nl-home').addEventListener('click', onNeed);
+$('#nl-home').addEventListener('submit', onNeedSubmit);
 
 boot();
 setInterval(renderDetail, 30_000); // keep "x ago" labels fresh

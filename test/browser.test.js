@@ -3304,3 +3304,85 @@ test('Models scan in the side panel: the models and their prices as a report, th
   for (const i of (await api('GET', '/backlog')).items.filter((x) => /gpt-4o-mini/.test(x.title ?? x.intent ?? ''))) await api('DELETE', `/backlog/${i.id}`);
   assert.deepEqual(errors, [], 'no errors on the page');
 });
+
+test('the new look: off until turned on; five places that reach every view, a prompt answered on Today, an agent and Back, and off again', { skip }, async () => {
+  const look = () => js(`document.documentElement.dataset.look ?? null`);
+  const shown = (q) => js(`(() => { const e = document.querySelector(${JSON.stringify(q)}); return Boolean(e && e.getClientRects().length); })()`);
+  assert.equal(await look(), null, 'the current design is the default');
+  assert.equal(await shown('#nl-bar'), false);
+  const [a] = await api('POST', '/agents', { intents: ['New look #ask #run(npm run build)'], workdir: home });
+  const card = `document.querySelector('#nl-home [data-need="prompt:${a.id}"]')`;
+  try {
+    // Turned on with an agent open: it stays open, and its place is one click away.
+    await js(`document.querySelector('[data-tab="agents"]').click()`);
+    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent in the list');
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await js(`document.querySelector('#newlook-btn').click()`);
+    assert.equal(await look(), 'new');
+    assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-home')], [false, true, false], 'the open agent stays');
+    await js(`document.querySelector('[data-nl-place="today"]').click()`);
+    assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-home')], [false, false, true], 'the new page in place of the current one');
+    await until(`${card} && /Wants to run\\s*npm run build/.test(${card}.textContent)`, 'the prompt as a card', 20_000);
+    assert.match(await js(`document.querySelector('#nl-home h1').textContent`), /needs? you\.$/);
+
+    // Every view and menu item of the current design is in one of the places, or under More.
+    const reach = await js(`await (async () => {
+      const got = [];
+      for (const p of ['today', 'agents', 'review', 'projects', 'results']) {
+        document.querySelector('[data-nl-place="' + p + '"]').click();
+        got.push(...[...document.querySelectorAll('#nl-home [data-nl-view]')].map((b) => b.dataset.nlView));
+      }
+      document.querySelector('[data-nl-more]').click();
+      got.push(...[...document.querySelectorAll('#nl-more [data-nl-view]')].map((b) => b.dataset.nlView));
+      const want = [...document.querySelectorAll('#top-nav button[id], #menu button[role="menuitem"][id]')].filter((b) => !b.hidden && getComputedStyle(b).display !== 'none' && !['top-more-btn', 'newlook-btn'].includes(b.id)).map((b) => b.id);
+      document.querySelector('#nl-more').close();
+      return want.filter((id) => !got.includes(id));
+    })()`);
+    assert.deepEqual(reach, [], 'nothing is out of reach');
+
+    // A view opens from its place; a list is full width, and Back returns to the place.
+    await js(`document.querySelector('[data-nl-place="projects"]').click()`);
+    await js(`document.querySelector('[data-nl-view="tab:backlog"]').click()`);
+    await until(`document.querySelector('#backlog-view').getClientRects().length && !document.querySelector('#nl-home').getClientRects().length`, 'the backlog');
+    await js(`document.querySelector('[data-nl-back]').click()`);
+    await until(`document.querySelector('#nl-home').getClientRects().length && document.querySelector('#nl-home h1').textContent === 'Projects'`, 'back on Projects');
+    await js(`document.querySelector('[data-nl-view="plan-btn"]').click()`);
+    await until(`document.querySelector('#plan-dialog').open`, 'Plan');
+    await js(`document.querySelector('#plan-dialog').close()`);
+
+    // An agent from the list: its session has the page, Details shows the rest; the browser's Back returns.
+    await js(`document.querySelector('[data-nl-place="agents"]').click()`);
+    await js(`{ const f = document.querySelector('#nl-filter'); f.focus(); f.value = 'new-look'; f.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    assert.deepEqual(await js(`[document.querySelectorAll('#nl-home [data-nl-agent]').length, document.activeElement.id, document.activeElement.value]`), [1, 'nl-filter', 'new-look'], 'filtered, still typing in it');
+    await js(`document.querySelector('[data-nl-agent="${a.id}"]').click()`);
+    await until(`document.querySelector('#term-wrap').getClientRects().length && document.querySelector('[data-nl-details]')`, 'its session');
+    assert.equal(await shown('#detail-body'), false);
+    await js(`document.querySelector('[data-nl-details]').click()`);
+    assert.equal(await shown('#detail-body'), true);
+    await js(`document.querySelector('[data-nl-details]').click()`);
+    await js(`history.back()`);
+    await until(`document.querySelector('#nl-home').getClientRects().length && document.querySelector('#nl-home h1').textContent === 'Agents'`, 'Back to Agents');
+
+    // It fits a phone, on every place; and it is remembered.
+    await width(390, 780);
+    await reload();
+    assert.equal(await look(), 'new', 'remembered');
+    await until(`${card}`, 'the card again', 20_000);
+    for (const p of ['today', 'agents', 'review', 'projects', 'results']) {
+      await js(`document.querySelector('[data-nl-place="${p}"]').click()`);
+      assert.ok(await js(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('#nl-home').scrollWidth <= document.querySelector('#nl-home').clientWidth`), `${p} fits`);
+    }
+    // Answered on Today: the agent gets the key, and the card goes.
+    await js(`document.querySelector('[data-nl-place="today"]').click()`);
+    await js(`${card}.querySelector('[data-ib="key"][data-key="1"]').click()`);
+    await until(`!${card}`, 'the card gone once answered', 20_000);
+  } finally {
+    await width(1600);
+    await js(`document.querySelector('[data-nl-off]') ?? document.querySelector('[data-nl-more]').click()`);
+    await js(`document.querySelector('[data-nl-off]')?.click()`);
+  }
+  assert.equal(await look(), null);
+  assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-bar')], [true, true, false], 'the current design again');
+  assert.equal(await js(`localStorage.getItem('agentmgr.look')`), null);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
