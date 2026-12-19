@@ -9,7 +9,7 @@ const VIEWS = new Set(['today', 'glance', 'readfirst', 'assistant', 'board', 're
 
 export function initDock({ $, onDock, onCloseAll }) {
   const wide = matchMedia('(min-width: 1100px)');
-  const columns = () => wide.matches && !document.body.classList.contains('nav-top');
+  const columns = () => wide.matches && !document.body.classList.contains('nav-top') && document.documentElement.dataset.look !== 'new';
   const docked = () => [...document.querySelectorAll('dialog.docked[open]')];
   const buttonOf = (dialog) => $(`#${dialog.id.replace(/-dialog$/, '')}-btn`);
 

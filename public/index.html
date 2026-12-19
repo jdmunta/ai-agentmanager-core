@@ -10,6 +10,8 @@
       try {
         const t = localStorage.getItem('agentmgr.theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        // The new look, when you turned it on (newlook.js).
+        if (localStorage.getItem('agentmgr.look') === 'new') document.documentElement.dataset.look = 'new';
       } catch {}
     </script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 1l7 7-7 7-7-7z%22 fill=%22%233b5bdb%22/%3E%3C/svg%3E" />
@@ -18,6 +20,7 @@
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/newlook.css" />
   </head>
   <body>
     <header class="topbar">
@@ -105,6 +108,7 @@
             <div class="menu-theme"><span>Theme</span><span class="seg" role="radiogroup" aria-label="Theme"><button type="button" data-theme-set="auto" title="Follow this device's setting">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></span></div>
             <div class="menu-theme" title="The text size of the terminals: an agent's session, split-screen groups and Open Terminal. Kept in this browser."><span>Terminal text</span><span class="seg" role="group" aria-label="Terminal text size"><button type="button" data-term-font="-1" aria-label="Smaller">A−</button><button type="button" data-term-font="0" id="term-font-now" title="Back to 13">13</button><button type="button" data-term-font="1" aria-label="Larger">A+</button></span></div>
             <div class="menu-sep"></div>
+            <button role="menuitem" id="newlook-btn" title="A simpler page: what needs you first, in five places. Kept in this browser; the current design is one click away">Try the new look</button>
             <button role="menuitem" id="support-btn" title="Tell us about a problem or an idea, with a screenshot">Report a problem or idea…</button>
             <button role="menuitem" id="keys-btn" title="Quick actions from the keyboard">Keyboard shortcuts… <kbd>?</kbd></button>
             <button role="menuitem" id="menu-about">About and updates…</button>
