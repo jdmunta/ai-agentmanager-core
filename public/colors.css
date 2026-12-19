@@ -1,0 +1,183 @@
+/* Colors: full palettes for the current design (☰ → Colors), kept per browser. Classic, the default,
+   is style.css alone: everything here is under :root[data-colors]. The top bar and the column of views
+   become a deep frame around the work, in light and in dark; inside it, color says something: the
+   section a view belongs to, the project an agent works in, and what each agent is doing. */
+
+/* ---------- palettes: the frame, the accent on it (--fr-accent) and the page's own colors */
+:root[data-colors="ocean"]  { --fr: #0a2540; --fr-2: #143757; --fr-line: #1f4668; --fr-accent: #4cc2ff; --accent: #0a67b0; --bg: #e9f1f8; --panel-2: #eef5fb; --border: #d3e1ed; --border-strong: #b3c9db; }
+:root[data-colors="grape"]  { --fr: #2b1250; --fr-2: #40206f; --fr-line: #512e85; --fr-accent: #d29bff; --accent: #7d35cf; --bg: #f2ecfa; --panel-2: #f6f1fc; --border: #e0d4ef; --border-strong: #c8b5e0; }
+:root[data-colors="forest"] { --fr: #0b2f2a; --fr-2: #14463e; --fr-line: #1e584e; --fr-accent: #4fe0b0; --accent: #0a6f57; --bg: #e9f4f0; --panel-2: #eff8f5; --border: #cfe3dc; --border-strong: #aecdc2; }
+:root[data-colors="sunset"] { --fr: #3b1a12; --fr-2: #56291d; --fr-line: #6d3829; --fr-accent: #ffab66; --accent: #a8470a; --bg: #faf0e8; --panel-2: #fdf5ef; --border: #eedccd; --border-strong: #d9bea8; }
+:root[data-colors="graphite"] { --fr: #1c2027; --fr-2: #2c323c; --fr-line: #3b434f; --fr-accent: #aeb9ff; --accent: #4450c4; --bg: #eceef2; --panel-2: #f3f4f7; --border: #d9dde4; --border-strong: #bbc2cd; }
+:root[data-colors] { --text: #14202e; --muted: #526174; --green: #0a7442; --yellow: #8f5200; --red: #c3263c; --violet: #6f35e0; --wait: #1f66c9; --pc-l: 34%; }
+@media (prefers-color-scheme: dark) {
+  :root[data-colors]:not([data-theme="light"]) { --text: #eaf0f8; --muted: #9fb0c4; --accent-text: #06121f; --green: #43d68c; --yellow: #ffbd4a; --red: #ff6f83; --violet: #b79cff; --wait: #7db8ff; --pc-l: 70%; }
+  :root[data-colors="ocean"]:not([data-theme="light"])  { --fr: #061a2e; --fr-2: #0f2d49; --fr-line: #173b5c; --accent: #4cc2ff; --bg: #0a1725; --panel: #0f2032; --panel-2: #162b41; --border: #21384f; --border-strong: #335270; }
+  :root[data-colors="grape"]:not([data-theme="light"])  { --fr: #1d0b38; --fr-2: #311757; --fr-line: #42236f; --accent: #c88dff; --bg: #150d22; --panel: #1e1430; --panel-2: #2a1d41; --border: #392a55; --border-strong: #553f7c; }
+  :root[data-colors="forest"]:not([data-theme="light"]) { --fr: #06211d; --fr-2: #0f352e; --fr-line: #18473e; --accent: #4fe0b0; --bg: #0a1a17; --panel: #102521; --panel-2: #17322c; --border: #21443c; --border-strong: #336256; }
+  :root[data-colors="sunset"]:not([data-theme="light"]) { --fr: #27100b; --fr-2: #3f1d14; --fr-line: #54291d; --accent: #ffab66; --bg: #1a0f0b; --panel: #261712; --panel-2: #35221b; --border: #4a3127; --border-strong: #6c4a3c; }
+  :root[data-colors="graphite"]:not([data-theme="light"]) { --fr: #0e1014; --fr-2: #20242c; --fr-line: #2e343e; --accent: #aeb9ff; --bg: #14161b; --panel: #1b1e25; --panel-2: #262a33; --border: #343a45; --border-strong: #4d5563; }
+}
+:root[data-colors][data-theme="dark"] { --text: #eaf0f8; --muted: #9fb0c4; --accent-text: #06121f; --green: #43d68c; --yellow: #ffbd4a; --red: #ff6f83; --violet: #b79cff; --wait: #7db8ff; --pc-l: 70%; }
+:root[data-colors="ocean"][data-theme="dark"]  { --fr: #061a2e; --fr-2: #0f2d49; --fr-line: #173b5c; --accent: #4cc2ff; --bg: #0a1725; --panel: #0f2032; --panel-2: #162b41; --border: #21384f; --border-strong: #335270; }
+:root[data-colors="grape"][data-theme="dark"]  { --fr: #1d0b38; --fr-2: #311757; --fr-line: #42236f; --accent: #c88dff; --bg: #150d22; --panel: #1e1430; --panel-2: #2a1d41; --border: #392a55; --border-strong: #553f7c; }
+:root[data-colors="forest"][data-theme="dark"] { --fr: #06211d; --fr-2: #0f352e; --fr-line: #18473e; --accent: #4fe0b0; --bg: #0a1a17; --panel: #102521; --panel-2: #17322c; --border: #21443c; --border-strong: #336256; }
+:root[data-colors="sunset"][data-theme="dark"] { --fr: #27100b; --fr-2: #3f1d14; --fr-line: #54291d; --accent: #ffab66; --bg: #1a0f0b; --panel: #261712; --panel-2: #35221b; --border: #4a3127; --border-strong: #6c4a3c; }
+:root[data-colors="graphite"][data-theme="dark"] { --fr: #0e1014; --fr-2: #20242c; --fr-line: #2e343e; --accent: #aeb9ff; --bg: #14161b; --panel: #1b1e25; --panel-2: #262a33; --border: #343a45; --border-strong: #4d5563; }
+
+/* ---------- the frame: the top bar, the views and their menus */
+:root[data-colors] .topbar {
+  --bg: var(--fr); --panel: var(--fr); --panel-2: var(--fr-2); --border: var(--fr-line); --border-strong: var(--muted);
+  --text: #f2f6fb; --muted: #b4c3d4; --accent: var(--fr-accent); --accent-text: #06121f; --green: #43d68c; --yellow: #ffbd4a; --red: #ff6f83;
+  color: var(--text); color-scheme: dark;
+}
+:root[data-colors] .badge.attention, :root[data-colors] .topbar .badge.ready { font-weight: 700; }
+:root[data-colors] .topbar .badge.ready:not(:empty) { background: var(--s, var(--accent)); border-color: transparent; color: #06121f; }
+:root[data-colors] .topbar input { background: var(--fr-2); border-color: transparent; }
+:root[data-colors] .topbar input::placeholder { color: var(--muted); }
+:root[data-colors] .top-nav > button::before, :root[data-colors] #top-more-menu > button::before {
+  content: ''; flex: none; display: inline-block; width: 16px; height: 16px; margin-right: 2px; vertical-align: -3px; background: var(--s); -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat;
+}
+:root[data-colors] #top-more-btn::before { display: none; }
+:root[data-colors] .top-nav > button { color: #dbe5f0; }
+:root[data-colors] .top-nav > button:hover { background: color-mix(in srgb, var(--s) 14%, var(--fr)); color: #fff; }
+:root[data-colors] body:not(.nav-top) .top-nav > button.active, :root[data-colors] .top-nav > button.active { background: color-mix(in srgb, var(--s) 26%, var(--fr)) !important; color: #fff !important; }
+:root[data-colors] body:not(.nav-top) .nav-group { color: var(--s); }
+
+/* ---------- the list: a project's color, and what each agent is doing */
+:root[data-colors] .sidebar { background: var(--panel); }
+:root[data-colors] .side-tab::before, :root[data-colors] .d-actions > button:not([data-act="more"])::before {
+  content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat;
+}
+:root[data-colors] .side-tab { padding-inline: 4px; }
+:root[data-colors] .side-tab::before { display: block; margin: 0 auto 3px; width: 17px; height: 17px; }
+:root[data-colors] .side-tab { position: relative; font-size: 12px; }
+:root[data-colors] .side-tab .badge { position: absolute; top: 4px; left: calc(50% + 5px); }
+:root[data-colors] .side-tab.active { color: color-mix(in srgb, var(--accent) 62%, var(--text)); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border-bottom-width: 3px; }
+:root[data-colors] .agent-list li { --pc: hsl(var(--ph, 210) 72% var(--pc-l)); }
+:root[data-colors] .agent-list li.agent::before { left: 0; border: 0; width: 5px; background: var(--pc); }
+:root[data-colors] .agent-list li.agent { padding-left: 18px; box-shadow: none; }
+:root[data-colors] .agent-list li.agent.pr0 { box-shadow: inset -4px 0 0 var(--red); }
+:root[data-colors] .project-head { background: color-mix(in srgb, var(--pc) 15%, var(--panel)); }
+:root[data-colors] .project-head .pname { color: color-mix(in srgb, var(--pc) 62%, var(--text)); }
+:root[data-colors] .project-head .shortcut { background: var(--pc); color: var(--panel); }
+:root[data-colors] .agent-list .proj-name { padding: 0 7px; border-radius: 4px; font-weight: 600; background: color-mix(in srgb, var(--pc) 16%, transparent); color: color-mix(in srgb, var(--pc) 62%, var(--text)); }
+:root[data-colors] .agent-list li.agent.running { background: var(--panel); }
+:root[data-colors] .agent-list li.agent.running.working { background: color-mix(in srgb, var(--green) 9%, var(--panel)); }
+:root[data-colors] .agent-list li.agent.running.attention { background: color-mix(in srgb, var(--red) 10%, var(--panel)); }
+:root[data-colors] .agent-list li.agent:hover { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+:root[data-colors] .agent-list li.agent.selected, :root[data-colors] .agent-list li.agent.running.selected { background: color-mix(in srgb, var(--accent) 17%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+
+/* ---------- states are filled, so they read from across the page */
+:root[data-colors] .pill { --c: var(--muted); border-color: transparent; background: color-mix(in srgb, var(--c) 15%, transparent); color: color-mix(in srgb, var(--c) 62%, var(--text)); font-weight: 600; }
+:root[data-colors] .pill.working { --c: var(--green); }
+:root[data-colors] .pill:is(.waiting, .planning) { --c: var(--wait); }
+:root[data-colors] .pulse-waiting { background: color-mix(in srgb, var(--wait) 55%, transparent); }
+:root[data-colors] .d-head:has(h2 > .pill:is(.waiting, .planning)) { --c: var(--wait); }
+:root[data-colors] .pill:is(.preparing, .exited) { --c: var(--yellow); }
+:root[data-colors] .pill:is(.error, .attention) { --c: var(--red); background: var(--red); color: var(--panel); }
+:root[data-colors] .pulse { height: 7px; }
+:root[data-colors] .tag.merged { color: var(--violet); }
+:root[data-colors] .tag.key-ref { border-color: transparent; background: color-mix(in srgb, var(--violet) 14%, transparent); color: color-mix(in srgb, var(--violet) 62%, var(--text)); }
+
+/* ---------- an agent's page: its state across the top */
+:root[data-colors] .d-head { --c: var(--accent); margin: -16px -20px 0; padding: 16px 20px; background: color-mix(in srgb, var(--c) 12%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--c) 30%, var(--border)); }
+:root[data-colors] .d-head:has(h2 > .pill.working) { --c: var(--green); }
+:root[data-colors] .d-head:has(h2 > .pill:is(.attention, .error)) { --c: var(--red); }
+:root[data-colors] .d-head:has(h2 > .pill:is(.preparing, .exited)) { --c: var(--yellow); }
+:root[data-colors] .d-title h2 { font-size: 20px; }
+:root[data-colors] .d-actions > button:not(.primary)::before { background: var(--accent); }
+:root[data-colors] .d-actions > button[data-act="stop"]::before { background: var(--red); }
+:root[data-colors] .d-actions > button[data-act="changes"]::before { background: var(--green); }
+:root[data-colors] .d-actions > button:is([data-act="side"], [data-act="questions"])::before { background: var(--violet); }
+:root[data-colors] .d-actions > button:is([data-act="timeline"], [data-act="edit"])::before { background: var(--yellow); }
+:root[data-colors] .card { --c: var(--accent); }
+:root[data-colors] .card h3 { color: color-mix(in srgb, var(--c) 62%, var(--text)); }
+:root[data-colors] .grid > .card { border-top: 3px solid var(--c); }
+:root[data-colors] .grid > .card:nth-child(6n + 2) { --c: var(--violet); }
+:root[data-colors] .grid > .card:nth-child(6n + 3) { --c: var(--green); }
+:root[data-colors] .grid > .card:nth-child(6n + 4) { --c: var(--red); }
+:root[data-colors] .grid > .card:nth-child(6n + 5) { --c: var(--yellow); }
+:root[data-colors] .brief-actions button:not(.primary) { border-color: transparent; background: color-mix(in srgb, var(--accent) 12%, transparent); color: color-mix(in srgb, var(--accent) 62%, var(--text)); }
+:root[data-colors] .doc-btn { border-color: transparent; background: var(--panel-2); }
+:root[data-colors] .doc-btn.has { background: color-mix(in srgb, var(--green) 16%, transparent); color: color-mix(in srgb, var(--green) 62%, var(--text)); }
+:root[data-colors] .results { --c: var(--accent); border-color: color-mix(in srgb, var(--c) 35%, transparent); background: color-mix(in srgb, var(--c) 9%, transparent); }
+:root[data-colors] .results.done { --c: var(--green); }
+:root[data-colors] .results.partial { --c: var(--yellow); }
+:root[data-colors] .results.blocked { --c: var(--red); }
+:root[data-colors] .brief-grid h4 { color: var(--accent); }
+:root[data-colors] .need.prompt { background: color-mix(in srgb, var(--red) 7%, var(--panel)); }
+:root[data-colors] .need.question { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+:root[data-colors] .need.stuck { background: color-mix(in srgb, var(--yellow) 8%, var(--panel)); }
+:root[data-colors] .term-bar { background: var(--fr); color: #dbe5f0; }
+:root[data-colors] .term-bar button { border-color: var(--fr-line); color: #dbe5f0; background: var(--fr-2); }
+:root[data-colors] .term-bar button.on, :root[data-colors] .term-bar button.active { border-color: var(--fr-accent); color: #fff; }
+
+/* ---------- the choice: the button in the top bar, and the swatches in the menu */
+#colors-btn { padding: 5px 8px; height: 100%; }
+#colors-btn svg { display: block; }
+#colors-menu { min-width: 170px; }
+#colors-menu button { display: flex; align-items: center; gap: 10px; }
+#colors-menu i { width: 18px; height: 18px; border-radius: 6px; background: var(--sw); box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 35%, transparent); }
+#colors-menu button.on { font-weight: 700; }
+#colors-menu button.on::after { content: '✓'; margin-left: auto; color: var(--accent); }
+.swatches { display: inline-flex; gap: 8px; margin-left: auto; }
+.swatches button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--sw) content-box; background-clip: padding-box; box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent); }
+.swatches button:hover { background: var(--sw); }
+.swatches button.on { border-color: var(--panel); box-shadow: 0 0 0 2px var(--text); }
+@media (max-width: 1100px) { .colors-wrap { display: none; } }
+
+/* ---------- each section of views has its color, and each view its icon */
+:root[data-colors] .nav-group:nth-of-type(1), :root[data-colors] :is(#today-btn, #glance-btn, #readfirst-btn, #assistant-btn, #ask-btn, #board-btn, #watch-btn) { --s: #ffbd4a; }
+:root[data-colors] .nav-group:nth-of-type(2), :root[data-colors] :is(#reviews-btn, #designs-btn, #issues-btn, #bugs-btn, #prd-btn, #docs-btn, #actions-btn) { --s: #ff8ab8; }
+:root[data-colors] .nav-group:nth-of-type(3), :root[data-colors] :is(#decide-btn, #ops-btn, #readiness-btn, #plan-btn, #standup-btn) { --s: #62cbff; }
+:root[data-colors] .nav-group:nth-of-type(4), :root[data-colors] :is(#spend-btn, #value-btn, #quality-btn, #map-btn, #arch-btn, #news-btn) { --s: #5fe3a8; }
+:root[data-colors] .nav-group:nth-of-type(5), :root[data-colors] :is(#mcp-btn, #os-btn, #machine-btn, #screen-btn) { --s: #bca4ff; }
+:root[data-colors] #today-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%224%22/%3E%3Cpath d=%22M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #glance-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z%22/%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%222.8%22/%3E%3C/svg%3E"); }
+:root[data-colors] #readfirst-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 6c-2-1.6-5-2-9-2v14c4 0 7 .4 9 2 2-1.6 5-2 9-2V4c-4 0-7 .4-9 2zM12 6v14%22/%3E%3C/svg%3E"); }
+:root[data-colors] #assistant-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%228%22 width=%2216%22 height=%2211%22 rx=%223%22/%3E%3Cpath d=%22M12 8V4M9 13h.01M15 13h.01%22/%3E%3C/svg%3E"); }
+:root[data-colors] #ask-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M21 12a8 8 0 0 1-8 8H4l2-3.5A8 8 0 1 1 21 12z%22/%3E%3C/svg%3E"); }
+:root[data-colors] #board-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%225%22 height=%2216%22 rx=%221.5%22/%3E%3Crect x=%2210%22 y=%224%22 width=%225%22 height=%2210%22 rx=%221.5%22/%3E%3Crect x=%2217%22 y=%224%22 width=%224%22 height=%2213%22 rx=%221.5%22/%3E%3C/svg%3E"); }
+:root[data-colors] #watch-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%228%22 height=%227%22 rx=%221.5%22/%3E%3Crect x=%2213%22 y=%224%22 width=%228%22 height=%227%22 rx=%221.5%22/%3E%3Crect x=%223%22 y=%2213%22 width=%228%22 height=%227%22 rx=%221.5%22/%3E%3Crect x=%2213%22 y=%2213%22 width=%228%22 height=%227%22 rx=%221.5%22/%3E%3C/svg%3E"); }
+:root[data-colors] #reviews-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%227%22 cy=%226%22 r=%222.3%22/%3E%3Ccircle cx=%227%22 cy=%2218%22 r=%222.3%22/%3E%3Ccircle cx=%2217%22 cy=%2218%22 r=%222.3%22/%3E%3Cpath d=%22M7 8.3v7.4M17 15.7V10a4 4 0 0 0-4-4h-1.500%22/%3E%3C/svg%3E"); }
+:root[data-colors] #designs-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m4 20 1-4L16 5l3 3L8 19zM14 7l3 3%22/%3E%3C/svg%3E"); }
+:root[data-colors] #issues-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%224%22 width=%2216%22 height=%2216%22 rx=%223%22/%3E%3Cpath d=%22m8 12 3 3 5-6%22/%3E%3C/svg%3E"); }
+:root[data-colors] #bugs-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%228%22 y=%228%22 width=%228%22 height=%2211%22 rx=%224%22/%3E%3Cpath d=%22M9 8a3 3 0 0 1 6 0M4 10l4 2M20 10l-4 2M4 19l4-2.500M20 19l-4-2.500M3.500 14.500H8M16 14.500h4.500%22/%3E%3C/svg%3E"); }
+:root[data-colors] #prd-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 3h8l4 4v14H6zM14 3v4h4M9 13l2 2 4-4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #docs-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6%22/%3E%3C/svg%3E"); }
+:root[data-colors] #actions-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M13 3 5 13.500h6L10 21l9-11h-6.500z%22/%3E%3C/svg%3E"); }
+:root[data-colors] #decide-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 4v16M7 20h10M5 7h14M5 7l-2.500 6h5zM19 7l-2.500 6h5z%22/%3E%3C/svg%3E"); }
+:root[data-colors] #ops-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 12h4l3-8 4 16 3-8h4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #readiness-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6zM9 12l2 2 4-4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #plan-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%225%22 width=%2216%22 height=%2215%22 rx=%222%22/%3E%3Cpath d=%22M4 10h16M9 3v4M15 3v4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #standup-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11%22/%3E%3C/svg%3E"); }
+:root[data-colors] #spend-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 20v-7M12 20V5M19 20v-11%22/%3E%3C/svg%3E"); }
+:root[data-colors] #value-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m3 17 6-6 4 4 8-9M15 6h6v6%22/%3E%3C/svg%3E"); }
+:root[data-colors] #quality-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m12 3 2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z%22/%3E%3C/svg%3E"); }
+:root[data-colors] #map-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14%22/%3E%3C/svg%3E"); }
+:root[data-colors] #arch-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%229%22 y=%223%22 width=%226%22 height=%225%22 rx=%221%22/%3E%3Crect x=%223%22 y=%2216%22 width=%226%22 height=%225%22 rx=%221%22/%3E%3Crect x=%2215%22 y=%2216%22 width=%226%22 height=%225%22 rx=%221%22/%3E%3Cpath d=%22M12 8v4M6 16v-4h12v4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #news-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 13h6%22/%3E%3C/svg%3E"); }
+:root[data-colors] #mcp-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #os-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%226%22 y=%226%22 width=%2212%22 height=%2212%22 rx=%222%22/%3E%3Cpath d=%22M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3%22/%3E%3C/svg%3E"); }
+:root[data-colors] #machine-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%2218%22 height=%2216%22 rx=%222%22/%3E%3Cpath d=%22m7 9 3 3-3 3M13 15h4%22/%3E%3C/svg%3E"); }
+:root[data-colors] #screen-btn { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%2218%22 height=%2212%22 rx=%222%22/%3E%3Cpath d=%22M9 20h6M12 16v4%22/%3E%3C/svg%3E"); }
+
+/* ---------- the same for the lists and an agent's actions */
+:root[data-colors] .side-tab[data-tab="agents"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%228%22 width=%2216%22 height=%2211%22 rx=%223%22/%3E%3Cpath d=%22M12 8V4M9 13h.01M15 13h.01%22/%3E%3C/svg%3E"); }
+:root[data-colors] .side-tab[data-tab="inbox"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 13 6.500 5h11L20 13v6H4zM4 13h5l1 2.500h4l1-2.500h5%22/%3E%3C/svg%3E"); }
+:root[data-colors] .side-tab[data-tab="backlog"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01%22/%3E%3C/svg%3E"); }
+:root[data-colors] .side-tab[data-tab="land"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%227%22 cy=%226%22 r=%222.3%22/%3E%3Ccircle cx=%227%22 cy=%2218%22 r=%222.3%22/%3E%3Ccircle cx=%2217%22 cy=%2218%22 r=%222.3%22/%3E%3Cpath d=%22M7 8.3v7.4M17 15.7V10a4 4 0 0 0-4-4h-1.500%22/%3E%3C/svg%3E"); }
+:root[data-colors] .side-tab[data-tab="built"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3 4 7v10l8 4 8-4V7zM4 7l8 4 8-4M12 11v10%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="terminal"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%2218%22 height=%2216%22 rx=%222%22/%3E%3Cpath d=%22m7 9 3 3-3 3M13 15h4%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="stop"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%226%22 y=%226%22 width=%2212%22 height=%2212%22 rx=%222%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="start"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M7 4.500v15l12-7.500z%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="shell"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m5 7 5 5-5 5M12 17h7%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="side"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M21 12a8 8 0 0 1-8 8H4l2-3.5A8 8 0 1 1 21 12z%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="changes"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%227%22 cy=%226%22 r=%222.3%22/%3E%3Ccircle cx=%227%22 cy=%2218%22 r=%222.3%22/%3E%3Ccircle cx=%2217%22 cy=%2218%22 r=%222.3%22/%3E%3Cpath d=%22M7 8.3v7.4M17 15.7V10a4 4 0 0 0-4-4h-1.500%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="questions"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%229%22/%3E%3Cpath d=%22M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .9-1 1.700M12 17h.01%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="overview"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6zM9 12l2 2 4-4%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="overlaps"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m5 5 14 14M19 5 5 19%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="timeline"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%229%22/%3E%3Cpath d=%22M12 7v5l3.500 2%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="edit"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m4 20 1-4L16 5l3 3L8 19zM14 7l3 3%22/%3E%3C/svg%3E"); }
+:root[data-colors] .d-actions > [data-act="plan"] { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%225%22 width=%2216%22 height=%2215%22 rx=%222%22/%3E%3Cpath d=%22M4 10h16M9 3v4M15 3v4%22/%3E%3C/svg%3E"); }
