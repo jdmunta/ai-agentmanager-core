@@ -10,8 +10,9 @@
       try {
         const t = localStorage.getItem('agentmgr.theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-        // The new look, when you turned it on (newlook.js).
-        if (localStorage.getItem('agentmgr.look') === 'new') document.documentElement.dataset.look = 'new';
+        // The palette chosen under Colors (colors.css, menu.js).
+        const c = localStorage.getItem('agentmgr.colors');
+        if (['ocean', 'grape', 'forest', 'sunset', 'graphite'].includes(c)) document.documentElement.dataset.colors = c;
       } catch {}
     </script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 1l7 7-7 7-7-7z%22 fill=%22%233b5bdb%22/%3E%3C/svg%3E" />
@@ -20,7 +21,7 @@
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
     <link rel="stylesheet" href="/style.css" />
-    <link rel="stylesheet" href="/newlook.css" />
+    <link rel="stylesheet" href="/colors.css" />
   </head>
   <body>
     <header class="topbar">
@@ -79,6 +80,17 @@
         </div>
         </nav>
         <button id="new-btn" class="primary" title="New agents: one, a team or a race" aria-label="New agents">+<span class="lbl"> New agents</span></button>
+        <div class="menu-wrap colors-wrap">
+          <button id="colors-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Colors" title="Colors: switch the palette of the page"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2 0-1.500-1-2 0-3s3 0 4.500-.5S21 13.500 21 12a9 9 0 0 0-9-9z"/><path d="M7.500 12h.01M10 7.500h.01M15 8h.01"/></svg></button>
+          <div id="colors-menu" class="menu" role="menu" hidden>
+            <button type="button" role="menuitemradio" data-colors-set="" style="--sw:#4f5bd5"><i></i>Classic</button>
+            <button type="button" role="menuitemradio" data-colors-set="ocean" style="--sw:#0a67b0"><i></i>Ocean</button>
+            <button type="button" role="menuitemradio" data-colors-set="grape" style="--sw:#7d35cf"><i></i>Grape</button>
+            <button type="button" role="menuitemradio" data-colors-set="forest" style="--sw:#0a6f57"><i></i>Forest</button>
+            <button type="button" role="menuitemradio" data-colors-set="sunset" style="--sw:#b04a08"><i></i>Sunset</button>
+            <button type="button" role="menuitemradio" data-colors-set="graphite" style="--sw:#3a4250"><i></i>Graphite</button>
+          </div>
+        </div>
         <div class="menu-wrap">
           <button id="menu-btn" class="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Settings and preferences">
             <span id="me-avatar" class="avatar" aria-hidden="true">·</span><span id="me-name" class="me-name"></span><span class="burger" aria-hidden="true">☰</span>
@@ -106,9 +118,9 @@
             <button role="menuitem" id="remote-btn" class="local-only" title="Open AI Agent Manager from your phone">Remote access…</button>
             <div class="menu-sep"></div>
             <div class="menu-theme"><span>Theme</span><span class="seg" role="radiogroup" aria-label="Theme"><button type="button" data-theme-set="auto" title="Follow this device's setting">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></span></div>
+            <div class="menu-theme menu-colors" title="A palette for the whole page, in light and dark. Kept in this browser"><span>Colors</span><span class="swatches" role="group" aria-label="Colors"><button type="button" data-colors-set="" style="--sw:#4f5bd5" title="Classic" aria-label="Classic"></button><button type="button" data-colors-set="ocean" style="--sw:#0a67b0" title="Ocean" aria-label="Ocean"></button><button type="button" data-colors-set="grape" style="--sw:#7d35cf" title="Grape" aria-label="Grape"></button><button type="button" data-colors-set="forest" style="--sw:#0a6f57" title="Forest" aria-label="Forest"></button><button type="button" data-colors-set="sunset" style="--sw:#b04a08" title="Sunset" aria-label="Sunset"></button><button type="button" data-colors-set="graphite" style="--sw:#3a4250" title="Graphite" aria-label="Graphite"></button></span></div>
             <div class="menu-theme" title="The text size of the terminals: an agent's session, split-screen groups and Open Terminal. Kept in this browser."><span>Terminal text</span><span class="seg" role="group" aria-label="Terminal text size"><button type="button" data-term-font="-1" aria-label="Smaller">A−</button><button type="button" data-term-font="0" id="term-font-now" title="Back to 13">13</button><button type="button" data-term-font="1" aria-label="Larger">A+</button></span></div>
             <div class="menu-sep"></div>
-            <button role="menuitem" id="newlook-btn" title="A simpler page: what needs you first, in five places. Kept in this browser; the current design is one click away">Try the new look</button>
             <button role="menuitem" id="support-btn" title="Tell us about a problem or an idea, with a screenshot">Report a problem or idea…</button>
             <button role="menuitem" id="keys-btn" title="Quick actions from the keyboard">Keyboard shortcuts… <kbd>?</kbd></button>
             <button role="menuitem" id="menu-about">About and updates…</button>

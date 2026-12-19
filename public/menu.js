@@ -25,7 +25,7 @@ export function initMenu({ api, esc, toast, $ }) {
   // Any item closes the menu; its own handler does the rest.
   menu.addEventListener('click', (e) => {
     // The theme buttons keep it open, to compare.
-    if (e.target.closest('button') && !e.target.closest('[data-theme-set], [data-term-font]')) open(false);
+    if (e.target.closest('button') && !e.target.closest('[data-theme-set], [data-colors-set], [data-term-font]')) open(false);
   });
   $('#menu-about').onclick = () => $('#about-btn').click();
 
@@ -406,6 +406,45 @@ export function initMenu({ api, esc, toast, $ }) {
     applyTheme(b.dataset.themeSet);
   });
   applyTheme(theme());
+
+  // ------------------------------------------------------------ Colors: a palette (colors.css), or Classic
+  const COLORS_KEY = 'agentmgr.colors';
+  const colorsBtn = $('#colors-btn');
+  const colorsMenu = $('#colors-menu');
+  const colorsOpen = (on) => {
+    colorsMenu.hidden = !on;
+    colorsBtn.setAttribute('aria-expanded', String(on));
+  };
+  function applyColors(c) {
+    const root = document.documentElement;
+    if (c) root.dataset.colors = c;
+    else delete root.dataset.colors;
+    for (const b of document.querySelectorAll('[data-colors-set]')) {
+      b.classList.toggle('on', b.dataset.colorsSet === c);
+      b.setAttribute(b.getAttribute('role') ? 'aria-checked' : 'aria-pressed', String(b.dataset.colorsSet === c));
+    }
+  }
+  // Both lists stay open after a choice, to compare.
+  for (const list of [menu, colorsMenu])
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-colors-set]');
+      if (!b) return;
+      try {
+        if (b.dataset.colorsSet) localStorage.setItem(COLORS_KEY, b.dataset.colorsSet);
+        else localStorage.removeItem(COLORS_KEY);
+      } catch {}
+      applyColors(b.dataset.colorsSet);
+    });
+  colorsBtn.onclick = () => colorsOpen(colorsMenu.hidden);
+  document.addEventListener('click', (e) => {
+    if (!colorsMenu.hidden && !e.target.closest('.colors-wrap')) colorsOpen(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || colorsMenu.hidden) return;
+    colorsOpen(false);
+    colorsBtn.focus();
+  });
+  applyColors(document.documentElement.dataset.colors ?? '');
 
   // ------------------------------------------------------------ Terminal text size
   const showFont = (n) => {

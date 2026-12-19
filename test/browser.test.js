@@ -3305,84 +3305,62 @@ test('Models scan in the side panel: the models and their prices as a report, th
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
-test('the new look: off until turned on; five places that reach every view, a prompt answered on Today, an agent and Back, and off again', { skip }, async () => {
-  const look = () => js(`document.documentElement.dataset.look ?? null`);
-  const shown = (q) => js(`(() => { const e = document.querySelector(${JSON.stringify(q)}); return Boolean(e && e.getClientRects().length); })()`);
-  assert.equal(await look(), null, 'the current design is the default');
-  assert.equal(await shown('#nl-bar'), false);
-  const [a] = await api('POST', '/agents', { intents: ['New look #ask #run(npm run build)'], workdir: home });
-  const card = `document.querySelector('#nl-home [data-need="prompt:${a.id}"]')`;
-  try {
-    // Turned on with an agent open: it stays open, and its place is one click away.
-    await js(`document.querySelector('[data-tab="agents"]').click()`);
-    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent in the list');
-    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
-    await js(`document.querySelector('#newlook-btn').click()`);
-    assert.equal(await look(), 'new');
-    assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-home')], [false, true, false], 'the open agent stays');
-    await js(`document.querySelector('[data-nl-place="today"]').click()`);
-    assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-home')], [false, false, true], 'the new page in place of the current one');
-    await until(`${card} && /Wants to run\\s*npm run build/.test(${card}.textContent)`, 'the prompt as a card', 20_000);
-    assert.match(await js(`document.querySelector('#nl-home h1').textContent`), /needs? you\.$/);
-
-    // Every view and menu item of the current design is in one of the places, or under More.
-    const reach = await js(`await (async () => {
-      const got = [];
-      for (const p of ['today', 'agents', 'review', 'projects', 'results']) {
-        document.querySelector('[data-nl-place="' + p + '"]').click();
-        got.push(...[...document.querySelectorAll('#nl-home [data-nl-view]')].map((b) => b.dataset.nlView));
-      }
-      document.querySelector('[data-nl-more]').click();
-      got.push(...[...document.querySelectorAll('#nl-more [data-nl-view]')].map((b) => b.dataset.nlView));
-      const want = [...document.querySelectorAll('#top-nav button[id], #menu button[role="menuitem"][id]')].filter((b) => !b.hidden && getComputedStyle(b).display !== 'none' && !['top-more-btn', 'newlook-btn'].includes(b.id)).map((b) => b.id);
-      document.querySelector('#nl-more').close();
-      return want.filter((id) => !got.includes(id));
-    })()`);
-    assert.deepEqual(reach, [], 'nothing is out of reach');
-
-    // A view opens from its place; a list is full width, and Back returns to the place.
-    await js(`document.querySelector('[data-nl-place="projects"]').click()`);
-    await js(`document.querySelector('[data-nl-view="tab:backlog"]').click()`);
-    await until(`document.querySelector('#backlog-view').getClientRects().length && !document.querySelector('#nl-home').getClientRects().length`, 'the backlog');
-    await js(`document.querySelector('[data-nl-back]').click()`);
-    await until(`document.querySelector('#nl-home').getClientRects().length && document.querySelector('#nl-home h1').textContent === 'Projects'`, 'back on Projects');
-    await js(`document.querySelector('[data-nl-view="plan-btn"]').click()`);
-    await until(`document.querySelector('#plan-dialog').open`, 'Plan');
-    await js(`document.querySelector('#plan-dialog').close()`);
-
-    // An agent from the list: its session has the page, Details shows the rest; the browser's Back returns.
-    await js(`document.querySelector('[data-nl-place="agents"]').click()`);
-    await js(`{ const f = document.querySelector('#nl-filter'); f.focus(); f.value = 'new-look'; f.dispatchEvent(new Event('input', { bubbles: true })); }`);
-    assert.deepEqual(await js(`[document.querySelectorAll('#nl-home [data-nl-agent]').length, document.activeElement.id, document.activeElement.value]`), [1, 'nl-filter', 'new-look'], 'filtered, still typing in it');
-    await js(`document.querySelector('[data-nl-agent="${a.id}"]').click()`);
-    await until(`document.querySelector('#term-wrap').getClientRects().length && document.querySelector('[data-nl-details]')`, 'its session');
-    assert.equal(await shown('#detail-body'), false);
-    await js(`document.querySelector('[data-nl-details]').click()`);
-    assert.equal(await shown('#detail-body'), true);
-    await js(`document.querySelector('[data-nl-details]').click()`);
-    await js(`history.back()`);
-    await until(`document.querySelector('#nl-home').getClientRects().length && document.querySelector('#nl-home h1').textContent === 'Agents'`, 'Back to Agents');
-
-    // It fits a phone, on every place; and it is remembered.
-    await width(390, 780);
-    await reload();
-    assert.equal(await look(), 'new', 'remembered');
-    await until(`${card}`, 'the card again', 20_000);
-    for (const p of ['today', 'agents', 'review', 'projects', 'results']) {
-      await js(`document.querySelector('[data-nl-place="${p}"]').click()`);
-      assert.ok(await js(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('#nl-home').scrollWidth <= document.querySelector('#nl-home').clientWidth`), `${p} fits`);
+test('Colors: Classic until a palette is chosen, from the top bar or the menu; kept after a reload; readable in light and dark', { skip }, async () => {
+  const colors = () => js(`document.documentElement.dataset.colors ?? null`);
+  const pick = (c) => js(`document.querySelector('#menu [data-colors-set="${c}"]').click()`);
+  assert.equal(await colors(), null, 'Classic is the default');
+  const classic = await js(`getComputedStyle(document.querySelector('.topbar')).backgroundColor`);
+  // Text against what is behind it, through tints: the lowest contrast of what is on screen.
+  const worst = () => js(`(() => {
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = (v) => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+    const over = (t, b) => [0, 1, 2].map((i) => t[i] * t[3] + b[i] * (1 - t[3]));
+    const lum = (v) => { const [r, g, b] = v.map((x) => ((x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const back = (el) => { const s = []; for (let e = el; e; e = e.parentElement) { const v = rgba(getComputedStyle(e).backgroundColor); s.push(v); if (v[3] > 0.99) break; } return s.reverse().reduce((b, v) => over(v, b), [255, 255, 255]); };
+    let low = { ratio: 99 };
+    for (const el of document.querySelectorAll('.top-nav > button, .nav-group, .topbar button, .side-tab, #agent-list li.agent:not(.idle) :is(.name, .proj-name, .pill, .tag, .mono), .d-title h2 > span, .d-title .intent, .d-actions > button, #detail-body .card h3, #detail-body .doc-btn, #detail-body .brief-actions button')) {
+      if (!el.getClientRects().length || el.disabled || !el.textContent.trim()) continue;
+      const b = back(el), t = over(rgba(getComputedStyle(el).color), b), [x, y] = [lum(t), lum(b)].sort((p, q) => q - p);
+      const ratio = (x + 0.05) / (y + 0.05);
+      if (ratio < low.ratio) low = { ratio: Math.round(ratio * 100) / 100, what: el.className + ' ' + (el.id || el.textContent.trim().slice(0, 20)) };
     }
-    // Answered on Today: the agent gets the key, and the card goes.
-    await js(`document.querySelector('[data-nl-place="today"]').click()`);
-    await js(`${card}.querySelector('[data-ib="key"][data-key="1"]').click()`);
-    await until(`!${card}`, 'the card gone once answered', 20_000);
+    return low;
+  })()`);
+  try {
+    const id = await js(`document.querySelector('#agent-list li[data-id]').dataset.id`);
+    await js(`document.querySelector('#agent-list li[data-id="${id}"]').click()`);
+    await until(`document.querySelector('#detail-body .d-head')`, 'an agent open');
+    const seen = new Set([classic]);
+    const faint = [];
+    for (const c of ['ocean', 'grape', 'forest', 'sunset', 'graphite']) {
+      await pick(c);
+      assert.equal(await colors(), c);
+      for (const t of ['light', 'dark']) {
+        await js(`document.querySelector('#menu [data-theme-set="${t}"]').click()`);
+        await new Promise((r) => setTimeout(r, 200)); // buttons fade to their color
+        seen.add(await js(`getComputedStyle(document.querySelector('.topbar')).backgroundColor`));
+        const low = await worst();
+        if (low.ratio < 4.5) faint.push(`${c} ${t}: ${low.what} ${low.ratio}`);
+      }
+    }
+    assert.deepEqual(faint, [], 'every text is readable (4.5:1)');
+    assert.equal(seen.size, 11, 'each palette has its own frame, in light and in dark');
+    assert.equal(await js(`[...document.querySelectorAll('#top-nav > button[id]')].filter((b) => b.id !== 'top-more-btn' && !getComputedStyle(b).getPropertyValue('--i')).length`), 0, 'every view has its icon');
+    await reload();
+    assert.equal(await colors(), 'graphite', 'kept');
+    // The button in the top bar: a choice applies at once and the list stays, to compare; Escape closes it.
+    await js(`document.querySelector('#colors-btn').click()`);
+    await js(`document.querySelector('#colors-menu [data-colors-set="grape"]').click()`);
+    assert.deepEqual([await colors(), await js(`document.querySelector('#colors-menu').hidden`)], ['grape', false]);
+    assert.deepEqual(await js(`[...document.querySelectorAll('[data-colors-set].on')].map((b) => b.dataset.colorsSet)`), ['grape', 'grape'], 'both lists show it');
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    assert.equal(await js(`document.querySelector('#colors-menu').hidden`), true);
   } finally {
-    await width(1600);
-    await js(`document.querySelector('[data-nl-off]') ?? document.querySelector('[data-nl-more]').click()`);
-    await js(`document.querySelector('[data-nl-off]')?.click()`);
+    await js(`document.querySelector('#menu [data-theme-set="auto"]').click()`);
+    await pick('');
   }
-  assert.equal(await look(), null);
-  assert.deepEqual([await shown('.topbar'), await shown('.layout'), await shown('#nl-bar')], [true, true, false], 'the current design again');
-  assert.equal(await js(`localStorage.getItem('agentmgr.look')`), null);
-  assert.deepEqual(errors, [], 'no errors on the page');
+  assert.equal(await colors(), null);
+  assert.equal(await js(`localStorage.getItem('agentmgr.colors')`), null);
+  assert.equal(await js(`getComputedStyle(document.querySelector('.topbar')).backgroundColor`), classic, 'Classic is as it was');
+  assert.deepEqual(errors, []);
 });

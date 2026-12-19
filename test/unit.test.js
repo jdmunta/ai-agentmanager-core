@@ -14309,27 +14309,3 @@ test('Remote Control lost (a network outage) is turned on again at an empty prom
   AgentManager.prototype.reconnectRemote.call(fake, (t += 10 * min));
   assert.deepEqual(queued(), []);
 });
-
-test('the new look: every view has one place, cards keep their place, what can wait is apart, and what merged lately', async () => {
-  const { PLACES, splitNeeds, steady, mergedLately } = await import('../public/newlook.js');
-  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  const all = Object.values(PLACES).flatMap((p) => p.views);
-  assert.equal(new Set(all).size, all.length, 'no view is in two places');
-  for (const v of all) assert.ok(v.startsWith('tab:') ? html.includes(`data-tab="${v.slice(4)}"`) : html.includes(`id="${v}"`), `${v} is on the page`);
-
-  const { now, later } = splitNeeds([{ kind: 'prompt' }, { kind: 'close' }, { kind: 'question' }, { kind: 'stuck' }, { kind: 'rule' }]);
-  assert.deepEqual([now.map((i) => i.kind), later.map((i) => i.kind)], [['prompt', 'question', 'stuck'], ['close', 'rule']]);
-
-  assert.deepEqual(steady(['new', 'a', 'b'], ['a', 'gone', 'b']), ['a', 'b', 'new'], 'a new one goes after those on screen, one answered leaves');
-  assert.deepEqual(steady(['a', 'b'], []), ['a', 'b']);
-
-  const at = Date.parse('2026-12-19T12:00:00Z');
-  const pr = (n, days, hours, extra = {}) => ({ url: `u/${n}`, state: 'MERGED', mergedAt: new Date(at - days * 86_400_000).toISOString(), openedAt: new Date(at - days * 86_400_000 - hours * 3_600_000).toISOString(), ...extra });
-  const r = mergedLately([
-    { projectInfo: { name: 'shop' }, prs: [pr(1, 1, 2), pr(2, 2, 4), pr(3, 9, 1), pr(4, 1, 1, { source: 'mentioned' }), pr(5, 1, 1, { state: 'OPEN' })] },
-    { projectInfo: { name: 'app' }, prs: [pr(1, 1, 2), pr(6, 3, 9)] },
-    { prs: [] },
-  ], { now: at });
-  assert.deepEqual(r, { total: 3, projects: [{ name: 'shop', n: 2 }, { name: 'app', n: 1 }], medianHours: 4 }, 'each once; not older, open or only mentioned ones');
-  assert.deepEqual(mergedLately([]), { total: 0, projects: [], medianHours: null });
-});

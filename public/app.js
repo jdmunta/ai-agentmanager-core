@@ -4,7 +4,7 @@ import { marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import { touchScroll } from '/touchscroll.js';
 import { pulseStrip } from '/pulse.js';
-import { cancelDialog, overPage } from '/back.js';
+import { cancelDialog } from '/back.js';
 import { initBackground } from '/background.js';
 import { initHold } from '/hold.js';
 import { initDictate } from '/dictate.js';
@@ -97,7 +97,6 @@ import { initReadFirst, readFirstRow } from '/readfirst.js';
 import { initGlance } from '/glance.js';
 import { checklistRows } from '/checklist.js';
 import { initColumns } from '/columns.js';
-import { initNewLook } from '/newlook.js';
 import { initDock } from '/dock.js';
 import { initUnderstand } from '/understand.js';
 import { richCopy } from '/termcopy.js';
@@ -124,8 +123,6 @@ let moreFor = null;
 // Views docked in the pane at the right (dock.js) and the columns shown (columns.js), set up at the end.
 let dock = null;
 let columns = null;
-// The new look (newlook.js), off until turned on; set up at the end.
-let newLook = null;
 const loginHash = location.hash.match(/(?:^#|&)login=([\w-]+)/)?.[1] ?? null;
 // From the hub: #ticket=<one-time ticket>&go=<agent>/term
 const ticketHash = location.hash.match(/(?:^#|&)ticket=([\w-]+)/)?.[1] ?? null;
@@ -540,7 +537,7 @@ initPalette({
 $('#keys-btn').onclick = () => keysUi.help();
 
 /** The agents in the list as shown (collapsed projects left out), top to bottom. */
-const listedIds = () => newLook?.isOn() ? newLook.ids() : [...document.querySelectorAll('#agent-list li.agent[data-id]')].filter((li) => li.offsetParent).map((li) => li.dataset.id);
+const listedIds = () => [...document.querySelectorAll('#agent-list li.agent[data-id]')].filter((li) => li.offsetParent).map((li) => li.dataset.id);
 
 /** The next or previous agent in the list; from a terminal (Ctrl+Shift), its terminal. */
 function stepAgent(dir, { withTerm = false } = {}) {
@@ -570,7 +567,6 @@ function shortcut(act) {
   if (act === 'new') return $('#new-btn').click();
   if (act === 'ask') return $('#ask-btn').click();
   if (act === 'filter') {
-    if (newLook?.isOn()) return newLook.focusFilter();
     $('#filter').focus();
     return $('#filter').select();
   }
@@ -1470,11 +1466,15 @@ const prioChip = (p, { always = false } = {}) =>
 
 const noRepo = (a) => a.kind === 'general' || a.kind === 'assistant';
 
+// A project's color, the same everywhere and every time (shown with a palette on: ☰ → Colors).
+const PROJECT_HUES = [205, 325, 150, 32, 265, 185, 355, 95, 235, 295, 60, 15];
+const projectHue = (key) => PROJECT_HUES[[...String(key ?? '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PROJECT_HUES.length];
+
 function agentItem(a, { project = false } = {}) {
   const st = statusOf(a);
   const idle = !isActive(a);
   const p = project && a.projectInfo && !['other', 'general', 'assistant'].includes(a.projectInfo.key) ? a.projectInfo : null;
-  return `<li data-id="${a.id}" ${a.kind === 'general' || a.kind === 'assistant' ? '' : 'draggable="true" '}class="agent pr${a.priority ?? 2} ${a.id === selectedId ? 'selected' : ''} ${idle ? 'idle' : ''} ${a.runtime.running ? `running ${st}` : ''}">
+  return `<li data-id="${a.id}" style="--ph:${projectHue(a.projectInfo?.name)}" ${a.kind === 'general' || a.kind === 'assistant' ? '' : 'draggable="true" '}class="agent pr${a.priority ?? 2} ${a.id === selectedId ? 'selected' : ''} ${idle ? 'idle' : ''} ${a.runtime.running ? `running ${st}` : ''}">
     <div class="line1">${prioChip(a.priority ?? 2, { always: listOrder === 'priority' })}${a.results?.outcome === 'blocked' ? '<span class="outcome-mark blocked" title="Blocked" aria-label="Blocked"></span>' : a.results?.outcome === 'done' ? '<span class="outcome-mark done" title="Done" aria-label="Done"></span>' : ''}<span class="name" title="${esc(describeTitle(a) || (a.kind === 'assistant' ? 'Finds new work and starts agents for it' : 'General session'))}">${esc(a.name)}</span>${flags(a)}<span class="pill ${st}">${pillText(st)}</span></div>
     ${a.status === 'preparing' && a.progress ? `<div class="progress-line">${esc(progressText(a.progress))}</div>` : ''}
     <div class="meta">
@@ -1623,7 +1623,7 @@ function renderList() {
       const n = g.agents.length;
       // While filtering, show every match; otherwise respect collapsed projects.
       const open = filterText || listRunning || !collapsed.has(g.key) || g.agents.some((a) => a.id === selectedId);
-      return `<li class="project ${open ? 'open' : ''}" data-key="${esc(g.key)}" data-move="${esc(dropRef(g))}">
+      return `<li class="project ${open ? 'open' : ''}" style="--ph:${projectHue(g.name)}" data-key="${esc(g.key)}" data-move="${esc(dropRef(g))}">
         <button class="project-head" data-toggle="${esc(g.key)}" aria-expanded="${open}" title="${esc(g.full || g.name)}">
           <span class="caret">${open ? '▾' : '▸'}</span>
           ${g.shortcut ? `<span class="shortcut" data-rename="${esc(g.shortcut)}" title="Shortcut: type @${esc(g.shortcut)} to filter, or use it as the project when adding agents (click to rename)">${esc(g.shortcut)}</span>` : ''}
@@ -1751,7 +1751,6 @@ function showTab(tab) {
   if (tab === 'land') landUi.load();
   renderBacklog();
   renderInbox();
-  newLook?.onTab(tab);
 }
 for (const b of document.querySelectorAll('.side-tab')) b.onclick = () => showTab(b.dataset.tab);
 
@@ -3297,7 +3296,6 @@ const VIEWS = {
   standup: () => standupUi?.render(),
   glance: () => glanceUi?.render(),
   readfirst: () => readFirstUi.render(),
-  look: () => newLook?.render(),
 };
 const ALL_VIEWS = Object.keys(VIEWS);
 
@@ -3365,7 +3363,6 @@ function select(id) {
   // Closing the terminal puts its agent in the address; the one switched to goes there after.
   if (term.agentId && term.agentId !== id) term.close();
   history.replaceState(null, '', id ? `#${id}` : '#');
-  newLook?.onSelect(id);
   render();
 }
 
@@ -5641,7 +5638,7 @@ function handleEvent(msg) {
     else if (msg.agent.hunting) bugsUi.changed();
     // The detail, terminal and document views show one agent; another agent's update leaves them be.
     return invalidate([
-      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst', 'look',
+      'list', 'backlog', 'land', 'inbox', 'race', 'team', 'glance', 'readfirst',
       ...(watchUi.isOpen() ? ['watch'] : []),
       ...(groupsUi?.count() ? ['groups'] : []),
       ...(standupUi.isOpen() ? ['standup'] : []),
@@ -6611,30 +6608,6 @@ columns = initColumns({
 // Map takes the same pane in the three columns; a view or an agent picked there closes it.
 const closeMap = () => mapUi.isOpen() && mapUi.show(false);
 dock = initDock({ $, onDock: () => (columns.showPage(), closeMap()), onCloseAll: () => dock.columns() && closeMap() });
-newLook = initNewLook({
-  $,
-  esc,
-  morph,
-  overPage,
-  ago,
-  agents,
-  statusOf,
-  describe,
-  needs: () => inboxItems().filter((i) => !focusState.on || needClass(i.kind) === 'judgement'),
-  needCard,
-  groupCards: (items) => promptGroups(items).map(groupCard),
-  projects: () => projectsState,
-  select,
-  // A running agent opens with its session, as picking it from a list on a phone does.
-  openAgent: (id) => (select(id), agents.get(id)?.runtime.running && term.open(id)),
-  selected: () => selectedId,
-  showTab,
-  closeViews: () => (closeMap(), watchUi.isOpen() && watchUi.show(false)),
-  sortAgents: (list) => [...list].sort((a, b) => rank(a) - rank(b) || usedAt(b).localeCompare(usedAt(a))),
-  redraw: () => render(),
-});
-$('#nl-home').addEventListener('click', onNeed);
-$('#nl-home').addEventListener('submit', onNeedSubmit);
 
 boot();
 setInterval(renderDetail, 30_000); // keep "x ago" labels fresh
