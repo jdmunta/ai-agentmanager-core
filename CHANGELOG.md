@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.139.0 (2026-12-20)
+
+- **A simpler agent page you can try.** Turn it on with **☰ → Agent page → Simple**. Full stays the default, nothing is removed, and each browser keeps its own choice.
+  - At most four buttons at the top: the terminal first, then what is waiting for you (questions, a new AI review, changes to review), then Ask on the side. The other actions are under **More**, in groups.
+  - The agent's results come first, then the problem, solution and checks.
+  - The rest opens when you want it: get another view, write a document, change how it works, add a link or note, session and workspace.
+
 ## 1.138.1 (2026-12-20)
 
 - **Fixed: creating an agent could fail with "No snippet named …".** New agents could send the snippets ticked last time when you pressed Create quickly. If a snippet you ticked was deleted on another device, its name is now shown and nothing is added until you press the button again.
