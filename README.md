@@ -1555,6 +1555,14 @@ With a palette on, the layout is the same and color carries meaning:
 - Each project has a color, at the edge of its agents in the list. With many projects, two can share one.
 - What an agent is doing colors its label and the top of its page: red needs you, green is working, blue is waiting.
 
+## A simpler agent page
+
+**☰ → Agent page → Simple** keeps less of an agent's page in view. **Full** is the default, and each browser keeps its own choice.
+
+- **At the top:** at most four buttons. **Open terminal** is always first, then what the agent has waiting for you (questions, a new AI review, changes to review, overlaps), then **Ask on the side**. Every other action is under **More**, in groups.
+- **Its results come first** in the brief, then the problem, solution and checks, and the documents it already has.
+- **The rest is in groups** that open when you want them: get another view, write a document, change how it works, add a link or note, session and workspace. An opened group stays open when you go to another agent.
+
 ## Decision inbox
 
 The **Inbox** tab (and `agentmgr inbox`) lists what needs you, across all agents:
