@@ -427,6 +427,7 @@
           <label class="check"><input type="radio" name="when" value="backlog" /> Queue in backlog</label>
           <label class="check" title="Several agents try the same intent; compare and keep the best"><input type="radio" name="when" value="race" /> Race variants</label>
           <label class="check" title="Agents in roles solve one problem: analyze, critique, implement, test, review"><input type="radio" name="when" value="team" /> Team</label>
+          <label class="check" title="Two to five agents study the problem at once, each for one speciality; one plan you approve; one agent builds it; the specialists check it"><input type="radio" name="when" value="specialists" /> Specialists</label>
           <label class="check">Priority
             <select name="priority" aria-label="Priority">
               <option value="0">P0 urgent</option>
@@ -436,6 +437,7 @@
             </select>
           </label>
         </div>
+        <div id="new-suggest" class="new-suggest" hidden></div>
         <details class="guess-row">
           <summary>Skills and MCP servers <span class="hint">(for this agent only, on top of what Claude Code has here)</span></summary>
           <label>Skills <span class="hint">a SKILL.md, a skill's folder or a folder of skills someone shared, one a line</span>
@@ -465,6 +467,14 @@
           <label>
             Test command <span class="hint">optional; run in each attempt's worktree to compare</span>
             <input name="testCommand" placeholder="npm test" />
+          </label>
+        </div>
+        <div class="spec-only" hidden>
+          <p class="hint">The specialists study the problem at the same time, each for one thing, and change no code. A lead puts what they found into one plan and shows where they disagree. <b>Nothing is built until you approve the plan.</b> Then the lead builds it alone, and the specialists check the result.</p>
+          <div id="new-specialists"></div>
+          <label>
+            Test command <span class="hint">optional; the lead runs it before the checks</span>
+            <input name="specTest" placeholder="npm test" />
           </label>
         </div>
         <div class="team-only" hidden>

@@ -14358,3 +14358,50 @@ test('the simple agent page: the session first, then only what the agent has wai
   assert.equal(mainActs({ status: 'preparing', runtime: {} })[0], 'plan');
   assert.equal(mainActs({ status: 'error', runtime: {} })[0], 'start', 'setup failed: retry it');
 });
+
+test('specialists: ready-made, saved and new roles, two to five; what each is told', async () => {
+  const { cleanRole, cleanSpecialists, rememberRoles, specialistPrompt, planText, checkText } = await import('../src/specialists.js');
+  const billing = cleanRole({ name: ' Billing rules ', focus: 'Taxes, rounding\nand refunds' });
+  assert.deepEqual(billing, { key: 'billing-rules', label: 'Billing rules', focus: 'Taxes, rounding and refunds', own: true });
+  assert.throws(() => cleanRole({ name: 'Security', focus: 'something else' }), /ready-made/);
+  assert.throws(() => cleanRole({ name: '  ', focus: 'something else' }), /needs a name/);
+  assert.throws(() => cleanRole({ name: 'Billing', focus: 'x' }), /Say what Billing looks at/);
+  const two = cleanSpecialists(['security', { key: 'data', model: 'opus' }]);
+  assert.deepEqual(two.map((r) => [r.key, r.model, r.own]), [['security', null, false], ['data', 'opus', false]]);
+  assert.deepEqual(cleanSpecialists('security, billing-rules', [billing]).map((r) => r.label), ['Security', 'Billing rules']);
+  assert.throws(() => cleanSpecialists(['security']), /Pick 2 to 5/);
+  assert.throws(() => cleanSpecialists(['security', 'performance', 'data', 'api', 'ux', 'docs']), /Pick 2 to 5/);
+  assert.throws(() => cleanSpecialists(['security', 'security']), /twice/);
+  assert.throws(() => cleanSpecialists(['security', 'astrology']), /No specialist "astrology"/);
+  const picked = cleanSpecialists(['security', { name: 'Billing rules', focus: 'Only refunds now' }]);
+  assert.deepEqual(rememberRoles([billing], picked).map((r) => [r.key, r.focus]), [['billing-rules', 'Only refunds now']], 'the latest wording, once; ready-made ones are not kept');
+
+  const team = { settings: { specialists: picked } };
+  const mine = specialistPrompt(team, 'billing-rules', '/t/x');
+  assert.match(mine, /You are the Billing rules specialist[\s\S]*Only refunds now[\s\S]*Never change the project[\s\S]*\/t\/x/);
+  const lead = specialistPrompt(team, null, '/t/x');
+  assert.match(lead, /You lead a small team[\s\S]*Security, Billing rules[\s\S]*Do not change any project files before you are told the plan is approved/);
+  assert.match(planText([['Security', '/t/study-security.md']], '/t/plan-1.md'), /Where the specialists disagree[\s\S]*For you to decide[\s\S]*verdict: ready/);
+  assert.match(planText([], '/t/plan-2.md', { prev: '/t/plan-1.md', note: 'Smaller' }), /wants it changed:\nSmaller/);
+  const { openPoints } = await import('../src/specialists.js');
+  assert.deepEqual(openPoints('No [must] left, two [should].\n1. [should] `a.js:7`: **ends the server**\n- **[must]** Fix it\n[nit] name\nverdict: approve'), [
+    { level: 'should', text: '`a.js:7`: ends the server' },
+    { level: 'must', text: 'Fix it' },
+  ]);
+  assert.match(checkText({ plan: 'p', notes: { round: 2, file: 'i2' }, study: 's', file: 'c2', diff: 'git diff', before: 'c1' }), /Your last check is c1/);
+});
+
+test('the suggestion in New agents: one agent for a focused change, specialists when it touches several areas, a big task for many parts', async () => {
+  const { suggestSetup } = await import('../public/suggest.js');
+  const of = (t) => suggestSetup(t)?.setup ?? null;
+  assert.equal(of('Fix typo'), null, 'too little to go on');
+  assert.equal(of('Fix the typo in the footer of the settings panel'), 'one');
+  assert.equal(of('The login page shows the wrong error after a bad password'), 'one', 'two areas in one sentence are still one change');
+  const s = suggestSetup('Add refunds: a migration for the new table, an API endpoint with permissions checks, and retries when the provider times out');
+  assert.equal(s.setup, 'specialists');
+  assert.deepEqual(s.roles, ['security', 'data', 'api', 'reliability']);
+  assert.match(s.why, /^it touches .* and /);
+  assert.equal(of('Do these:\n- a\n- b\n- c\n- d\n- e\nand keep the tests green'), 'big');
+  assert.equal(of('Migrate the whole codebase from callbacks to promises'), 'big');
+  assert.equal(of('Replace the icon in all three buttons of the toolbar'), 'one', 'all, but not the whole project');
+});

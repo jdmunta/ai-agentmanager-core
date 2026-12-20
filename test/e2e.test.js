@@ -5400,6 +5400,102 @@ test('teams, separate agents: analyst and critic align, implementer, tester and 
   assert.ok(!fs.existsSync(team.dir), 'team folder removed');
 });
 
+test('teams, specialists: they study at once, you approve one plan, the lead builds it, they check it at once until none asks for changes', async () => {
+  const origin = makeOrigin('specialists');
+  const repo = `file://${origin}`;
+  assert.match((await call('POST', '/teams', { intent: 'x', repo, specialists: ['security'] })).body.error, /Pick 2 to 5/);
+  const team = (await call('POST', '/teams', { intent: 'Make login survive token rotation', repo, maxLoops: 2, testCommand: 'npm test', specialists: ['security', { key: 'data', model: 'opus' }, { name: 'Billing rules', focus: 'Refunds and rounding' }] })).body;
+  assert.equal(team.mode, 'specialists');
+  assert.deepEqual(team.members.map((m) => [m.role, m.label]), [['builder', 'Lead'], ['specialist', 'Security'], ['specialist', 'Data'], ['specialist', 'Billing rules']]);
+  const id = (label) => team.members.find((m) => m.label === label).id;
+  const teamNow = async () => (await call('GET', `/teams/${team.id}`)).body;
+  const stage = (want, loop) => waitFor(async () => {
+    const t = await teamNow();
+    return t.stage === want && (loop == null || t.loop === loop) ? t : null;
+  }, 20000, `team ${want} ${loop ?? ''}`);
+  const hand = (file, text) => {
+    const f = path.join(team.dir, file);
+    fs.writeFileSync(f, text);
+    const past = new Date(Date.now() - 5000);
+    fs.utimesSync(f, past, past);
+  };
+  const plan = (body, headers) => call('POST', `/teams/${team.id}/plan`, body, headers);
+  // The role written here is offered again; a ready-made one can't be removed.
+  assert.deepEqual((await call('GET', '/team-roles')).body.filter((r) => r.own).map((r) => r.key), ['billing-rules']);
+  assert.equal((await call('DELETE', '/team-roles/security')).status, 404);
+
+  // All three start at once, in the lead's worktree; the lead waits.
+  const [sec, data] = await Promise.all(['Security', 'Data', 'Billing rules'].map((l) => runningAgent(id(l))));
+  const lead = await agentNow(id('Lead'));
+  assert.equal(lead.status, 'stopped');
+  assert.equal(sec.workdir, lead.workdir);
+  assert.equal(data.sharedWith, lead.id);
+  const launch = await waitFor(() => launches().find((l) => l.args.includes(data.sessionId)), 20000, 'its launch');
+  assert.ok(launch.args.includes('opus'), 'a model of its own');
+  assert.match(launch.args[launch.args.indexOf('--') + 1], /Problem to solve:\nMake login survive[\s\S]*study-data\.md/);
+  assert.match(launch.args[launch.args.indexOf('--append-system-prompt') + 1], /You are the Data specialist[\s\S]*Never change the project/);
+
+  hand('study-security.md', 'Keep the rotation window.\nverdict: ready\n');
+  hand('study-data.md', 'Drop the rotation window.\nverdict: ready\n');
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal((await teamNow()).stage, 'study', 'the plan waits for every study');
+  hand('study-billing-rules.md', 'Nothing here.\nverdict: ready\n');
+  await stage('plan');
+  hand('plan-1.md', '## What we will do\nRotate twice.\n\n## Where the specialists disagree\nSecurity keeps the window, Data drops it: kept.\n\nverdict: ready\n');
+  const asked = await stage('plan-ready');
+  assert.match(asked.plan, /Security keeps the window/);
+  assert.doesNotMatch(asked.plan, /verdict/);
+  assert.equal(asked.tree, undefined, 'kept inside');
+  // Only the person approves; a change needs a note.
+  assert.equal((await fetch(`${base}/api/teams/${team.id}/plan`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', 'x-agentmgr-agent': lead.id }, body: '{}' })).status, 403);
+  assert.equal((await plan({ action: 'change' })).status, 400);
+  await plan({ action: 'change', note: 'Rotate once' });
+  await stage('plan');
+  hand('plan-2.md', '## What we will do\nRotate once.\nverdict: ready\n');
+  assert.match((await stage('plan-ready')).plan, /Rotate once/);
+  await plan({ action: 'ok' });
+  await stage('implement', 1);
+  assert.equal((await plan({})).status, 409, 'once');
+  assert.match(fs.readFileSync(path.join(team.dir, 'plan.md'), 'utf8'), /Rotate once/);
+
+  // Checked by all three at once; one asks for changes. One of them touched the code: you are told.
+  hand('implementation-1.md', 'Done.\nverdict: done\n');
+  await stage('check', 1);
+  await waitFor(() => manager.store.data.teams[team.id].tree, 10000, 'the working copy noted');
+  fs.writeFileSync(path.join(lead.workdir, 'oops.txt'), 'x');
+  hand('check-1-security.md', '1. [must] The old token still works.\nverdict: changes\n');
+  hand('check-1-data.md', 'Fine.\nverdict: approve\n');
+  hand('check-1-billing-rules.md', 'Fine.\nverdict: approve\n');
+  await stage('implement', 2);
+  const told = await waitFor(async () => (await teamNow()).touched, 10000, 'the change noticed');
+  assert.equal(told.stage, 'check');
+  hand('implementation-2.md', 'Fixed.\nverdict: done\n');
+  await stage('check', 2);
+  for (const k of ['security', 'data']) hand(`check-2-${k}.md`, '1. [must] Still.\nverdict: changes\n');
+  hand('check-2-billing-rules.md', 'verdict: approve\n');
+  const blocked = await stage('blocked');
+  assert.equal(blocked.blocked.reason, 'Security, Data still ask for changes after 2 rounds');
+  // One more round, approved by all; then yours to send back or keep.
+  assert.equal((await call('POST', `/teams/${team.id}/resume`, { action: 'nonsense' })).status, 400);
+  assert.ok((await teamNow()).blocked.reason, 'still says why after a refused action');
+  await call('POST', `/teams/${team.id}/resume`, { action: 'continue', note: 'Use the helper' });
+  const third = await stage('implement', 3);
+  assert.match(third.waiting[0].text, /check-2-security\.md \(changes\).*check-2-data\.md \(changes\)/);
+  assert.doesNotMatch(third.waiting[0].text, /check-2-billing/, 'only those that ask for changes');
+  hand('implementation-3.md', 'Fixed.\nverdict: done\n');
+  await stage('check', 3);
+  for (const k of ['security', 'data', 'billing-rules']) hand(`check-3-${k}.md`, `Good.\n${k === 'data' ? '1. [should] Name the column.\n' : ''}verdict: approve\n`);
+  const ready = await stage('ready');
+  assert.deepEqual(ready.open, [{ label: 'Data', level: 'should', text: 'Name the column.' }], 'approved, with what is left open');
+  assert.equal(ready.gaps, false);
+  assert.equal((await call('POST', `/teams/${team.id}/fix-gaps`, { note: 'x' })).status, 409);
+  const done = (await call('POST', `/teams/${team.id}/finalize`, { mode: 'keep' })).body;
+  assert.deepEqual([done.stage, done.outcome], ['done', 'kept']);
+  assert.equal((await call('DELETE', '/team-roles/billing-rules')).status, 200);
+  await call('DELETE', `/teams/${team.id}?agents=1`);
+  assert.ok(!fs.existsSync(lead.workdir), 'worktree removed');
+});
+
 test('teams: a new project without a repository gets a git repo, and the work merges into its main', async () => {
   const messy = path.join(home, 'not-a-repo');
   fs.mkdirSync(messy, { recursive: true });

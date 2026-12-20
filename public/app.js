@@ -13,6 +13,7 @@ import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initSnippets } from '/snippets.js';
 import { initSimplePage } from '/simplepage.js';
+import { initSpecialists } from '/specialists.js';
 import { initLenses } from '/lenses.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
@@ -1837,7 +1838,7 @@ function flags(a) {
     a.archBreaks?.breaks?.length ? `<span class="flag warn" title="${esc(`Its changes break architecture rules: ${a.archBreaks.breaks.map((b) => b.name).join(', ')}. It was told.`)}">⛔</span>` : '',
     q ? `<span class="flag ask" title="${q} open question${q > 1 ? 's' : ''}">?${q > 1 ? q : ''}</span>` : '',
     a.raceId ? `<span class="flag" title="Race attempt${a.variant?.label ? `: ${esc(a.variant.label)}` : ''}">🏁</span>` : '',
-    a.team ? `<span class="flag role" title="Team ${esc(teams.get(a.team.id)?.name ?? '')}: ${esc(a.team.role)}">👥 ${esc(a.team.role)}${a.team.n && teams.get(a.team.id)?.settings.critics > 1 ? ` ${a.team.n}` : ''}</span>` : '',
+    a.team ? `<span class="flag role" title="Team ${esc(teams.get(a.team.id)?.name ?? '')}: ${esc(teamRole(a))}">👥 ${esc(teamRole(a))}${a.team.n && teams.get(a.team.id)?.settings.critics > 1 ? ` ${a.team.n}` : ''}</span>` : '',
     a.forkOf ? `<span class="flag" title="Fork of ${esc(a.forkOf.name)}">⑂</span>` : '',
   ].join('');
 }
@@ -1909,10 +1910,10 @@ function needsFor(a, { both = false } = {}) {
   return items;
 }
 /** Teams waiting on you (approved, or stuck on a disagreement), shown on the lead or the implementer. */
-const teamOwner = (t) => t.members.find((m) => m.role === 'lead' || m.role === 'implementer')?.id;
+const teamOwner = (t) => t.members.find((m) => ['lead', 'implementer', 'builder'].includes(m.role))?.id;
 function teamNeeds() {
   return [...teams.values()]
-    .filter((t) => ['ready', 'blocked'].includes(t.stage) && agents.has(teamOwner(t)))
+    .filter((t) => ['ready', 'blocked', 'plan-ready'].includes(t.stage) && agents.has(teamOwner(t)))
     .map((t) => ({ a: agents.get(teamOwner(t)), kind: 'team', key: `team:${t.id}`, t }));
 }
 /** Tools that built agents (agentkit) wait to run until someone approves. */
@@ -2106,9 +2107,9 @@ function needCard(it, { inDetail = false } = {}) {
       </div>`;
   } else if (it.kind === 'team') {
     const t = it.t;
-    body = `<p class="need-title">${t.stage === 'ready' ? `✓ The reviewer approved <b>${esc(t.name)}</b>${t.gaps ? ', with parts still missing: run a gap round?' : ''}` : `<b>${esc(t.name)}</b> needs a decision: ${esc(t.blocked?.reason ?? '')}`}</p>
+    body = `<p class="need-title">${t.stage === 'plan-ready' ? `The specialists' plan for <b>${esc(t.name)}</b> is ready. Nothing is built until you approve it.` : t.stage === 'ready' ? `✓ The ${t.mode === 'specialists' ? 'specialists' : 'reviewer'} approved <b>${esc(t.name)}</b>${t.gaps ? ', with parts still missing: run a gap round?' : ''}` : `<b>${esc(t.name)}</b> needs a decision: ${esc(t.blocked?.reason ?? '')}`}</p>
       <p class="hint">${esc(t.intent.split('\n')[0].slice(0, 140))}</p>
-      <div class="need-actions"><button class="small primary" data-ib="team-open" data-team="${t.id}">${t.stage !== 'ready' ? 'Decide' : t.gaps ? 'See the gaps' : 'Review and finalize'}</button></div>`;
+      <div class="need-actions"><button class="small primary" data-ib="team-open" data-team="${t.id}">${t.stage === 'plan-ready' ? 'Read the plan' : t.stage !== 'ready' ? 'Decide' : t.gaps ? 'See the gaps' : 'Review and finalize'}</button></div>`;
   } else if (it.kind === 'auto') {
     body = autoNeedHtml(it, { esc, ago });
   } else if (it.kind === 'idea') {
@@ -2654,15 +2655,18 @@ function forkAgent(id, checkpoint) {
 // ------------------------------------------------------------------ teams
 
 const TEAM_STEPS = [['analyze', 'Analyze'], ['discuss', 'Discuss'], ['implement', 'Implement'], ['test', 'Test'], ['review', 'Review'], ['ready', 'Your call'], ['done', 'Done']];
-const STAGE_TEXT = { analyze: 'analyzing', discuss: 'discussing the analysis', implement: 'implementing', test: 'testing', review: 'reviewing', ready: 'approved, waiting for you', gaps: 'starting a round for the gaps', finalizing: 'opening the PR', done: 'done; ready for the next request', blocked: 'waiting for your decision', stopped: 'stopped' };
+const SPEC_STEPS = [['study', 'Study'], ['plan', 'Plan'], ['plan-ready', 'Your OK'], ['implement', 'Build'], ['check', 'Check'], ['ready', 'Your call'], ['done', 'Done']];
+const STAGE_TEXT = { study: 'the specialists are studying it', plan: 'the lead is writing the plan', 'plan-ready': 'the plan is waiting for you', check: 'the specialists are checking it', analyze: 'analyzing', discuss: 'discussing the analysis', implement: 'implementing', test: 'testing', review: 'reviewing', ready: 'approved, waiting for you', gaps: 'starting a round for the gaps', finalizing: 'opening the PR', done: 'done; ready for the next request', blocked: 'waiting for your decision', stopped: 'stopped' };
 const GOOD = new Set(['ready', 'agree', 'done', 'pass', 'approve']);
-const ROLE_NAME = (m) => `${m.role[0].toUpperCase()}${m.role.slice(1)}${m.n && teams.get(openTeamId)?.settings.critics > 1 ? ` ${m.n}` : ''}`;
+/** What an agent is on its team: a specialist's own name, or the role. */
+const teamRole = (a) => teams.get(a.team.id)?.members.find((m) => m.id === a.id)?.label ?? a.team.role;
+const ROLE_NAME = (m) => m.label ? esc(m.label) : `${m.role[0].toUpperCase()}${m.role.slice(1)}${m.n && teams.get(openTeamId)?.settings.critics > 1 ? ` ${m.n}` : ''}`;
 
 function teamBanner(a) {
   if (!a.team) return '';
   const t = teams.get(a.team.id);
   const turn = t?.waiting?.some((w) => w.member === a.id && !w.verdict);
-  return `<div class="bl-banner team">👥 <b>${esc(a.team.role)}</b> on team <b>${esc(t?.name ?? a.team.id)}</b>${t?.mode === 'lead' ? ` · quest ${t.quest ?? 1}` : ''}${t ? ` · ${esc(STAGE_TEXT[t.stage] ?? t.stage)}${t.loop > 1 ? ` · round ${t.loop}` : ''}` : ''}${turn ? ' · <b>its turn</b>' : ''}
+  return `<div class="bl-banner team">👥 <b>${esc(teamRole(a))}</b> on team <b>${esc(t?.name ?? a.team.id)}</b>${t?.mode === 'lead' ? ` · quest ${t.quest ?? 1}` : ''}${t ? ` · ${esc(STAGE_TEXT[t.stage] ?? t.stage)}${t.loop > 1 ? ` · round ${t.loop}` : ''}` : ''}${turn ? ' · <b>its turn</b>' : ''}
     <span class="spacer"></span><button class="small primary" data-team-open="${a.team.id}">Open team</button></div>`;
 }
 
@@ -2675,14 +2679,15 @@ function openTeam(id) {
 }
 
 function teamSteps(t) {
+  const steps = t.mode === 'specialists' ? SPEC_STEPS : TEAM_STEPS;
   const at = ['finalizing', 'gaps'].includes(t.stage) ? 'ready' : t.stage;
-  const idx = TEAM_STEPS.findIndex(([k]) => k === at);
+  const idx = steps.findIndex(([k]) => k === at);
   const stopped = ['blocked', 'stopped'].includes(t.stage);
   // Where a blocked or stopped team got to: the last step anyone finished.
-  const reached = stopped ? Math.max(0, ...t.history.map((h) => TEAM_STEPS.findIndex(([k]) => k === h.stage))) : idx;
-  return TEAM_STEPS.filter(([k]) => k !== 'discuss' || t.settings.critics)
+  const reached = stopped ? Math.max(0, ...t.history.map((h) => steps.findIndex(([k]) => k === h.stage))) : idx;
+  return steps.filter(([k]) => k !== 'discuss' || t.settings.critics)
     .map(([k, label]) => {
-      const i = TEAM_STEPS.findIndex(([x]) => x === k);
+      const i = steps.findIndex(([x]) => x === k);
       const cls = stopped ? (i < reached ? 'done' : i === reached ? 'stop' : '') : i < idx || t.stage === 'done' ? 'done' : i === idx ? 'now' : '';
       return `<span class="team-step ${cls}">${label}</span>`;
     })
@@ -2703,8 +2708,13 @@ function renderTeam() {
   $('#team-stop').hidden = ['done', 'stopped'].includes(t.stage);
   const memberOf = (id) => t.members.find((m) => m.id === id);
   const gate =
-    t.stage === 'ready'
-      ? `<div class="team-gate">${t.gaps
+    t.stage === 'plan-ready'
+      ? `<div class="team-gate"><b>The plan. Nothing is built until you approve it.</b>
+          <article class="md team-plan">${md(t.plan ?? '')}</article>
+          <textarea id="team-note" rows="2" placeholder="A note for the lead, or what should change in the plan"></textarea>
+          <div class="need-actions"><button class="small primary" data-team-act="plan-ok" title="The lead builds it, with your note if you wrote one">Approve and build</button><button class="small" data-team-act="plan-change" title="The lead writes a new plan from your note">Ask for changes</button></div></div>`
+      : t.stage === 'ready'
+      ? `<div class="team-gate">${t.mode === 'specialists' ? `${t.open?.length ? `<b>The specialists are done. ${t.open.length} point${t.open.length > 1 ? 's' : ''} left open:</b><ul class="team-open">${t.open.map((p) => `<li><b>${esc(p.label)}</b> ${md(p.text)}</li>`).join('')}</ul><div class="need-actions"><button class="small" data-team-act="fix-open" title="The lead fixes them, with your note if you wrote one, and the specialists check again">Have ${t.open.length > 1 ? 'them' : 'it'} fixed</button></div>Or take it as it is:` : '<b>✓ The specialists approved it.</b> Look at their checks and the changes, then:'}` : t.gaps
           ? `<b>✓ The reviewer approved the work so far, but parts of the request aren't built yet:</b>
              ${t.gapList ? `<article class="md team-gaps">${md(t.gapList)}</article>` : ''}
              <div class="need-actions"><button class="small primary" data-team-act="fix-gaps" title="Another round, from analysis to review, for what is missing (and your note below)">Run a gap round</button></div>
@@ -2715,7 +2725,7 @@ function renderTeam() {
             : `<button class="small${t.gaps ? '' : ' primary'}" data-team-act="merge" title="Fast-forward ${esc(t.folder ?? '')} to the team's branch">Merge into main</button>
                <button class="small" data-team-act="publish" title="The implementer creates a private GitHub repository, pushes and opens a pull request">Publish to GitHub</button>`}
             <button class="small" data-team-act="keep">Keep the branch${t.remote ? ', no PR' : ''}</button></div>
-          <textarea id="team-note" rows="2" placeholder="${t.gaps ? 'A note for the gap round, or' : 'Or say'} what should change; the implementer fixes it and it goes through test and review again"></textarea>
+          <textarea id="team-note" rows="2" placeholder="${t.gaps ? 'A note for the gap round, or' : 'Or say'} what should change; ${t.mode === 'specialists' ? 'the lead fixes it and the specialists check it again' : 'the implementer fixes it and it goes through test and review again'}"></textarea>
           <div class="need-actions"><button class="small" data-team-act="send-back">Send back</button></div></div>`
       : t.stage === 'blocked'
         ? `<div class="team-gate blocked"><b>${esc(t.blocked.reason)}</b>
@@ -2736,7 +2746,7 @@ function renderTeam() {
     `<ul class="team-timeline">${list.slice().reverse().map((h) => {
       const m = memberOf(h.member);
       const who = t.mode === 'lead' ? `${h.role[0].toUpperCase()}${h.role.slice(1)}${h.n && t.settings.critics > 1 ? ` ${h.n}` : ''}` : m ? ROLE_NAME(m) : esc(h.role);
-      return `<li><span><b>${who}</b> <span class="hint">${ago(h.at)}${h.loop > 1 && ['implement', 'test', 'review'].includes(h.stage) ? ` · r${h.loop}` : ''}</span></span>
+      return `<li><span><b>${who}</b> <span class="hint">${ago(h.at)}${h.loop > 1 && ['implement', 'test', 'review', 'check'].includes(h.stage) ? ` · r${h.loop}` : ''}</span></span>
         <span><span class="verdict-word ${GOOD.has(h.verdict) ? 'good' : 'bad'}">${esc(h.verdict)}</span></span>
         <span><a href="#" data-team-file="${esc(h.file)}">${esc(h.file.split('/').pop())}</a> <span class="summary">${esc(h.summary)}</span></span></li>`;
     }).join('')}</ul>`;
@@ -2748,6 +2758,7 @@ function renderTeam() {
   $('#team-body').innerHTML = `
     ${quest}
     <p>${esc(t.request ?? t.intent)}</p>
+    ${t.touched ? `<p class="hint team-touched">⚠ The working copy changed while the specialists ${t.touched.stage === 'study' ? 'studied' : 'checked'} it (${ago(t.touched.at)}). The lead was told to look and undo what isn't its own.</p>` : ''}
     <div class="team-steps">${teamSteps(t)}</div>
     <p class="hint">${esc(STAGE_TEXT[t.stage] ?? t.stage)}${t.settings.critics ? ` · analysis round ${t.round}` : ''} · build round ${t.loop}${t.newProject ? ` · new project in <code>${esc(t.newProject)}</code>` : ''}${t.branch ? ` · branch <code>${esc(t.branch)}</code>` : ''}${t.outcome === 'merged' ? ' · merged into main' : ''}${t.costUsd ? ` · ${fmtCost(t.costUsd)}` : ''}
       ${t.prs.map((p) => ` · <a href="${esc(p.url)}" target="_blank" rel="noopener">PR #${p.number ?? ''}</a>`).join('')}</p>
@@ -2769,7 +2780,7 @@ function renderTeam() {
       }).join('')}
     </table></div>
     <h3>Handoffs</h3>
-    ${t.history.length ? handoffs(t.history) : '<p class="hint">Nothing handed off yet. The analyst is reading the code.</p>'}
+    ${t.history.length ? handoffs(t.history) : `<p class="hint">Nothing handed off yet. ${t.mode === 'specialists' ? 'The specialists are' : 'The analyst is'} reading the code.</p>`}
     ${asking}
     ${t.quests?.length
       ? `<h3>Earlier requests</h3>${t.quests.slice().reverse().map((q) => `<details class="team-quest"><summary><b>Quest ${q.n}</b> ${esc(q.request.split('\n')[0].slice(0, 100))} <span class="hint">· ${esc(q.outcome)}</span></summary>${q.history.length ? handoffs(q.history) : '<p class="hint">No handoffs.</p>'}</details>`).join('')}`
@@ -2842,12 +2853,15 @@ $('#team-body').addEventListener('click', (e) => {
     publish: () => api('POST', `/teams/${id}/finalize`, { mode: 'publish' }),
     merge: () => api('POST', `/teams/${id}/finalize`, { mode: 'merge' }),
     keep: () => api('POST', `/teams/${id}/finalize`, { mode: 'keep' }),
+    'plan-ok': () => api('POST', `/teams/${id}/plan`, { action: 'ok', note }),
+    'plan-change': () => api('POST', `/teams/${id}/plan`, { action: 'change', note }),
+    'fix-open': () => api('POST', `/teams/${id}/send-back`, { note: `Fix these points the specialists left open:\n${(teams.get(id)?.open ?? []).map((p) => `- ${p.label}: ${p.text}`).join('\n')}${note ? `\n\n${note}` : ''}` }),
     'send-back': () => api('POST', `/teams/${id}/send-back`, { note }),
     'fix-gaps': () => api('POST', `/teams/${id}/fix-gaps`, { note }),
     continue: () => api('POST', `/teams/${id}/resume`, { action: 'continue', note }),
     skip: () => api('POST', `/teams/${id}/resume`, { action: 'skip', note }),
   };
-  const done = { pr: 'The implementer is opening the PR', publish: 'The implementer is publishing it to GitHub', merge: 'Merged into main', keep: 'Done; the branch is kept', 'send-back': 'Sent back to the implementer', 'fix-gaps': 'A gap round started', continue: 'Another round started', skip: 'Moving on' };
+  const done = { 'fix-open': 'The lead is fixing them', 'plan-ok': 'Approved: the lead is building it', 'plan-change': 'The lead is writing a new plan', pr: 'The implementer is opening the PR', publish: 'The implementer is publishing it to GitHub', merge: 'Merged into main', keep: 'Done; the branch is kept', 'send-back': 'Sent back to the implementer', 'fix-gaps': 'A gap round started', continue: 'Another round started', skip: 'Moving on' };
   act(async () => {
     teams.set(id, await calls[b.dataset.teamAct]());
     renderTeam();
@@ -5131,6 +5145,7 @@ $('#recent-bar').addEventListener('click', (e) => {
 const dialog = $('#new-dialog');
 const newFiles = attachBox({ slot: $('#new-attach'), form: $('#new-form'), paste: $('#new-form').intents, esc, toast });
 const newSnippets = initSnippets({ api, $, esc, toast });
+const newSpecialists = initSpecialists({ api, $, esc, toast, morph, openBig: (text) => (dialog.close(), bigUi.openNew(text)), changed: () => syncIntentCount() });
 const newLenses = initLenses({ api, $, esc });
 function renderProjectOptions() {
   $('#project-options').innerHTML = projectsState
@@ -5153,19 +5168,29 @@ function openNewDialog(mode = 'now') {
   syncWhen();
   newSnippets.open();
   newLenses.open();
+  newSpecialists.open();
   dialog.showModal();
   dialog.querySelector('textarea').focus();
 }
+// A race, a team or specialists: one problem, the whole text.
+const ONE_AGENT = ['worktree', 'container', 'plan', 'acceptance', 'outcome', 'discussDesign', 'planReview', 'designDoc', 'demoPage', 'benchmarks', 'skills', 'guessFinish'];
+const WHOLE = new Set(['race', 'team', 'specialists']);
 function syncWhen() {
   const when = dialog.querySelector('input[name="when"]:checked').value;
   dialog.querySelector('.now-only').hidden = when !== 'now';
   dialog.querySelector('.race-only').hidden = when !== 'race';
   dialog.querySelector('.team-only').hidden = when !== 'team';
+  dialog.querySelector('.spec-only').hidden = when !== 'specialists';
+  // Specialists have a plan you approve and checks of their own: these are for single agents.
+  for (const name of ONE_AGENT) {
+    const el = $('#new-form').elements[name];
+    (el.closest('details') ?? el.closest('label')).classList.toggle('spec-off', when === 'specialists');
+  }
   // A race or a team always works on the whole text.
-  dialog.querySelector('.intent-split').hidden = when === 'race' || when === 'team';
+  dialog.querySelector('.intent-split').hidden = WHOLE.has(when);
   // Snippets go on agents' requests, not a race's or a team's.
-  $('#new-snippets').hidden = when === 'race' || when === 'team';
-  $('#new-lenses').hidden = when === 'race' || when === 'team';
+  $('#new-snippets').hidden = WHOLE.has(when);
+  $('#new-lenses').hidden = WHOLE.has(when);
   syncIntentPlaceholder();
   syncIntentCount();
 }
@@ -5173,7 +5198,7 @@ function syncWhen() {
 /** The form's intents: one per line, or the whole text as one (kept as written, blank lines and all). */
 function formIntents(form) {
   const text = form.intents.value;
-  const whole = form.split.value === 'one' || ['race', 'team'].includes(form.when.value);
+  const whole = form.split.value === 'one' || WHOLE.has(form.when.value);
   if (whole) return text.trim() ? [text.trim()] : [];
   return text
     .split('\n')
@@ -5185,10 +5210,10 @@ function syncIntentCount() {
   const form = $('#new-form');
   const when = form.when.value;
   const n = formIntents(form).length;
-  const split = !['race', 'team'].includes(when);
+  const split = !WHOLE.has(when);
   $('#intent-count').textContent = split && n ? (when === 'backlog' ? `${n} item${n > 1 ? 's' : ''}` : `${n} agent${n > 1 ? 's' : ''}`) : '';
   const submit = dialog.querySelector('button[type=submit]');
-  submit.textContent = { backlog: n > 1 ? `Add ${n} to backlog` : 'Add to backlog', race: 'Start race', team: 'Start team' }[when] ?? (n > 1 ? `Create ${n} agents` : 'Create agent');
+  submit.textContent = { backlog: n > 1 ? `Add ${n} to backlog` : 'Add to backlog', race: 'Start race', team: 'Start team', specialists: newSpecialists.count() >= 2 ? `Start ${newSpecialists.count() + 1} agents` : 'Start specialists' }[when] ?? (n > 1 ? `Create ${n} agents` : 'Create agent');
 }
 $('#new-form').intents.addEventListener('input', syncIntentCount);
 for (const r of dialog.querySelectorAll('input[name="split"]')) {
@@ -5212,7 +5237,7 @@ function restoreIntentSplit() {
 }
 function syncIntentPlaceholder() {
   const form = $('#new-form');
-  form.intents.placeholder = form.split.value === 'one' || ['race', 'team'].includes(form.when.value) ? WHOLE_PLACEHOLDER : LINES_PLACEHOLDER;
+  form.intents.placeholder = form.split.value === 'one' || WHOLE.has(form.when.value) ? WHOLE_PLACEHOLDER : LINES_PLACEHOLDER;
 }
 for (const r of dialog.querySelectorAll('input[name="when"]')) r.addEventListener('change', syncWhen);
 // Tickets, requirements, designs and files dropped on the page or on the form fill it in (dropzone.js).
@@ -5275,6 +5300,36 @@ $('#new-form').addEventListener('submit', async (e) => {
       syncWhen();
       openTeam(team.id);
       toast(team.mode === 'lead' ? 'Team started: one lead session with sub-agents' : `Team started: ${team.members.length} agents`);
+    } catch (err) {
+      $('#new-error').textContent = err.message;
+      $('#new-error').hidden = false;
+    }
+    return;
+  }
+  if (f.get('when') === 'specialists') {
+    try {
+      const team = await api('POST', '/teams', {
+        attachments,
+        intent: intents.join('\n'),
+        specialists: newSpecialists.chosen(),
+        testCommand: f.get('specTest') || undefined,
+        autonomy: f.get('autonomy') || undefined,
+        repo: f.get('repo') || undefined,
+        dir: f.get('dir') || undefined,
+        base: f.get('base') || undefined,
+        project: f.get('project') || undefined,
+        permissionMode: f.get('permissionMode') || undefined,
+        model: f.get('model') || undefined,
+        engine: f.get('engine') || undefined,
+        priority: Number(f.get('priority')),
+      });
+      teams.set(team.id, team);
+      dialog.close();
+      e.target.reset();
+      newFiles.clear();
+      syncWhen();
+      openTeam(team.id);
+      toast(`${team.members.length - 1} specialists are studying it; the plan comes to you`);
     } catch (err) {
       $('#new-error').textContent = err.message;
       $('#new-error').hidden = false;

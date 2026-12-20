@@ -188,6 +188,7 @@ import { STUCK_DEFAULTS, detectStuck } from './stuck.js';
 import { Judge, clashPrompt, finishMessage, hash, reviewPrompt, screenPrompt, stripChrome, stuckPrompt } from './judge.js';
 import { findLocalUrls, findSignInLinks, parseCallback, parseUrl } from './preview.js';
 import { Plugins } from './plugins.js';
+import { specialistPrompt } from './specialists.js';
 import { leadPrompt, subagents, teamDir, teamPrompt } from './teams.js';
 import { assistantDir, currentPrompt } from './assistant.js';
 import { learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
@@ -2421,6 +2422,8 @@ export class AgentManager extends EventEmitter {
       if (agent.team.role === 'lead' && team) {
         prompts.push(leadPrompt(team, dir, agent.baseRef));
         agents = subagents(team, dir);
+      } else if (team?.mode === 'specialists') {
+        prompts.push(specialistPrompt(team, agent.team.key ?? null, dir));
       } else {
         prompts.push(teamPrompt(agent.team.role, dir));
       }

@@ -4220,6 +4220,8 @@ export async function main(argv) {
     .option('--max-rounds <n>', 'analysis rounds before it asks you (default 3)')
     .option('--max-loops <n>', 'fix rounds per request before it asks you (default 3)')
     .option('--gap-rounds <n>', 'gap rounds (for what the reviewer says is still missing) it runs without asking you (default 0: it asks first)')
+    .option('--specialists <list>', 'specialists who study it at once, a plan you approve, one builder, then their checks: 2 to 5 of security, performance, data, api, ux, reliability, testing, docs, or yours')
+    .option('--specialist <"Name: what it looks at">', 'a specialist of your own; repeat for more', collect)
     .option('--separate', 'one agent per role instead of one lead session with sub-agents')
     .action(async (problem, opts) => {
       await daemon();
@@ -4228,8 +4230,16 @@ export async function main(argv) {
         intent: problem, repo: opts.repo, dir: opts.dir, project: opts.project, base: opts.base, critics: Number(opts.critics),
         testCommand: opts.test, model: opts.model, models, maxRounds: opts.maxRounds, maxLoops: opts.maxLoops, gapRounds: opts.gapRounds,
         ...(opts.separate ? { mode: 'agents' } : {}),
+        ...(opts.specialists || opts.specialist?.length
+          ? {
+              specialists: [
+                ...String(opts.specialists ?? '').split(',').map((k) => k.trim()).filter(Boolean).map((key) => ({ key, ...(models[key] ? { model: models[key] } : {}) })),
+                ...(opts.specialist ?? []).map((x) => ({ name: x.split(':')[0].trim(), focus: x.split(':').slice(1).join(':').trim() })),
+              ],
+            }
+          : {}),
       });
-      console.log(`${green('👥')} team ${bold(t.id)}: ${t.mode === 'lead' ? `lead ${t.members[0].id}, with ${t.subagents.map((r) => r.role).join(', ')} as sub-agents` : t.members.map((m) => `${m.role} (${m.id})`).join(', ')}`);
+      console.log(`${green('👥')} team ${bold(t.id)}: ${t.mode === 'lead' ? `lead ${t.members[0].id}, with ${t.subagents.map((r) => r.role).join(', ')} as sub-agents` : t.members.map((m) => `${m.label ?? m.role} (${m.id})`).join(', ')}`);
       if (t.newProject) console.log(dim(`  new project: ${t.newProject}`));
       console.log(dim(`  follow it: agentmgr team show ${t.id}`));
     });
@@ -4249,15 +4259,29 @@ export async function main(argv) {
       console.log(dim(`  ${(t.request ?? t.intent).split('\n')[0]}`));
       for (const q of t.quests ?? []) console.log(dim(`  quest ${q.n}: ${q.request.split('\n')[0].slice(0, 60)} (${q.outcome})`));
       console.log(dim(`  folder ${t.dir}${t.branch ? ` · branch ${t.branch}` : ''}`));
-      table(t.members.map((m) => [m.role + (m.n && t.settings.critics > 1 ? ` ${m.n}` : ''), m.id, m.status, m.turn ? 'its turn' : '', m.costUsd ? `$${m.costUsd.toFixed(2)}` : '']), ['ROLE', 'AGENT', 'STATUS', '', 'COST']);
+      table(t.members.map((m) => [(m.label ?? m.role) + (m.n && t.settings.critics > 1 ? ` ${m.n}` : ''), m.id, m.status, m.turn ? 'its turn' : '', m.costUsd ? `$${m.costUsd.toFixed(2)}` : '']), ['ROLE', 'AGENT', 'STATUS', '', 'COST']);
       if (t.history.length) {
         console.log('');
-        table(t.history.map((h) => [h.role, h.verdict, h.file, h.summary.slice(0, 70)]), ['FROM', 'VERDICT', 'FILE', 'SUMMARY']);
+        table(t.history.map((h) => [t.members.find((m) => m.id === h.member)?.label ?? h.role, h.verdict, h.file, h.summary.slice(0, 70)]), ['FROM', 'VERDICT', 'FILE', 'SUMMARY']);
       }
+      if (t.stage === 'plan-ready') console.log(`\n${t.plan}\n\n${yellow('!')} nothing is built until you approve it: agentmgr team plan-ok ${t.id} ["note"], or agentmgr team plan-change ${t.id} "<what to change>"`);
+      if (t.open?.length) console.log(`\n${yellow('!')} left open:\n${t.open.map((p) => `  ${p.label}: ${p.text}`).join('\n')}`);
       if (t.stage === 'ready') console.log(`\n${green('✓')} approved: agentmgr team finalize ${t.id} ${t.remote ? '[--keep]' : '--merge | --publish | --keep'}, or agentmgr team send-back ${t.id} "<what to change>"${t.gaps ? `, or agentmgr team fix-gaps ${t.id}` : ''}`);
       else if (t.stage === 'done' && t.gaps) console.log(`\n${yellow('!')} the last review lists gaps: agentmgr team fix-gaps ${t.id} ["note"]`);
       if (t.stage === 'blocked') console.log(`\n${yellow('!')} decide: agentmgr team continue ${t.id} ["note"], or agentmgr team skip ${t.id}`);
     });
+  for (const [cmd, action, what] of [['plan-ok', 'ok', "Approve the specialists' plan: the lead builds it"], ['plan-change', 'change', "Ask for changes to the specialists' plan"]]) {
+    teamCmd
+      .command(cmd)
+      .description(what)
+      .argument('<team>')
+      .argument(action === 'ok' ? '[note]' : '<note>')
+      .action(async (id, note) => {
+        await daemon();
+        await api('POST', `/teams/${id}/plan`, { action, note });
+        console.log(`${green('→')} ${action === 'ok' ? 'approved; the lead is building it' : 'the lead is writing a new plan'}`);
+      });
+  }
   teamCmd
     .command('finalize')
     .description('Accept the approved work: the implementer opens a PR, or --merge / --publish / --keep')
