@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.141.1 (2026-12-20)
+
+**A minimal intent file to try intent files with.**
+
+- `docs/examples/intent-minimal.yaml` describes a temperature converter with four ids. Each one can be shown on a laptop, so the work can reach the merge without you accepting anything by hand.
+- The README's intent files section links to it, and it ships in the package.
+
 ## 1.141.0 (2026-12-20)
 
 **Intent files: work judged on the ids of a Software Design Plane L2 intent.**
