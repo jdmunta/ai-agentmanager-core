@@ -4670,11 +4670,12 @@ test('models scan: the models a repo uses and where, priced on the providers\' p
   const done = await waitFor(async () => (await call('GET', `/agents/${a.id}/side`)).body.turns.find((x) => x.id === id && x.status !== 'running'), 20000, 'the scan in the panel');
   assert.equal(done.text, '4 models found; 3 suggestions to cut costs.');
   assert.match(done.handoff, /^A models scan of this repository suggests these changes to cut AI costs:\n- Switch gpt-4o to gpt-4o-mini at app\/classify\.py:4 \(Labels support tickets\)\. Risk: Some labels may slip\. Before changing it, check: Label 50 past tickets with both\./);
-  const before = (await call('GET', '/backlog')).body.items.length;
+  // The new items by id, not by place: the backlog is in priority order, and other tests leave items of their own.
+  const had = new Set((await call('GET', '/backlog')).body.items.map((i) => i.id));
   const tasks = (await call('POST', `/agents/${a.id}/models-scan/tasks`, { turn: id })).body;
   assert.equal(tasks.added, 3);
-  const items = (await call('GET', '/backlog')).body.items.slice(-3);
-  assert.equal((await call('GET', '/backlog')).body.items.length, before + 3);
+  const items = (await call('GET', '/backlog')).body.items.filter((i) => !had.has(i.id));
+  assert.equal(items.length, 3);
   assert.match(items.map((i) => i.title ?? i.intent).join('\n'), /Switch gpt-4o to gpt-4o-mini at app\/classify\.py:4/);
   assert.equal((await call('POST', `/agents/${a.id}/models-scan`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, "the person's to start");
   for (const i of items) await call('DELETE', `/backlog/${i.id}`);
