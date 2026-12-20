@@ -3562,3 +3562,51 @@ test('Specialists in New agents: suggested from the request, roles picked or wri
   }
   assert.deepEqual(errors, [], 'no errors on the page');
 });
+
+test('Intent files: checked as they attach, the language picked beside them, and the ids on the agent page', { skip }, async () => {
+  const good = 'id: shop\ngoal: Coupons\ncapabilities:\n  - id: cap_apply\n    description: Apply a coupon\nscale:\n  sustained_rps: 10\nslos:\n  - id: slo_p99\n    metric: latency_p99_ms\n    comparator: "<="\n    target: 50\n';
+  const attach = (name, text) => js(`{ const i = document.querySelector('#new-attach input[type=file]'); const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)})); i.files = dt.files; i.dispatchEvent(new Event('change')); }`);
+  const box = () => js(`document.querySelector('#new-intent').hidden ? null : document.querySelector('#new-intent').textContent.replace(/\\s+/g, ' ').trim()`);
+  await js(`document.querySelector('#new-btn').click()`);
+  await attach('broken.yaml', 'id: x\ngoal: g\nslos:\n  - id: a\n');
+  await until(`/does not follow the intent schema/.test(document.querySelector('#new-intent').textContent)`, 'its problems');
+  assert.match(await box(), /scale: is required[\s\S]*slos\[0\]\.metric: is required/);
+  const form = `document.querySelector('#new-form')`;
+  await js(`${form}.intents.value = 'Build the coupon service'; ${form}.dir.value = ${JSON.stringify(path.join(home, 'intent-ui'))}; ${form}.requestSubmit()`);
+  assert.match(await js(`document.querySelector('#new-error').textContent`), /intent file does not follow the schema/);
+  await js(`document.querySelector('#new-attach [data-drop]').click()`);
+  await until(`document.querySelector('#new-intent').hidden`, 'gone with the file');
+  await attach('shop.yaml', good);
+  await until(`document.querySelector('#new-intent select[name=language]')`, 'the summary');
+  assert.match(await box(), /Intent file shop\.yaml: Coupons 2 ids, 2 required \(1 capability, 1 objective\)/);
+  await js(`document.querySelector('#new-intent select[name=language]').value = 'go'`);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#new-dialog').scrollWidth <= document.querySelector('#new-dialog').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#new-error').hidden = true; ${form}.requestSubmit()`);
+  await until(`(await (await fetch('/api/agents')).json()).some((x) => x.intentSpec?.id === 'shop')`, 'the agent', 20_000);
+  const a = (await api('GET', '/agents')).find((x) => x.intentSpec?.id === 'shop');
+  assert.equal(a.intentSpec.language, 'go');
+  try {
+    await js(`document.querySelector('[data-tab="agents"]').click()`);
+    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'it in the list');
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await until(`document.querySelector('#detail-body [data-intent-box]')`, 'its intent row', 20_000);
+    assert.match(await js(`document.querySelector('[data-intent-box] summary').textContent`), /0 of 2 required shown/);
+    await js(`document.querySelector('[data-intent-box] summary').click()`);
+    const bdir = path.join(home, 'briefs', a.id);
+    fs.mkdirSync(bdir, { recursive: true });
+    fs.writeFileSync(path.join(bdir, 'EVIDENCE.md'), '## cap_apply\nStatus: shown\nMethod: test\nResult: 3 pass\n');
+    fs.writeFileSync(path.join(bdir, 'PROOF.md'), '## cap_apply tests\nCommand: go test ./...\nExit: 0\n```\nok\n```\n');
+    await api('GET', `/agents/${a.id}/intent`);
+    await until(`/1 of 2 required shown/.test(document.querySelector('[data-intent-box] summary').textContent)`, 'its evidence', 20_000);
+    assert.ok(await js(`document.querySelector('[data-intent-box]').open`), 'still open');
+    assert.deepEqual(await js(`[...document.querySelectorAll('.intent-table tbody tr')].map((r) => r.querySelector('.tag').textContent)`), ['Shown', 'Not shown']);
+    await js(`{ const n = document.querySelector('[data-intent-note]'); n.value = 'Measured in staging'; document.querySelector('[data-act="intent-accept"]').click(); }`);
+    await until(`/1 accepted by you/.test(document.querySelector('[data-intent-box] summary').textContent)`, 'accepted');
+    assert.match(await js(`document.querySelector('[data-intent-box]').textContent`), /You accepted slo_p99 as they are: Measured in staging/);
+  } finally {
+    await api('DELETE', `/agents/${a.id}`);
+  }
+  assert.deepEqual(errors, [], 'no errors on the page');
+});

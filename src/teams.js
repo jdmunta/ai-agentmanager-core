@@ -1037,12 +1037,19 @@ export class Teams extends EventEmitter {
    * "publish" (no GitHub repository yet): it creates a private one first; "merge": the branch is
    * fast-forwarded into the local base branch; "keep": the branch stays as it is.
    */
-  async finalize(id, { mode, pr } = {}) {
+  async finalize(id, { mode, pr, person = false } = {}) {
     const team = this.get(id);
     if (team.stage !== 'ready') throw err(409, 'The team has nothing waiting for your review');
     mode ??= pr === false ? 'keep' : 'pr';
     if (!['pr', 'publish', 'merge', 'keep'].includes(mode)) throw err(400, 'mode must be pr, publish, merge or keep');
     const owner = this.manager.store.get(team.members.implementer ?? team.members.lead);
+    // Merged here, not through a pull request: its intent file holds it the same way (landing.js, intentspec.js).
+    if (mode === 'merge' && owner?.intentSpec) {
+      this.manager.reloadIntent(owner.id);
+      const s = this.manager.store.get(owner.id).intentSpec;
+      if (!person && !s.unattended) throw err(409, `Not merged by itself: its intent file (${s.file}) says only a person merges it`);
+      if (!s.gate.ok) throw err(409, `Required intent ids not shown yet: ${s.gate.missing.join(', ')}. Accept them as they are on the lead's page to merge anyway`);
+    }
     if (mode === 'keep' || mode === 'merge') {
       if (mode === 'merge') await this.merge(owner);
       Object.assign(team, { stage: 'done', outcome: mode === 'merge' ? 'merged' : 'kept', finishedAt: now() });

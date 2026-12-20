@@ -14,6 +14,7 @@ import { attachBox } from '/attach.js';
 import { initSnippets } from '/snippets.js';
 import { initSimplePage } from '/simplepage.js';
 import { initSpecialists } from '/specialists.js';
+import { initIntentForm, intentRow } from '/intentfile.js';
 import { initLenses } from '/lenses.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
@@ -1226,11 +1227,17 @@ function budgetMeter(cost, budget) {
   return `<span class="chip-gauge budget-gauge ${pct >= 100 ? 'heavy' : pct >= 80 ? 'busy' : 'light'}" role="img" aria-label="${Math.round(pct)}% of its budget"><i style="width:${pct.toFixed(0)}%"></i></span>`;
 }
 
-// Plan steps opened stay open when the detail is drawn again.
+// Plan steps and the intent's ids, opened, stay open when the detail is drawn again.
 const stepsOpen = new Set();
+const intentOpen = new Set();
 document.addEventListener(
   'toggle',
   (e) => {
+    if (e.target.matches?.('[data-intent-box]') && selectedId) {
+      if (e.target.open) intentOpen.add(selectedId);
+      else intentOpen.delete(selectedId);
+      return;
+    }
     if (!e.target.matches?.('[data-plan-steps]') || !selectedId) return;
     if (e.target.open) stepsOpen.add(selectedId);
     else stepsOpen.delete(selectedId);
@@ -1354,6 +1361,7 @@ function briefPanel(a) {
     return `<div class="card brief">
       <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
+    ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
       ${noRepo(a) ? '' : autonomyRow(a, esc)}
       ${planRow(a)}
@@ -1377,6 +1385,7 @@ function briefPanel(a) {
   return `<div class="card brief">
     <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
+    ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
     ${noRepo(a) ? '' : autonomyRow(a, esc)}
     ${planRow(a)}
@@ -4925,6 +4934,11 @@ $('#detail-body').addEventListener('click', async (e) => {
       return mapUi.showDesign(a.id);
     case 'auto-open':
       return autoUi.open(a.id);
+    case 'intent-accept':
+      return act(async () => {
+        await api('POST', `/agents/${a.id}/intent/accept`, { note: btn.closest('details')?.querySelector('[data-intent-note]')?.value });
+        upsert(await api('GET', `/agents/${a.id}`));
+      }, 'Accepted as it is; the agent is told');
     case 'accept-skip':
       return act(async () => upsert(await api('POST', `/agents/${a.id}/acceptance/skip`)), 'Not waiting; the agent goes ahead with its own criteria');
     case 'plan-on':
@@ -5143,7 +5157,8 @@ $('#recent-bar').addEventListener('click', (e) => {
 // ------------------------------------------------------------------ new agents dialog
 
 const dialog = $('#new-dialog');
-const newFiles = attachBox({ slot: $('#new-attach'), form: $('#new-form'), paste: $('#new-form').intents, esc, toast });
+const newIntent = initIntentForm({ api, $, esc });
+const newFiles = attachBox({ slot: $('#new-attach'), form: $('#new-form'), paste: $('#new-form').intents, esc, toast, onChange: (paths) => newIntent.check(paths) });
 const newSnippets = initSnippets({ api, $, esc, toast });
 const newSpecialists = initSpecialists({ api, $, esc, toast, morph, openBig: (text) => (dialog.close(), bigUi.openNew(text)), changed: () => syncIntentCount() });
 const newLenses = initLenses({ api, $, esc });
@@ -5266,6 +5281,13 @@ $('#new-form').addEventListener('submit', async (e) => {
     return;
   }
   const attachments = newFiles.paths().length ? newFiles.paths() : undefined;
+  if (newIntent.blocker()) {
+    $('#new-error').textContent = newIntent.blocker();
+    $('#new-error').hidden = false;
+    return;
+  }
+  // With an intent file: the language it is built in (intentfile.js).
+  const language = newIntent.language();
   if (f.get('when') === 'team') {
     // "analyst=opus reviewer=opus"
     const models = Object.fromEntries(
@@ -5277,6 +5299,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     try {
       const team = await api('POST', '/teams', {
         attachments,
+        language,
         intent: intents.join('\n'),
         critics: Number(f.get('critics')),
         mode: f.get('teamMode') || undefined,
@@ -5297,6 +5320,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       dialog.close();
       e.target.reset();
       newFiles.clear();
+      newIntent.clear();
       syncWhen();
       openTeam(team.id);
       toast(team.mode === 'lead' ? 'Team started: one lead session with sub-agents' : `Team started: ${team.members.length} agents`);
@@ -5310,6 +5334,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     try {
       const team = await api('POST', '/teams', {
         attachments,
+        language,
         intent: intents.join('\n'),
         specialists: newSpecialists.chosen(),
         testCommand: f.get('specTest') || undefined,
@@ -5327,6 +5352,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       dialog.close();
       e.target.reset();
       newFiles.clear();
+      newIntent.clear();
       syncWhen();
       openTeam(team.id);
       toast(`${team.members.length - 1} specialists are studying it; the plan comes to you`);
@@ -5349,6 +5375,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     try {
       const race = await api('POST', '/races', {
         attachments,
+        language,
         intent: intents.join('\n'),
         variants,
         testCommand: f.get('testCommand') || undefined,
@@ -5364,6 +5391,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       dialog.close();
       e.target.reset();
       newFiles.clear();
+      newIntent.clear();
       syncWhen();
       openRace(race.id);
       toast(`Race started: ${race.rows.length} attempts`);
@@ -5406,6 +5434,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       dialog.close();
       e.target.reset();
       newFiles.clear();
+      newIntent.clear();
       showTab('backlog');
       toast(`Queued ${added.length} item${added.length > 1 ? 's' : ''}`);
     } catch (err) {
@@ -5417,6 +5446,7 @@ $('#new-form').addEventListener('submit', async (e) => {
   try {
     const created = await api('POST', '/agents', {
         attachments,
+        language,
       priority: Number(f.get('priority')),
       intents,
       repo: f.get('repo') || undefined,
@@ -5446,6 +5476,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     dialog.close();
     e.target.reset();
       newFiles.clear();
+      newIntent.clear();
     select(created[0].id);
     toast(`Created ${created.length} agent${created.length > 1 ? 's' : ''}`);
     if (f.get('discussDesign')) sideChat.open(created[0], { design: true, start: created[0].intent });

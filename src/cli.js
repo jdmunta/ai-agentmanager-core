@@ -333,6 +333,8 @@ export async function main(argv) {
     .option('-m, --model <model>', 'model (for the chosen engine)')
     .option('-e, --engine <engine>', 'agent engine: claude (default), codex, antigravity, muse, or local (local-codex, local-opencode, local-claude) with --model <server>/<model>: see agentmgr models')
     .option('--file-attach <path>', 'attach a file to the request (a screenshot, a log); repeat for more', collect)
+    .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
+    .option('--language <name>', 'with an intent file: rust (the default for a new project), go or typescript; a project already in a language keeps it')
     .option('--container', 'run each agent in its own Docker container (see agentmgr sandbox)')
     .option('--no-container', 'run on this computer even if containers are the default')
     .option('--plan', 'while a repo URL clones, plan the task with Claude (moves into the repo when ready)')
@@ -356,10 +358,11 @@ export async function main(argv) {
       await daemon();
       // commander sets worktree=true for --no-worktree's default; only send it when the user chose.
       const worktreeSource = cmd.getOptionValueSource('worktree');
-      const attachments = await uploadFiles(opts.fileAttach);
+      const attachments = await uploadFiles([...(opts.intentFile ? [opts.intentFile] : []), ...(opts.fileAttach ?? [])]);
       const created = await api('POST', '/agents', {
         intents,
         attachments,
+        language: opts.language,
         isolation: cmd.getOptionValueSource('container') === 'cli' ? (opts.container ? 'container' : '') : undefined,
         repo: opts.repo,
         dir: opts.dir,
@@ -1339,6 +1342,49 @@ export async function main(argv) {
         if (a.total > a.hits.length) console.log(dim(`  … ${a.total - a.hits.length} more: agentmgr search ${words.join(' ')} --agent ${a.id}`));
       }
       if (r.more) console.log(dim(`… and ${r.more} more agents`));
+    });
+
+  const intentCmd = program.command('intent').description('Intent files (Software Design Plane L2): check one, see where an agent stands on its ids, accept the rest as they are');
+  intentCmd
+    .command('check')
+    .description('Check an intent file against the schema, without starting anything')
+    .argument('<yaml>')
+    .action(async (file) => {
+      const { readIntent } = await import('./intentspec.js');
+      try {
+        const s = readIntent(fs.readFileSync(file, 'utf8'), file);
+        const req = s.elements.filter((e) => e.required).length;
+        console.log(`${green('✓')} ${bold(s.id)}: ${s.goal}`);
+        console.log(`  ${s.elements.length} ids, ${req} required: ${['capability', 'objective', 'invariant', 'cost'].map((k) => [k, s.elements.filter((e) => e.kind === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${n > 1 ? k.replace(/y$/, 'ie') + 's' : k}`).join(', ')}`);
+        if (!s.unattended) console.log('  only a person merges it (auto_promote: false)');
+        for (const w of s.warnings) console.log(yellow(`  ! ${w}`));
+      } catch (e) {
+        console.error(red(`✗ ${e.message.split(': ')[0]}`));
+        for (const p of e.problems ?? [e.message]) console.error(`  - ${p}`);
+        process.exitCode = 1;
+      }
+    });
+  intentCmd
+    .command('show')
+    .description("Where an agent's intent ids stand: shown, estimated, violated or not shown, and whether it may merge")
+    .argument('<agent>')
+    .option('--json', 'print JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const v = await api('GET', `/agents/${encodeURIComponent(ref)}/intent`);
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      const { intentMarkdown } = await import('./intentspec.js');
+      process.stdout.write(`${intentMarkdown(v, v.name)}\n`);
+    });
+  intentCmd
+    .command('accept')
+    .description('Take the required ids that are not shown as they are, so the work may merge; the agent is told')
+    .argument('<agent>')
+    .argument('[note]', 'why, for the record and the agent')
+    .action(async (ref, note) => {
+      await daemon();
+      const v = await api('POST', `/agents/${encodeURIComponent(ref)}/intent/accept`, { note });
+      console.log(`${green('✓')} accepted as they are: ${v.accepted.ids.join(', ')}`);
     });
 
   program
@@ -4223,12 +4269,15 @@ export async function main(argv) {
     .option('--specialists <list>', 'specialists who study it at once, a plan you approve, one builder, then their checks: 2 to 5 of security, performance, data, api, ux, reliability, testing, docs, or yours')
     .option('--specialist <"Name: what it looks at">', 'a specialist of your own; repeat for more', collect)
     .option('--separate', 'one agent per role instead of one lead session with sub-agents')
+    .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
+    .option('--language <name>', 'with an intent file: rust (the default for a new project), go or typescript; a project already in a language keeps it')
     .action(async (problem, opts) => {
       await daemon();
+      const attachments = await uploadFiles(opts.intentFile ? [opts.intentFile] : []);
       const models = Object.fromEntries((opts.roleModel ?? []).map((p) => p.split('=')).filter(([k, v]) => k && v));
       const t = await api('POST', '/teams', {
         intent: problem, repo: opts.repo, dir: opts.dir, project: opts.project, base: opts.base, critics: Number(opts.critics),
-        testCommand: opts.test, model: opts.model, models, maxRounds: opts.maxRounds, maxLoops: opts.maxLoops, gapRounds: opts.gapRounds,
+        testCommand: opts.test, model: opts.model, models, maxRounds: opts.maxRounds, maxLoops: opts.maxLoops, gapRounds: opts.gapRounds, attachments, language: opts.language,
         ...(opts.separate ? { mode: 'agents' } : {}),
         ...(opts.specialists || opts.specialist?.length
           ? {

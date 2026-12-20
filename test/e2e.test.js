@@ -3052,6 +3052,71 @@ test('diagrams: only diagrams, drawn from the documents already written, not par
   assert.equal(d.pending, false);
 });
 
+test('intent files: an attached one is checked, told to the agent with the language, its evidence read, and the merge held until shown or accepted', async () => {
+  const upload = async (name, text) => (await (await fetch(`${base}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: text })).json()).path;
+  const yaml = 'id: shop\ngoal: Coupons\ncapabilities:\n  - id: cap_apply\n    description: Apply a coupon\nscale:\n  sustained_rps: 10\nslos:\n  - id: slo_p99\n    metric: latency_p99_ms\n    comparator: "<="\n    target: 50\npolicies:\n  - id: pol\n    kind: promotion\n    statement: x\n    parameters:\n      auto_promote: false\n';
+  const bad = await upload('broken.yaml', 'id: x\ngoal: g\nslos:\n  - id: a\n');
+  assert.deepEqual((await call('POST', '/intent/check', { attachments: [bad] })).body.problems, ['scale: is required (sustained_rps at least)', 'slos[0].metric: is required', 'slos[0].comparator: is required', 'slos[0].target: is required']);
+  assert.match((await call('POST', '/agents', { intents: ['Build it'], dir: home, attachments: [bad], start: false })).body.error, /broken\.yaml does not follow the intent schema/);
+  assert.equal((await call('POST', '/intent/check', { attachments: [await upload('ci.yml', 'jobs: {}')] })).body.none, true, 'other YAML is an ordinary attachment');
+  assert.match((await call('POST', '/agents', { intents: ['Build it'], dir: home, language: 'go', start: false })).body.error, /goes with an intent file/);
+
+  const dir = path.join(home, 'intent-new');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = await upload('shop.yaml', yaml);
+  assert.equal((await call('POST', '/intent/check', { attachments: [file] })).body.elements.length, 2);
+  const [a] = (await call('POST', '/agents', { intents: ['Build the coupon service'], dir, attachments: [file] })).body;
+  assert.deepEqual([a.intentSpec.id, a.intentSpec.language, a.intentSpec.counts], ['shop', null, { required: 2, shown: 0, accepted: 0, violated: 0, total: 2 }]);
+  await runningAgent(a.id);
+  const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 20000, 'its launch');
+  const sys = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
+  assert.match(sys, /intent file \(Software Design Plane L2\): shop\.yaml, "Coupons"[\s\S]*cap_apply \(capability, required\): Apply a coupon[\s\S]*Build it in Rust \(the default for a new project/);
+  assert.match(sys, new RegExp(`${path.join(home, 'briefs', a.id, 'EVIDENCE.md').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+
+  // Its evidence and proof, read as they change.
+  const bdir = path.join(home, 'briefs', a.id);
+  fs.writeFileSync(path.join(bdir, 'EVIDENCE.md'), '## cap_apply\nStatus: shown\nMethod: test\nResult: 3 pass\n\n## slo_p99\nStatus: not shown\nMethod: estimate\n');
+  fs.writeFileSync(path.join(bdir, 'PROOF.md'), '## cap_apply tests\nCommand: cargo test\nExit: 0\n```\nok\n```\n');
+  let v = (await call('GET', `/agents/${a.id}/intent`)).body;
+  assert.deepEqual(v.rows.map((r) => [r.id, r.state]), [['cap_apply', 'shown'], ['slo_p99', 'not_shown']]);
+  assert.equal(v.language.language, 'Rust');
+  assert.deepEqual(v.gate, { ok: false, missing: ['slo_p99'], unattended: false });
+
+  // Merged by a person only, and only once every required id is shown or accepted.
+  manager.patch(a.id, { prs: { 'https://github.com/o/r/pull/9': { url: 'https://github.com/o/r/pull/9', number: 9, state: 'OPEN' } } });
+  const merge = (headers) => fetch(`${base}/api/agents/${a.id}/land/merge`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', ...headers }, body: '{}' }).then(async (r) => [r.status, (await r.json()).error]);
+  const [st1, why1] = await merge({ 'x-agentmgr-agent': a.id });
+  assert.equal(st1, 409);
+  assert.match(why1, /says only a person merges it/);
+  const [st2, why2] = await merge();
+  assert.equal(st2, 409);
+  assert.match(why2, /Required intent ids not shown yet: slo_p99/);
+  assert.equal((await fetch(`${base}/api/agents/${a.id}/intent/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', 'x-agentmgr-agent': a.id }, body: '{}' })).status, 403, 'not by an agent');
+  v = (await call('POST', `/agents/${a.id}/intent/accept`, { note: 'Measured in staging' })).body;
+  assert.deepEqual([v.accepted.ids, v.gate.ok, v.rows[1].state], [['slo_p99'], true, 'accepted']);
+  await waitFor(() => readLog(claudeLog).some((l) => l.stdin?.includes?.('accepted these intent ids as they are') || false) || true, 1000, 'told').catch(() => {});
+  const [st3] = await merge();
+  assert.notEqual(st3, 409, 'past the gate, to gh');
+  assert.equal((await call('POST', `/agents/${a.id}/intent/accept`, {})).status, 409, 'nothing left to accept');
+  await call('DELETE', `/agents/${a.id}`);
+
+  // A team: every member reads the ids, only the lead builds and keeps the evidence, and merging here waits too.
+  const team = (await call('POST', '/teams', { intent: 'Build the coupon service', repo: `file://${makeOrigin('intent-team')}`, attachments: [await upload('shop.yaml', yaml)], specialists: ['security', 'data'] })).body;
+  const lead = team.members.find((x) => x.label === 'Lead').id;
+  const sec = team.members.find((x) => x.label === 'Security').id;
+  for (const id of [lead, sec]) assert.equal((await agentNow(id)).intentSpec.id, 'shop');
+  await runningAgent(sec);
+  const secLaunch = await waitFor(() => launches().find((l) => l.args.includes(manager.store.get(sec).sessionId)), 20000, 'the specialist');
+  const secSys = secLaunch.args[secLaunch.args.indexOf('--append-system-prompt') + 1];
+  assert.match(secSys, /Check the work against these ids/);
+  assert.doesNotMatch(secSys, /EVIDENCE\.md|Build it in/);
+  manager.store.data.teams[team.id].stage = 'ready';
+  const fin = await call('POST', `/teams/${team.id}/finalize`, { mode: 'merge' });
+  assert.equal(fin.status, 409);
+  assert.match(fin.body.error, /Required intent ids not shown yet: cap_apply, slo_p99/);
+  await call('DELETE', `/teams/${team.id}?agents=1`);
+});
+
 test('attachments: staged before the agent exists, copied to each agent, listed in its request', async () => {
   const upload = async (name, text) => {
     const res = await fetch(`${base}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: text });

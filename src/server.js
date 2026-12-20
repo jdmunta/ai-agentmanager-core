@@ -1925,7 +1925,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
 
   api.get('/races', wrap(() => races.list()));
   // Attachments: copied once to a shared folder and listed in the request every attempt gets.
-  const withFiles = ({ attachments, ...body } = {}) => ({ ...body, intent: manager.withSharedAttachments(body.intent, attachments) });
+  // One intent file (intentspec.js) read once for all the agents a team or race starts.
+  const withFiles = ({ attachments, ...body } = {}) => ({ ...body, intentSpec: manager.intentIn(attachments) ?? undefined, intent: manager.withSharedAttachments(body.intent, attachments) });
   api.post('/races', wrap((req) => races.create(withFiles(req.body ?? {}))));
   // Try the other path: the path it weighed and did not take, raced against the one it took (races.js).
   api.post('/agents/:id/try-path', wrap((req) => {
@@ -2987,7 +2988,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/land/fix', wrap((req) => landing.fix(req.params.id, req.body ?? {})));
   api.get('/agents/:id/pr-impact', wrap((req) => manager.prImpact(req.params.id, req.query.url)));
   api.post('/agents/:id/pr-impact/post', wrap((req) => manager.postPrImpact(req.params.id, req.body?.url)));
-  api.post('/agents/:id/land/merge', wrap((req) => landing.merge(req.params.id, req.body ?? {})));
+  // Merged by the person unless an agent asks (an intent file can allow only that, intentspec.js).
+  api.post('/agents/:id/land/merge', wrap((req) => landing.merge(req.params.id, { ...(req.body ?? {}), person: !req.headers['x-agentmgr-agent'] })));
+  // Intent files (intentspec.js): check one before starting, see where an agent's ids stand, accept the rest as they are.
+  api.post('/intent/check', wrap((req) => {
+    try {
+      return manager.intentIn(req.body?.attachments) ?? { none: true };
+    } catch (e) {
+      // A file that breaks the schema: its problems, all of them, to show beside it.
+      if (e.problems) return { error: e.message, problems: e.problems };
+      throw e;
+    }
+  }));
+  api.get('/agents/:id/intent', wrap((req) => manager.intentOf(req.params.id)));
+  api.post('/agents/:id/intent/accept', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Ids are accepted without evidence by the person, not by an agent');
+    return manager.acceptIntent(req.params.id, req.body ?? {});
+  }));
   // On the train is your approval to merge: never an agent's own call.
   const yourTrain = (req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'What goes on the landing train is decided by the person, not by an agent');
@@ -3042,7 +3059,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/teams/:id/resume', wrap((req) => teams.resume(req.params.id, req.body ?? {})));
   api.post('/teams/:id/send-back', wrap((req) => teams.sendBack(req.params.id, req.body?.note)));
   api.post('/teams/:id/fix-gaps', wrap((req) => teams.fixGaps(req.params.id, req.body?.note)));
-  api.post('/teams/:id/finalize', wrap((req) => teams.finalize(req.params.id, { mode: req.body?.mode, pr: req.body?.pr })));
+  api.post('/teams/:id/finalize', wrap((req) => teams.finalize(req.params.id, { mode: req.body?.mode, pr: req.body?.pr, person: !req.headers['x-agentmgr-agent'] })));
   api.post('/teams/:id/stop', wrap((req) => teams.stop(req.params.id)));
   api.post('/teams/:id/ask', wrap((req) => teams.ask(req.params.id, req.body?.text)));
   api.delete('/teams/:id', wrap((req) => teams.remove(req.params.id, { agents: req.query.agents === '1' })));

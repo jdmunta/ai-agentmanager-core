@@ -389,8 +389,15 @@ export class Landing {
   }
 
   /** Merge the PR with gh (or turn on auto-merge so GitHub merges it once it may). */
-  async merge(ref, { url, method, auto = false } = {}) {
+  async merge(ref, { url, method, auto = false, person = false } = {}) {
     const { agent, pr } = this.agentPr(ref, url);
+    // Its intent file (intentspec.js): no merge without a person when it says so, and none before every required id is shown or accepted.
+    if (agent.intentSpec) {
+      this.manager.reloadIntent(agent.id);
+      const s = this.manager.store.get(agent.id).intentSpec;
+      if (!person && !s.unattended) throw err(409, `Not merged by itself: its intent file (${s.file}) says only a person merges it`);
+      if (!s.gate.ok) throw err(409, `Required intent ids not shown yet: ${s.gate.missing.join(', ')}. Accept them as they are on the agent's page to merge anyway`);
+    }
     // A part of a stack merges only after the part below it (stack.js), whoever asks.
     const may = this.manager.stacks?.mayMerge(agent, pr.url);
     if (may && !may.ok) throw err(409, may.why);
