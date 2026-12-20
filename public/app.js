@@ -12,6 +12,7 @@ import { initReady } from '/ready.js';
 import { openStream, post, REMOTE } from '/transport.js';
 import { attachBox } from '/attach.js';
 import { initSnippets } from '/snippets.js';
+import { initSimplePage } from '/simplepage.js';
 import { initLenses } from '/lenses.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
@@ -3063,6 +3064,9 @@ async function fillDrift(a) {
   rows[1].textContent = d.v.found.length ? d.v.line : 'Follows the system design (no imports against it)';
 }
 
+// The simple view of the page below (simplepage.js), when chosen under ☰ → Agent page.
+const simplePage = initSimplePage({ $, esc, redraw: () => renderDetail() });
+
 function renderDetail() {
   renderNeeds();
   const a = agents.get(selectedId);
@@ -3084,9 +3088,7 @@ function renderDetail() {
   const u = a.usage ?? { total: 0 };
   const current = a.sessions.find((s) => s.id === a.sessionId);
 
-  const changed = morph(
-    body,
-    `
+  const html = `
     <div class="d-head">
       <div class="d-title">
         <h2>
@@ -3264,8 +3266,8 @@ function renderDetail() {
         <h3>Notes</h3>
         <textarea class="notes" data-field="notes" placeholder="Anything worth remembering about this agent">${esc(drafts.notes ?? a.notes ?? '')}</textarea>
       </div>
-    </div>`,
-  );
+    </div>`;
+  const changed = morph(body, simplePage.page(html, a));
   if (!changed) return;
 
   renderDiagrams(body);

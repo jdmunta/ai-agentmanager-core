@@ -14345,3 +14345,16 @@ test('Remote Control lost (a network outage) is turned on again at an empty prom
   AgentManager.prototype.reconnectRemote.call(fake, (t += 10 * min));
   assert.deepEqual(queued(), []);
 });
+
+test('the simple agent page: the session first, then only what the agent has waiting, always in the same order', async () => {
+  const { mainActs } = await import('../public/simplepage.js');
+  const open = { workdir: '/w', runtime: { running: true } };
+  assert.deepEqual(mainActs(open), ['terminal', 'side']);
+  assert.deepEqual(mainActs({ ...open, questions: [{ answer: 'yes' }] }), ['terminal', 'side'], 'answered: not in view');
+  assert.deepEqual(mainActs({ ...open, git: { dirtyFiles: 2 } }), ['terminal', 'changes', 'side']);
+  assert.deepEqual(mainActs({ ...open, prs: [{ state: 'MERGED' }], changed: {} }), ['terminal', 'side']);
+  assert.deepEqual(mainActs({ ...open, questions: [{ question: 'Which?' }], aiReview: { verdict: 'partial' }, prs: [{ state: 'OPEN' }], conflicts: [{}] }), ['terminal', 'questions', 'overview', 'changes', 'overlaps', 'side']);
+  assert.deepEqual(mainActs({ ...open, aiReview: { verdict: 'ready', seen: true } }), ['terminal', 'side']);
+  assert.equal(mainActs({ status: 'preparing', runtime: {} })[0], 'plan');
+  assert.equal(mainActs({ status: 'error', runtime: {} })[0], 'start', 'setup failed: retry it');
+});

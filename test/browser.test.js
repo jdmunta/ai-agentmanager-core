@@ -3418,3 +3418,72 @@ test('Colors: Classic until a palette is chosen, from the top bar or the menu; k
   assert.equal(await js(`getComputedStyle(document.querySelector('.topbar')).backgroundColor`), classic, 'Classic is as it was');
   assert.deepEqual(errors, []);
 });
+
+test("The simple agent page: off until chosen; every button of the full one, the main ones at the top, and groups that stay open", { skip }, async () => {
+  const [a] = await api('POST', '/agents', { intents: ['Simple page #question'], workdir: home });
+  await until(`(await (await fetch('/api/agents')).json()).find((v) => v.id === '${a.id}')?.questions?.length === 1`, 'its question', 20_000);
+  // What the page offers: every button and field, by what it does.
+  const offers = () => js(`[...document.querySelectorAll('#detail-body :is(button, a, input, textarea, select)')].map((b) => ['act', 'doc', 'docAll', 'field', 'link', 'copy', 'tokens', 'priority', 'ib'].filter((k) => k in b.dataset).map((k) => k + '=' + b.dataset[k]).join(' ')).filter(Boolean).sort().join('\\n')`);
+  const fold = (id) => `document.querySelector('[data-sp-fold="${id}"]').parentElement.open`;
+  try {
+    await js(`document.querySelector('[data-tab="agents"]').click()`);
+    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'it in the list');
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await until(`document.querySelector('#detail-body .brief-grid') && document.querySelector('#detail-body [data-act="questions"]')`, 'its page with the brief', 20_000);
+    assert.equal(await js(`document.querySelectorAll('#detail-body .sp-folds').length`), 0, 'full until chosen');
+    const before = await offers();
+    await js(`document.querySelector('[data-agentpage-set="simple"]').click()`);
+    await until(`document.querySelector('#detail-body .sp-folds')`, 'the new page');
+    assert.equal(await offers(), before, 'nothing lost, nothing twice');
+    assert.deepEqual(await js(`[...document.querySelectorAll('#detail-body .d-actions > button')].map((b) => b.dataset.act)`), ['terminal', 'questions', 'side']);
+    assert.ok(await js(`document.querySelector('#detail-body .d-actions > [data-act="terminal"]').classList.contains('primary')`));
+    assert.equal(await js(`document.querySelector('#detail-body .brief > h3').nextElementSibling.classList.contains('results')`), true, 'its results first');
+
+    // A group opens, stays open when the page is drawn again, and closes.
+    assert.equal(await js(fold('docs')), false);
+    await js(`document.querySelector('[data-sp-fold="docs"]').click()`);
+    assert.equal(await js(fold('docs')), true);
+    // A note typed in its group stays there, and in focus, when it is saved; it is on the page once the group closes.
+    await js(`document.querySelector('[data-sp-fold="links"]').click()`);
+    await js(`{ const n = document.querySelector('#detail-body .sp-fold [data-field="notes"]'); n.focus(); n.value = 'Ask Pat first'; n.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await until(`(await (await fetch('/api/agents')).json()).find((v) => v.id === '${a.id}')?.notes === 'Ask Pat first'`, 'the note saved');
+    await api('PATCH', `/agents/${a.id}`, { priority: 1 });
+    await until(`document.querySelector('#detail-body [data-priority]').value === '1'`, 'the page drawn again');
+    assert.deepEqual(await js(`[document.activeElement.dataset.field, document.activeElement.value, Boolean(document.activeElement.closest('.sp-fold'))]`), ['notes', 'Ask Pat first', true]);
+    await js(`document.activeElement.blur(); document.querySelector('[data-sp-fold="links"]').click()`);
+    assert.equal(await js(`document.querySelector('#detail-body > .grid [data-field="notes"]')?.value`), 'Ask Pat first');
+    assert.equal(await js(fold('docs')), true, 'still open');
+    assert.equal(await js(fold('session')), false);
+    await js(`document.querySelector('[data-sp-fold="docs"]').click()`);
+    assert.equal(await js(fold('docs')), false);
+
+    // More, in groups; an item does what it did.
+    await js(`document.querySelector('#detail-body [data-act="more"]').click()`);
+    assert.deepEqual(await js(`[...document.querySelectorAll('#detail-body .sp-group-name')].map((g) => g.textContent)`), ['Its work', 'Look deeper', 'Session', 'Set up']);
+    assert.ok(await js(`document.querySelector('#detail-body .d-more .menu').getClientRects().length > 0`));
+    await js(`document.querySelector('#detail-body .sp-group [data-act="timeline"]').click()`);
+    await until(`document.querySelector('dialog[open]')`, 'the timeline');
+    await js(`document.querySelector('dialog[open]').close()`);
+    assert.equal(await js(`document.querySelector('#detail-body .d-more .menu').hidden`), true, 'closed once picked');
+
+    // Kept after a reload.
+    await reload();
+    await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the list again');
+    await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+    await until(`document.querySelector('#detail-body .sp-folds')`, 'still simple');
+    assert.deepEqual(await js(`[...document.querySelectorAll('[data-agentpage-set].on')].map((b) => b.dataset.agentpageSet)`), ['simple']);
+
+    await width(390, 780);
+    await js(`document.querySelector('#detail-body [data-act="more"]').click()`);
+    assert.ok(await js(`(() => { const r = document.querySelector('#detail-body .d-more .menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; })()`), 'More fits a phone');
+    await js(`document.body.click()`);
+  } finally {
+    await width(1600);
+    await js(`document.querySelector('[data-agentpage-set="full"]').click()`);
+  }
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  assert.equal(await js(`document.querySelectorAll('#detail-body :is(.sp-folds, .sp-group)').length`), 0, 'the full page is as it was');
+  assert.deepEqual(errors, [], 'no errors on the page');
+  assert.equal(await js(`localStorage.getItem('agentmgr.agentpage')`), null);
+  await api('DELETE', `/agents/${a.id}`);
+});

@@ -25,7 +25,7 @@ export function initMenu({ api, esc, toast, $ }) {
   // Any item closes the menu; its own handler does the rest.
   menu.addEventListener('click', (e) => {
     // The theme buttons keep it open, to compare.
-    if (e.target.closest('button') && !e.target.closest('[data-theme-set], [data-colors-set], [data-term-font]')) open(false);
+    if (e.target.closest('button') && !e.target.closest('[data-theme-set], [data-colors-set], [data-agentpage-set], [data-term-font]')) open(false);
   });
   $('#menu-about').onclick = () => $('#about-btn').click();
 
