@@ -3430,6 +3430,8 @@ test("The simple agent page: off until chosen; every button of the full one, the
     await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'it in the list');
     await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
     await until(`document.querySelector('#detail-body .brief-grid') && document.querySelector('#detail-body [data-act="questions"]')`, 'its page with the brief', 20_000);
+    // Its token button shows once the transcript is read: not between the two looks compared here.
+    await until(`document.querySelector('#detail-body [data-tokens]')`, 'its tokens', 20_000);
     assert.equal(await js(`document.querySelectorAll('#detail-body .sp-folds').length`), 0, 'full until chosen');
     const before = await offers();
     await js(`document.querySelector('[data-agentpage-set="simple"]').click()`);
