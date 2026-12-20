@@ -1716,6 +1716,8 @@ Attach an intent file to a request in **+ New agents**, a team or a race, and th
 - **Evidence for each id.** The agent keeps `EVIDENCE.md`: for each id, whether it was shown, how (a test, a measurement, a static check, or only an estimate) and what was found. An id counts as **shown** only with a run in its [Proof](#proof-what-it-ran-and-what-it-did-not-do) that exited 0, which you can run again. An estimate is listed as one.
 - **The merge waits.** Capabilities and hard objectives, invariants and cost are required. The pull request does not merge, by you or by anything automatic, until every required id is shown. To merge anyway, accept the rest as it is on the agent's page, with a note for the record. If the file says `auto_promote: false`, only you can merge it.
 
+To try it, start from [docs/examples/intent-minimal.yaml](docs/examples/intent-minimal.yaml), a temperature converter with four ids. Each can be shown on a laptop, so the work can reach the merge without you accepting anything. It is also in the installed package, under `docs/examples`.
+
 On the command line:
 - `agentmgr add "…" --intent-file intent.yaml --language go` starts an agent with the file (`agentmgr team start` takes the same options).
 - `agentmgr intent check intent.yaml` checks a file without starting anything.

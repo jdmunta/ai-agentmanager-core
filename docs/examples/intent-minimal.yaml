@@ -1,0 +1,38 @@
+# A minimal intent file for trying Agent Manager's intent support.
+# Every id here can be shown on a laptop, so the work can reach the merge
+# without anything being accepted by hand. No technology is named: the
+# language is chosen when the agent is started (Rust unless you pick another).
+id: temperature_converter
+version: "1.0"
+goal: Convert temperatures between Celsius and Fahrenheit over HTTP
+
+capabilities:
+  - id: cap_convert
+    description: Convert a temperature given in Celsius or Fahrenheit to the other scale
+
+scale:
+  sustained_rps: 50
+
+slos:
+  - id: slo_p99
+    metric: latency_p99_ms
+    comparator: "<="
+    target: 50
+    unit: ms
+    rationale: At the service, at the sustained rate.
+  - id: slo_errors
+    metric: error_rate
+    comparator: "<="
+    target: 0.01
+    rationale: Valid requests that fail, at the sustained rate.
+
+invariants:
+  - id: inv_rejects_bad_input
+    statement: Input that is not a number, or is below absolute zero, is refused with a clear error and never converted
+
+policies:
+  - id: pol_promotion
+    kind: promotion
+    statement: Only a person merges it.
+    parameters:
+      auto_promote: false
