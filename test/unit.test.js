@@ -14469,4 +14469,9 @@ test('intent files (Software Design Plane L2): the schema, the ids, the language
   assert.equal(m.countsLine(m.countsOf(took)), '1 of 4 required shown, 3 accepted by you');
   assert.match(m.intentPrompt(s, { file: '/b/EVIDENCE.md', language: { language: 'Rust', why: 'the default' } }), /cap_apply \(capability, required\)[\s\S]*slo_recovery \(objective, soft\)[\s\S]*Build it in Rust \(the default\)[\s\S]*\/b\/EVIDENCE\.md/);
   assert.doesNotMatch(m.intentPrompt(s, { builder: false }), /Build it in|EVIDENCE/);
+
+  // The example in docs/ follows the schema, names no technology, and every id is one a laptop can show.
+  const ex = m.readIntent(fs.readFileSync(new URL('../docs/examples/intent-minimal.yaml', import.meta.url), 'utf8'), 'intent-minimal.yaml');
+  assert.deepEqual([ex.elements.map((e) => e.id), ex.warnings, ex.unattended], [['cap_convert', 'slo_p99', 'slo_errors', 'inv_rejects_bad_input'], [], false]);
+  assert.ok(ex.elements.every((e) => e.required));
 });
