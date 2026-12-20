@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.138.1 (2026-12-20)
+
+- **Fixed: creating an agent could fail with "No snippet named …".** New agents could send the snippets ticked last time when you pressed Create quickly. If a snippet you ticked was deleted on another device, its name is now shown and nothing is added until you press the button again.
+- **Fixed: items queued in the backlog from New agents lost some of their choices.** The snippets, "Think it through" and "Measure the outcome" you tick are now kept with the item and reach its agent.
+
 ## 1.138.0 (2026-12-19)
 
 - **Colors: five palettes for the whole page.** Switch with the palette button in the top bar, or **☰ → Colors**: Ocean, Grape, Forest, Sunset and Graphite, each in light and dark. Classic stays the default, the layout is the same, and each browser keeps its own choice.
