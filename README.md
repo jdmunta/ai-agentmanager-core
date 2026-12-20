@@ -1686,6 +1686,27 @@ Either way, the roles hand off through Markdown files in the team's folder (`~/.
 
 **Cost:** a team is up to six sessions on one problem, so expect several times the tokens of a single agent. Pick the model per role, for example a stronger model for the analyst and the reviewer: `analyst=opus reviewer=opus` in the form, or `--role-model` on the command line. Defaults go in config.json under `teams`: `critics`, `maxRounds`, `maxLoops`, `gapRounds`, `models`, `engines` (a critic or reviewer on another engine sees different things).
 
+## Specialists
+
+**+ New agents → Specialists** gives one problem to two to five agents that each look at it for one thing, at the same time. It suits work that touches several areas at once, such as a feature with a migration, an API and permissions. Nothing is built until you approve the plan.
+
+```
+ Study (at once) ──► Plan ──► you: approve, or ask for changes ──► Build ──► Check (at once) ──► you: PR, keep, or send back
+ each specialist     lead                                          lead  ▲   each specialist
+                                                                         └── changes (up to 3 rounds)
+```
+
+- **The roles.** Security, Performance, Data, API, User experience, Reliability, Testing and Docs are ready-made. **Write a role of your own** with a name and what it looks at; it is offered again next time. Each can have its own model.
+- **The plan** is short: what will be done, where the specialists disagree and what the lead chose, what is left out, and what is for you to decide. It waits in your inbox. Add a note when you approve it, or ask for another.
+- **One builder.** Only the lead changes the project, on a branch of its own, so there is nothing to merge between agents. The specialists are told to only read. If the working copy changes while they do, the team view says so and the lead is told to look.
+- **The check.** Each specialist checks the change for its own area. Their *must* points go back to the lead. After 3 rounds it stops and asks you. Points they would still change but did not insist on are listed at the end, with **Have them fixed**.
+- **Agents and cost.** The form says how many agents start (3 specialists and a lead are 4). Expect several times the tokens of a single agent.
+- **The suggestion.** As you write a request, New agents suggests one agent, specialists or a big task, and says why. These are plain rules that run in your browser; nothing is sent anywhere, and it changes nothing until you pick it.
+
+On the command line: `agentmgr team start "…" -d . --specialists security,data --specialist "Billing: rounding and refunds"`, then `agentmgr team show <team>` to read the plan, and `agentmgr team plan-ok <team> ["note"]` or `agentmgr team plan-change <team> "<what to change>"`.
+
+**Which one?** A **team** takes one problem through fixed steps with critics. **Specialists** look at one problem from several sides at once. A **big task** splits a large piece of work between many agents. A **race** tries the same thing several ways.
+
 ## Races
 
 **+ New agents → Race variants** (or `agentmgr race start`) creates one agent per variant. Each runs in its own worktree. A variant is a model, an approach, or both: `opus`, `sonnet | keep the change minimal`, `| use a cache`. **Compare** opens the scoreboard:

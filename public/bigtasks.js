@@ -98,7 +98,7 @@ export function initBigTasks({ api, esc, toast, $, getProjects, rerender }) {
 
   const dlg = $('#big-dialog');
   const f = $('#big-form');
-  function openNew() {
+  function openNew(text = '') {
     const projects = getProjects();
     f.project.innerHTML = projects.map((p) => `<option value="${esc(p.shortcut)}">${esc(p.shortcut)} · ${esc(p.name)}</option>`).join('');
     const also = () => {
@@ -111,6 +111,7 @@ export function initBigTasks({ api, esc, toast, $, getProjects, rerender }) {
     also();
     $('#big-error').hidden = !!projects.length;
     $('#big-error').textContent = projects.length ? '' : 'No projects yet: start an agent in a repo or folder first, or add one with agentmgr project add.';
+    if (text) f.text.value = text;
     dlg.showModal();
     f.text.focus();
   }
@@ -205,6 +206,7 @@ export function initBigTasks({ api, esc, toast, $, getProjects, rerender }) {
     },
     html,
     onClick,
+    openNew,
     count: () => list.filter((b) => b.status === 'review' || b.tasks.some((t) => t.status === 'failed')).length,
   };
 }

@@ -6,6 +6,8 @@
 // reviewer approves, or when the agents can't agree within the round limits.
 // All members share one worktree and branch (the implementer's); only the implementer and the
 // tester change it, one at a time. Teams live in the state file next to the agents.
+// A team of specialists (specialists.js) runs another way: study at once, one plan you approve,
+// one builder, checked by the same specialists at once.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -15,6 +17,7 @@ import { expandHome, paths } from './config.js';
 import { engineOf } from './engines/index.js';
 import * as git from './git.js';
 import { held } from './hold.js';
+import { buildText, checkText, cleanSpecialists, openPoints, planText, rememberRoles, SPECIALISTS, studyText } from './specialists.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const now = () => new Date().toISOString();
@@ -31,6 +34,9 @@ export const VERDICTS = {
   review: ['approve', 'changes'],
   final: ['done'],
   blocked: ['blocked'],
+  study: ['ready'],
+  plan: ['ready'],
+  check: ['approve', 'changes'],
 };
 /** Handoff file names a lead's sub-agents write: kind, role and which round. */
 const FILES = [
@@ -49,7 +55,7 @@ const SYNONYMS = {
 };
 // "gaps": a lead's reviewer approved work that leaves parts of the request unbuilt; the lead is
 // starting the round that builds them.
-const ACTIVE = new Set(['analyze', 'discuss', 'implement', 'test', 'review', 'gaps', 'finalizing']);
+const ACTIVE = new Set(['analyze', 'discuss', 'implement', 'test', 'review', 'gaps', 'finalizing', 'study', 'plan', 'check']);
 
 export const teamDir = (id) => path.join(paths.teams, id);
 
@@ -238,6 +244,7 @@ export class Teams extends EventEmitter {
     this.store = store;
     this.config = config;
     store.data.teams ??= {};
+    store.data.teamRoles ??= []; // the specialists you wrote, offered again
     manager.on('change', (a) => a.team && store.data.teams[a.team.id] && this.emit('change', a.team.id));
     manager.on('removed', (id) => {
       for (const team of Object.values(store.data.teams)) {
@@ -295,6 +302,10 @@ export class Teams extends EventEmitter {
   memberList(team) {
     const m = team.members;
     if (team.mode === 'lead') return [{ role: 'lead', id: m.lead, name: this.manager.store.get(m.lead)?.name ?? null }];
+    if (team.mode === 'specialists') {
+      return [{ role: 'builder', label: 'Lead', id: m.implementer }, ...m.specialists.map((x) => ({ role: 'specialist', key: x.key, label: x.label, id: x.id }))]
+        .map((x) => ({ ...x, name: this.manager.store.get(x.id)?.name ?? null }));
+    }
     return [
       { role: 'analyst', id: m.analyst },
       ...m.critics.map((id, i) => ({ role: 'critic', n: i + 1, id })),
@@ -308,17 +319,20 @@ export class Teams extends EventEmitter {
    * One problem, a team of agents. Needs a repository URL, a git folder or a project (the team
    * works in one worktree). critics: 0-2. models / engines: per role, e.g. { reviewer: "opus" }.
    */
-  create({ intent, name, critics, maxRounds, maxLoops, gapRounds, testCommand, models, engines, mode, ...opts } = {}) {
+  create({ intent, name, critics, maxRounds, maxLoops, gapRounds, testCommand, models, engines, mode, specialists, remember = true, ...opts } = {}) {
     intent = String(intent ?? '').trim();
     if (!intent) throw err(400, 'Describe the problem for the team');
     const defaults = this.config.teams ?? {};
-    const n = Number(critics ?? defaults.critics ?? 1);
+    const chosen = specialists || mode === 'specialists' ? cleanSpecialists(specialists, this.store.data.teamRoles) : null;
+    if (chosen) mode = 'specialists';
+    for (const r of chosen ?? []) if (r.engine) engineOf(r.engine);
+    const n = chosen ? 0 : Number(critics ?? defaults.critics ?? 1);
     if (!Number.isInteger(n) || n < 0 || n > 2) throw err(400, 'critics must be 0, 1 or 2');
     // "lead": one session whose sub-agents play the roles (needs an engine with sub-agents);
     // "agents": one agent per role, each on any engine.
     const asked = mode;
     mode ??= defaults.mode ?? 'lead';
-    if (!['lead', 'agents'].includes(mode)) throw err(400, 'mode must be "lead" or "agents"');
+    if (!['lead', 'agents', 'specialists'].includes(mode)) throw err(400, 'mode must be "lead" or "agents"');
     const roleEngines = { ...defaults.engines, ...engines };
     const leadEngine = engineOf(opts.engine || this.config.engine || 'claude');
     const noSubagents = !leadEngine.supports.subagents ? `${leadEngine.label} has no sub-agents` : Object.values(roleEngines).some(Boolean) ? 'Roles on other engines need agents of their own' : null;
@@ -358,11 +372,13 @@ export class Teams extends EventEmitter {
       testCommand: testCommand?.trim() || defaults.testCommand || null,
       models: { ...defaults.models, ...models },
       engines: roleEngines,
+      ...(chosen ? { specialists: chosen } : {}),
     };
     const team = { id, mode, name: name?.trim() || slug, intent, dir, newProject, createdAt: now(), updatedAt: now(), settings, stage: 'analyze', round: 1, loop: 1, extraRounds: 0, extraLoops: 0, quest: 1, quests: [], gapRound: 0, waiting: [], history: [], blocked: null, outcome: null, members: { critics: [] } };
     this.store.data.teams[id] = team;
 
     const base = { ...opts, intent, start: false, planReview: false };
+    if (chosen) return this.startSpecialists(team, base, slug, { remember });
     if (mode === 'lead') {
       team.members = { lead: this.manager.create({ ...base, name: slug, worktree: true, model: settings.models.lead || opts.model, team: { id, role: 'lead' } }).id };
       team.seen = {};
@@ -382,13 +398,7 @@ export class Teams extends EventEmitter {
     // The implementer owns the worktree and branch; everyone else works in it.
     const owner = make('implementer', { name: slug, worktree: true });
     team.members.implementer = owner;
-    const shared = async (agent, { progress }) => {
-      progress({ phase: 'Waiting for the team workspace' });
-      await this.manager.preparing.get(owner)?.done.catch(() => {});
-      const o = this.manager.store.get(owner);
-      if (!o?.workdir) throw new Error(`The team workspace could not be prepared${o?.error ? `: ${o.error}` : ''}`);
-      return { workdir: o.workdir, repo: o.repo, worktree: false, sharedWith: owner };
-    };
+    const shared = this.sharedWith(owner);
     team.members.analyst = make('analyst', { name: `${slug}-analyst`, workspace: shared });
     for (let i = 1; i <= n; i++) team.members.critics.push(make('critic', { name: `${slug}-critic${n > 1 ? i : ''}`, workspace: shared, n: i }));
     team.members.tester = make('tester', { name: `${slug}-tester`, workspace: shared });
@@ -397,6 +407,142 @@ export class Teams extends EventEmitter {
     this.assign(team, [{ role: 'analyst', member: team.members.analyst, kind: 'analysis', file: 'analysis-1.md', text: `Study the problem and the code, then write your analysis to ${this.path(team, 'analysis-1.md')}. End it with "verdict: ready".` }]);
     this.save(team);
     return this.view(id);
+  }
+
+  /** The workspace of everyone but the owner: the owner's folder, once it is ready. */
+  sharedWith(owner) {
+    return async (agent, { progress }) => {
+      progress({ phase: 'Waiting for the team workspace' });
+      await this.manager.preparing.get(owner)?.done.catch(() => {});
+      const o = this.manager.store.get(owner);
+      if (!o?.workdir) throw new Error(`The team workspace could not be prepared${o?.error ? `: ${o.error}` : ''}`);
+      return { workdir: o.workdir, repo: o.repo, worktree: false, sharedWith: owner };
+    };
+  }
+
+  // ------------------------------------------------------------ specialists (specialists.js)
+
+  /** The ready-made roles and yours, for the form. */
+  roles() {
+    return [...Object.entries(SPECIALISTS).map(([key, r]) => ({ key, label: r.label, hint: r.hint })), ...this.store.data.teamRoles.map((r) => ({ key: r.key, label: r.label, hint: r.focus, own: true }))];
+  }
+
+  forgetRole(key) {
+    const left = this.store.data.teamRoles.filter((r) => r.key !== key);
+    if (left.length === this.store.data.teamRoles.length) throw err(404, 'No such role of yours');
+    this.store.data.teamRoles = left;
+    this.save();
+    return { removed: key };
+  }
+
+  startSpecialists(team, base, slug, { remember }) {
+    const s = team.settings;
+    if (remember) this.store.data.teamRoles = rememberRoles(this.store.data.teamRoles, s.specialists);
+    // The plan is the design, and the checks are the review: no documents of their own for each.
+    const opts = { ...base, acceptance: false, designDoc: false, demoPage: false, benchmarks: false, outcome: false };
+    const owner = this.manager.create({ ...opts, name: slug, worktree: true, model: s.models.lead || base.model, team: { id: team.id, role: 'builder' } }).id;
+    team.members = { implementer: owner, critics: [], specialists: [] };
+    team.stage = 'study';
+    for (const r of s.specialists) {
+      const { id } = this.manager.create({ ...opts, name: `${slug}-${r.key}`, model: r.model || base.model, engine: r.engine || base.engine, workspace: this.sharedWith(owner), team: { id: team.id, role: 'specialist', key: r.key } });
+      team.members.specialists.push({ key: r.key, label: r.label, id });
+    }
+    this.assign(team, team.members.specialists.map((m) => {
+      const file = `study-${m.key}.md`;
+      return { role: 'specialist', key: m.key, member: m.id, kind: 'study', file, text: studyText(this.path(team, file)) };
+    }));
+    this.save(team);
+    return this.view(team.id);
+  }
+
+  toPlan(team, note = null) {
+    const f = (file) => this.path(team, file);
+    const prev = note ? `plan-${team.round}.md` : null;
+    if (prev) team.round++;
+    team.stage = 'plan';
+    const file = `plan-${team.round}.md`;
+    this.assign(team, [{ role: 'builder', member: team.members.implementer, kind: 'plan', file, text: planText(team.members.specialists.map((m) => [m.label, f(`study-${m.key}.md`)]), f(file), { prev: prev && f(prev), note }) }]);
+    this.save(team);
+  }
+
+  /** Your call on the plan: "ok" starts the build (with a note, if any); "change" asks for another plan. */
+  decidePlan(id, { action = 'ok', note } = {}) {
+    const team = this.get(id);
+    if (team.stage !== 'plan-ready') throw err(409, 'The team has no plan waiting for you');
+    note = note?.trim() || null;
+    if (action === 'change') {
+      if (!note) throw err(400, 'Say what should change in the plan');
+      this.toPlan(team, note);
+      return this.view(id);
+    }
+    if (action !== 'ok') throw err(400, 'action must be "ok" or "change"');
+    fs.copyFileSync(this.path(team, `plan-${team.round}.md`), this.path(team, 'plan.md'));
+    team.stage = 'implement';
+    team.planOkAt = now();
+    const file = `implementation-${team.loop}.md`;
+    this.assign(team, [{ role: 'builder', member: team.members.implementer, kind: 'implementation', file, text: buildText(this.path(team, 'plan.md'), this.path(team, file), { note, testCommand: team.settings.testCommand }) }]);
+    this.save(team);
+    return this.view(id);
+  }
+
+  toCheck(team) {
+    const f = (file) => this.path(team, file);
+    team.stage = 'check';
+    team.tree = null;
+    const sha = this.manager.store.get(team.members.implementer)?.baseRef?.split(' @ ')[1];
+    this.assign(team, team.members.specialists.map((m) => {
+      const file = `check-${team.loop}-${m.key}.md`;
+      const before = team.history.findLast((h) => h.kind === 'check' && h.member === m.id)?.file;
+      return {
+        role: 'specialist', key: m.key, member: m.id, kind: 'check', file,
+        text: checkText({ plan: f('plan.md'), notes: { round: team.loop, file: f(`implementation-${team.loop}.md`) }, study: f(`study-${m.key}.md`), file: f(file), diff: sha ? `git diff ${sha.slice(0, 12)}...HEAD` : 'this branch against its base', before: before ? path.join(team.dir, before) : null }),
+      };
+    }));
+  }
+
+  /** What the latest checks leave open: [{ label, level, text }]. */
+  openIn(team) {
+    return team.history
+      .filter((h) => h.kind === 'check' && h.loop === team.loop)
+      .flatMap((h) => {
+        const label = team.members.specialists.find((m) => m.key === h.key)?.label ?? h.key;
+        try {
+          return openPoints(fs.readFileSync(path.join(team.dir, h.file), 'utf8')).map((p) => ({ label, ...p }));
+        } catch {
+          return [];
+        }
+      });
+  }
+
+  /** The shared working copy as it is: its commit and what isn't committed. */
+  async treeOf(team) {
+    const cwd = this.manager.store.get(team.members.implementer)?.workdir;
+    if (!cwd) return null;
+    const run = (...args) => git.run('git', args, { cwd });
+    return `${await run('rev-parse', 'HEAD')}\n${await run('status', '--porcelain')}`;
+  }
+
+  /**
+   * Specialists only read. Their working copy is noted when a step of theirs starts and compared
+   * when it ends; a difference is shown to you and the lead is told, not undone.
+   */
+  async watchTree(team, end = false) {
+    try {
+      if (!end) {
+        if (team.tree || this.manager.store.get(team.members.implementer)?.status === 'preparing') return;
+        team.tree = await this.treeOf(team);
+        return;
+      }
+      const was = team.tree;
+      const stage = team.stage;
+      team.tree = null;
+      if (!was) return;
+      const is = await this.treeOf(team);
+      if (is === was) return;
+      team.touched = { stage, at: now() };
+      this.manager.tell(team.members.implementer, `The working copy changed while the specialists ${stage === 'study' ? 'studied it' : 'checked it'}, though only you may change it. Look at git status and git log, and undo what isn't yours before you go on.`, { source: 'team' });
+      this.save(team);
+    } catch {} // the folder is gone or not ready: nothing to compare
   }
 
   /** Where the current quest keeps a handoff file. */
@@ -419,7 +565,7 @@ export class Teams extends EventEmitter {
 
   /** Give out the next step: each task names the member, the file it writes and the message it gets. */
   assign(team, tasks) {
-    team.waiting = tasks.map(({ role, member, kind, file, n, text }) => ({ role, member, kind, file, ...(n ? { n } : {}), text, since: now() }));
+    team.waiting = tasks.map(({ role, key, member, kind, file, n, text }) => ({ role, ...(key ? { key } : {}), member, kind, file, ...(n ? { n } : {}), text, since: now() }));
     for (const t of tasks) this.send(team, t.member, t.text);
   }
 
@@ -582,6 +728,8 @@ export class Teams extends EventEmitter {
 
   check(team) {
     let changed = false;
+    const reading = team.mode === 'specialists' && ['study', 'check'].includes(team.stage);
+    if (reading && !team.tree) this.watchTree(team);
     for (const w of team.waiting) {
       if (w.verdict) continue;
       let st;
@@ -606,10 +754,13 @@ export class Teams extends EventEmitter {
       }
       const coverage = w.kind === 'review' ? readCoverage(text) : null;
       Object.assign(w, { verdict, summary: summarize(text), at: now(), ...(coverage ? { coverage } : {}) });
-      team.history.push({ at: w.at, stage: team.stage, round: team.round, loop: team.loop, role: w.role, n: w.n, member: w.member, file: this.rel(team, w.file), verdict, ...(coverage ? { coverage } : {}), summary: w.summary });
+      team.history.push({ at: w.at, stage: team.stage, round: team.round, loop: team.loop, role: w.role, ...(w.key ? { key: w.key } : {}), kind: w.kind, n: w.n, member: w.member, file: this.rel(team, w.file), verdict, ...(coverage ? { coverage } : {}), summary: w.summary });
       changed = true;
     }
-    if (team.waiting.every((w) => w.verdict)) this.advance(team);
+    if (team.waiting.every((w) => w.verdict)) {
+      if (reading) this.watchTree(team, true);
+      this.advance(team);
+    }
     else if (changed) this.save(team);
   }
 
@@ -618,6 +769,27 @@ export class Teams extends EventEmitter {
     const f = (file) => this.path(team, file);
     const s = team.settings;
     switch (team.stage) {
+      case 'study':
+        this.toPlan(team);
+        break;
+      case 'plan':
+        // Nothing is built until you say so (decidePlan).
+        team.stage = 'plan-ready';
+        team.waiting = [];
+        break;
+      case 'check': {
+        const back = done.filter((w) => w.verdict === 'changes');
+        if (!back.length) {
+          team.stage = 'ready';
+          team.waiting = [];
+          break;
+        }
+        const label = (w) => team.members.specialists.find((m) => m.key === w.key)?.label ?? w.key;
+        const who = back.map(label).join(', ');
+        if (team.loop >= s.maxLoops + team.extraLoops) return this.block(team, `${who} still ${back.length > 1 ? 'ask' : 'asks'} for changes after ${team.loop} round${team.loop > 1 ? 's' : ''}`, 'loops');
+        this.nextLoop(team, `The specialists checked round ${team.loop}. These ask for changes:\n${back.map((w) => `- ${label(w)}: ${f(w.file)}`).join('\n')}${back.length < done.length ? `\nThe others approve (their notes: ${done.filter((w) => w.verdict === 'approve').map((w) => f(w.file)).join(', ')}).` : ''}`);
+        break;
+      }
       case 'analyze': {
         if (!s.critics) return this.toImplement(team);
         team.stage = 'discuss';
@@ -643,7 +815,11 @@ export class Teams extends EventEmitter {
       }
       case 'implement': {
         const w = done[0];
-        if (w.verdict === 'blocked') return this.block(team, `The implementer is blocked: ${w.summary}`, 'implement');
+        if (w.verdict === 'blocked') return this.block(team, `The ${team.mode === 'specialists' ? 'lead' : 'implementer'} is blocked: ${w.summary}`, 'implement');
+        if (team.mode === 'specialists') {
+          this.toCheck(team);
+          break;
+        }
         team.stage = 'test';
         const file = `test-${team.loop}.md`;
         this.assign(team, [{
@@ -724,7 +900,7 @@ export class Teams extends EventEmitter {
     team.stage = 'implement';
     const file = `implementation-${team.loop}.md`;
     this.assign(team, [{
-      role: 'implementer', member: team.members.implementer, kind: 'implementation', file,
+      role: team.mode === 'specialists' ? 'builder' : 'implementer', member: team.members.implementer, kind: 'implementation', file,
       text: `${why}\n\nMake the changes, commit, and write your implementation notes for this round to ${this.path(team, file)}, ending with "verdict: done" (or "verdict: blocked" with the reason).`,
     }]);
   }
@@ -773,6 +949,7 @@ export class Teams extends EventEmitter {
   fixGaps(id, note) {
     const team = this.get(id);
     if (!['ready', 'done'].includes(team.stage)) throw err(409, "The team is busy; wait until it's done or waiting for you");
+    if (team.mode === 'specialists') throw err(409, 'A team of specialists has no gap rounds: send the work back with what is missing, or start a new one');
     note = note?.trim() || null;
     if (!this.lastGaps(team) && !note) throw err(400, "The last review lists no gaps: say what's missing");
     if (team.mode === 'lead') {
@@ -814,27 +991,27 @@ export class Teams extends EventEmitter {
       if (action !== 'continue') throw err(400, 'action must be "continue" or "skip"');
       return this.toLead(team, `The person read why the team stopped and wants one more ${at === 'discuss' ? 'analysis round' : 'implementation round'}, beyond the limit.${from}\n\nContinue from where the team stopped.`, at === 'discuss' ? 'analyze' : 'implement');
     }
+    if (action === 'skip' && !['discuss', 'loops'].includes(at)) throw err(400, `Nothing to skip: the ${team.mode === 'specialists' ? 'lead' : 'implementer'} is blocked; continue with a note`);
+    if (!['continue', 'skip'].includes(action)) throw err(400, 'action must be "continue" or "skip"');
     team.blocked = null;
     if (action === 'skip') {
       if (at === 'discuss') {
         this.toImplement(team);
         return this.view(id);
       }
-      if (at === 'loops') {
-        team.stage = 'ready';
-        this.save(team);
-        return this.view(id);
-      }
-      throw err(400, 'Nothing to skip: the implementer is blocked; continue with a note');
+      team.stage = 'ready'; // 'loops'
+      this.save(team);
+      return this.view(id);
     }
-    if (action !== 'continue') throw err(400, 'action must be "continue" or "skip"');
     if (at === 'discuss') {
       team.extraRounds++;
       this.reviseAnalysis(team, note);
     } else {
       if (at === 'loops') team.extraLoops++;
-      const last = team.history.findLast((h) => ['test', 'review', 'implement'].includes(h.stage));
-      this.nextLoop(team, `${last ? `Latest: ${path.join(team.dir, last.file)} (${last.verdict}).` : ''}${note ? `\n\nFrom the person:\n${note}` : ''}`.trim());
+      const last = team.history.findLast((h) => ['test', 'review', 'implement', 'check'].includes(h.stage));
+      // Specialists check at the same time: every one that asks for changes, not the last to finish.
+      const open = last?.stage === 'check' ? team.history.filter((h) => h.stage === 'check' && h.loop === last.loop && h.verdict === 'changes') : [last].filter(Boolean);
+      this.nextLoop(team, `${open.length ? `Latest: ${open.map((h) => `${path.join(team.dir, h.file)} (${h.verdict})`).join(', ')}.` : ''}${note ? `\n\nFrom the person:\n${note}` : ''}`.trim());
     }
     this.save(team);
     return this.view(id);
@@ -882,8 +1059,8 @@ export class Teams extends EventEmitter {
     if (team.mode === 'lead') return this.toLead(team, finalText, 'finalizing');
     team.stage = 'finalizing';
     this.assign(team, [{
-      role: 'implementer', member: team.members.implementer, kind: 'final', file: 'final.md',
-      text: `The team's work is approved. ${publish} a pull request with a title from the problem and a body that summarizes the analysis, the changes, the test report and the review (${files}). Then write the pull request's link to ${this.path(team, 'final.md')} and end it with "verdict: done".`,
+      role: team.mode === 'specialists' ? 'builder' : 'implementer', member: team.members.implementer, kind: 'final', file: 'final.md',
+      text: `The team's work is approved. ${publish} a pull request with a title from the problem and a body that summarizes ${team.mode === 'specialists' ? 'the plan, the changes, the tests and what each specialist checked' : 'the analysis, the changes, the test report and the review'} (${files}). Then write the pull request's link to ${this.path(team, 'final.md')} and end it with "verdict: done".`,
     }]);
     this.save(team);
     return this.view(id);
@@ -961,13 +1138,25 @@ export class Teams extends EventEmitter {
     } catch {}
     const costs = members.map((m) => m.costUsd).filter((c) => c != null);
     const owner = this.manager.store.get(team.members.implementer ?? team.members.lead);
+    const { tree, ...shown } = team; // for watchTree only
     return {
-      ...team,
+      ...shown,
       mode: team.mode ?? 'agents',
       members,
       // A lead's roles, played by its sub-agents.
       subagents: team.mode === 'lead' ? SUB_ROLES.filter((r) => r !== 'critic' || team.settings.critics).map((role) => ({ role, model: team.settings.models?.[role] ?? null })) : [],
       files,
+      // Approved, but with points the specialists would still change: yours to weigh.
+      open: team.mode === 'specialists' && team.stage === 'ready' ? this.openIn(team) : [],
+      // The plan waiting for you, as the lead wrote it.
+      plan: (() => {
+        if (team.stage !== 'plan-ready') return null;
+        try {
+          return fs.readFileSync(this.path(team, `plan-${team.round}.md`), 'utf8').replace(/^[\s>*_-]*verdict\b.*$/gim, '').trim().slice(0, 16_000);
+        } catch {
+          return null;
+        }
+      })(),
       // What the latest review says is still missing: the person can run a gap round for it.
       gaps: team.history.findLast((h) => h.role === 'reviewer')?.coverage === 'partial',
       gapList: (() => {

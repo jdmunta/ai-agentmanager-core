@@ -2988,3 +2988,26 @@ body.held .toast { bottom: 76px; }
   .sp-fold summary { flex-wrap: wrap; gap: 0 10px; }
   .sp-fold summary span { flex: 1 0 100%; white-space: normal; font-size: 12px; padding-left: 16px; }
 }
+
+/* ---- specialists in New agents, and the suggestion (specialists.js) */
+.spec-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 6px; }
+#new-form .spec-role { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+#new-form .spec-role input { width: auto; flex: none; margin: 2px 0 0; }
+.spec-role > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.spec-role .hint { font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.spec-role.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.spec-role:has(:disabled) { opacity: .55; cursor: default; }
+.spec-role:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.spec-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 10px; }
+.spec-count { margin: 10px 0; }
+.new-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--accent) 7%, var(--panel)); font-size: 13px; }
+.new-suggest[hidden] { display: none; }
+.new-suggest > span { flex: 1 1 260px; }
+.team-plan { max-height: 46vh; overflow: auto; }
+@media (max-width: 720px) { .team-plan { max-height: none; } }
+.team-open { margin: 6px 0; padding-left: 18px; }
+.team-open li { margin: 4px 0; }
+.team-open li p { display: inline; margin: 0; }
+#new-form :is(label, details).spec-off.spec-off { display: none; }
+.team-plan :is(h1, h2) { font-size: 15px; margin: 12px 0 4px; }
+.team-plan :is(h3, h4) { font-size: 14px; margin: 10px 0 4px; }

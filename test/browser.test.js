@@ -3487,3 +3487,76 @@ test("The simple agent page: off until chosen; every button of the full one, the
   assert.equal(await js(`localStorage.getItem('agentmgr.agentpage')`), null);
   await api('DELETE', `/agents/${a.id}`);
 });
+
+test('Specialists in New agents: suggested from the request, roles picked or written, the plan approved in the team view', { skip }, async () => {
+  const dir = path.join(home, 'spec-new');
+  const form = `document.querySelector('#new-form')`;
+  const spec = (k) => `document.querySelector('#new-specialists [data-spec="${k}"]')`;
+  const type = (text) => js(`{ ${form}.split.value = 'one'; const i = ${form}.intents; i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); }`);
+  const hintText = () => js(`document.querySelector('#new-suggest').hidden ? null : document.querySelector('#new-suggest').textContent`);
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`${spec('security')}`, 'the roles');
+  assert.equal(await hintText(), null);
+  await type('Fix the typo in the footer of the settings panel');
+  assert.match(await hintText(), /Suggested: one agent/);
+  await type('Migrate the whole codebase from callbacks to promises');
+  assert.match(await hintText(), /big task/);
+  await js(`document.querySelector('[data-suggest="big"]').click()`);
+  assert.equal(await js(`document.querySelector('#big-dialog').open && document.querySelector('#big-form').text.value`), 'Migrate the whole codebase from callbacks to promises');
+  await js(`document.querySelector('#big-form').text.value = ''; document.querySelector('#big-cancel').click()`);
+
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`${spec('security')}`, 'the roles again');
+  await type('Add refunds: a migration for the new table, an API endpoint with permissions checks');
+  assert.match(await hintText(), /Suggested: specialists, because it touches/);
+  assert.equal(await js(`document.querySelector('.spec-only').hidden`), true, 'off until you pick it');
+  await js(`document.querySelector('[data-suggest="specialists"]').click()`);
+  assert.deepEqual(await js(`[document.querySelector('.spec-only').hidden, document.querySelector('#new-suggest').hidden, [...document.querySelectorAll('#new-specialists [data-spec]:checked')].map((x) => x.dataset.spec)]`), [false, true, ['security', 'data', 'api']]);
+  const shown = (name) => js(`${form}.elements['${name}'].checkVisibility()`);
+  assert.deepEqual([await shown('designDoc'), await shown('planReview'), await js(`document.querySelector('#new-form [name=guessFinish]').closest('details').checkVisibility()`), await shown('autonomy')], [false, false, false, true], 'only what applies');
+  const submit = () => js(`document.querySelector('#new-dialog button[type=submit]').textContent`);
+  assert.equal(await submit(), 'Start 4 agents');
+  assert.match(await js(`document.querySelector('.spec-count').textContent`), /3 specialists \+ 1 lead = 4 agents/);
+  await js(`${spec('api')}.click()`);
+  await js(`{ const n = document.querySelector('[data-spec-name]'), f = document.querySelector('[data-spec-focus]'); n.value = 'Billing'; f.value = 'Taxes and refunds'; n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }`);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#new-specialists [data-spec]:checked')].map((x) => x.dataset.spec)`), ['security', 'data', 'billing']);
+  await width(390);
+  assert.ok(await js(`document.querySelector('#new-dialog').scrollWidth <= document.querySelector('#new-dialog').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+
+  await js(`${form}.repo.value = ''; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.requestSubmit()`);
+  await until(`document.querySelector('#team-dialog').open && document.querySelectorAll('#team-body .race-table tr').length === 5`, 'the team', 20_000);
+  const t = (await api('GET', '/teams')).find((x) => x.mode === 'specialists');
+  try {
+    assert.deepEqual(await js(`[...document.querySelectorAll('#team-body .team-step')].map((x) => x.textContent)`), ['Study', 'Plan', 'Your OK', 'Build', 'Check', 'Your call', 'Done']);
+    const hand = (file, text) => {
+      fs.writeFileSync(path.join(t.dir, file), text);
+      fs.utimesSync(path.join(t.dir, file), new Date(Date.now() - 5000), new Date(Date.now() - 5000));
+    };
+    for (const k of ['security', 'data', 'billing']) hand(`study-${k}.md`, `Notes on ${k}.\nverdict: ready\n`);
+    await until(`/the lead is writing the plan/.test(document.querySelector('#team-body').textContent)`, 'planning', 20_000);
+    hand('plan-1.md', '## What we will do\nOne table, one route.\nverdict: ready\n');
+    await until(`document.querySelector('[data-team-act="plan-ok"]')`, 'the plan, waiting', 20_000);
+    assert.match(await js(`document.querySelector('.team-plan').textContent`), /One table, one route/);
+    await js(`document.querySelector('#team-close').click(); document.querySelector('[data-tab="inbox"]').click()`);
+    await until(`/plan for .* is ready/.test(document.querySelector('[data-ib="team-open"][data-team="${t.id}"]')?.closest('.need')?.textContent ?? '')`, 'in the inbox');
+    await js(`document.querySelector('[data-ib="team-open"][data-team="${t.id}"]').click()`);
+    await until(`document.querySelector('[data-team-act="plan-ok"]')`, 'the plan again');
+    await js(`document.querySelector('[data-team-act="plan-ok"]').click()`);
+    await until(`document.querySelector('#team-body .team-step.now')?.textContent === 'Build'`, 'building');
+    hand('implementation-1.md', 'Done.\nverdict: done\n');
+    await until(`document.querySelector('#team-body .team-step.now')?.textContent === 'Check'`, 'checking', 20_000);
+    for (const k of ['security', 'data', 'billing']) hand(`check-1-${k}.md`, `${k === 'data' ? '1. [should] Name the column `cents`\n' : ''}verdict: approve\n`);
+    await until(`document.querySelector('.team-open li')`, 'what is left open', 20_000);
+    assert.equal(await js(`document.querySelector('.team-open li').textContent.trim()`), 'Data Name the column cents');
+    await js(`document.querySelector('[data-team-act="fix-open"]').click()`);
+    await until(`document.querySelector('#team-body .team-step.now')?.textContent === 'Build'`, 'building again');
+    assert.match((await api('GET', '/teams')).find((x) => x.id === t.id).waiting[0].text, /left open:\n- Data: Name the column/);
+    await js(`document.querySelector('#team-close').click()`);
+  } finally {
+    await api('DELETE', `/teams/${t.id}?agents=1`);
+    await api('DELETE', '/team-roles/billing');
+    await js(`document.querySelector('[data-tab="agents"]').click()`);
+  }
+  assert.deepEqual(errors, [], 'no errors on the page');
+});

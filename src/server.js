@@ -3029,7 +3029,14 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return cleanup.run({ close: b.close !== false, delete: b.delete !== false, ids: Array.isArray(b.ids) ? b.ids : null });
   }));
   api.get('/teams', wrap(() => teams.list()));
-  api.post('/teams', wrap((req) => teams.create(withFiles(req.body ?? {}))));
+  // Roles you wrote are kept for next time; one an agent made up for its own team is not.
+  api.post('/teams', wrap((req) => teams.create({ ...withFiles(req.body ?? {}), remember: !req.headers['x-agentmgr-agent'] })));
+  api.get('/team-roles', wrap(() => teams.roles()));
+  api.delete('/team-roles/:key', wrap((req) => teams.forgetRole(req.params.key)));
+  api.post('/teams/:id/plan', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'The plan is approved by the person, not by an agent');
+    return teams.decidePlan(req.params.id, req.body ?? {});
+  }));
   api.get('/teams/:id', wrap((req) => teams.view(req.params.id)));
   api.get('/teams/:id/files/:name', wrap((req) => teams.file(req.params.id, req.params.name)));
   api.post('/teams/:id/resume', wrap((req) => teams.resume(req.params.id, req.body ?? {})));
