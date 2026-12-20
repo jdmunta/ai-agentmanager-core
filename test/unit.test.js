@@ -14405,3 +14405,68 @@ test('the suggestion in New agents: one agent for a focused change, specialists 
   assert.equal(of('Migrate the whole codebase from callbacks to promises'), 'big');
   assert.equal(of('Replace the icon in all three buttons of the toolbar'), 'one', 'all, but not the whole project');
 });
+
+test('intent files (Software Design Plane L2): the schema, the ids, the language, the evidence and the merge gate', async () => {
+  const m = await import('../src/intentspec.js');
+  const good = [
+    'id: shop', 'goal: Coupons for orders', 'capabilities:', '  - id: cap_apply', '    description: Apply a coupon to your own order',
+    'scale:', '  sustained_rps: 200', 'slos:', '  - id: slo_p99', '    metric: latency_p99_ms', '    comparator: "<="', '    target: 50', '    unit: ms',
+    '  - id: slo_recovery', '    metric: recovery_time_s', '    comparator: "<="', '    target: 300', '    severity: soft',
+    'invariants:', '  - id: inv_once', '    statement: A coupon is never used past its limit', 'cost:', '  max_per_million_requests_usd: 5',
+    'policies:', '  - id: pol_promotion', '    kind: promotion', '    statement: Nothing unattended', '    parameters:', '      auto_promote: false',
+    'preference:', '  correctness: 1', '  cost: 0.5',
+  ].join('\n');
+  const s = m.readIntent(good, '/x/shop.yaml');
+  assert.equal(s.file, 'shop.yaml');
+  assert.deepEqual(s.elements.map((e) => [e.id, e.kind, e.required]), [['cap_apply', 'capability', true], ['slo_p99', 'objective', true], ['slo_recovery', 'objective', false], ['inv_once', 'invariant', true], ['cost_envelope', 'cost', true]]);
+  assert.equal(s.elements[1].text, 'latency_p99_ms <= 50 ms');
+  assert.equal(s.unattended, false, 'auto_promote: false');
+  assert.deepEqual(s.warnings, []);
+  assert.match(s.context.join('\n'), /200 requests a second[\s\S]*correctness, cost/);
+
+  // Every problem at once; technology named is a warning, not a problem.
+  const e = (() => {
+    try {
+      m.readIntent('id: x\ngoal: g\nslos:\n  - id: a\n    metric: speed\n  - id: a\n    metric: availability\n    comparator: ">="\n    target: 1\n', 'bad.yaml');
+    } catch (x) {
+      return x;
+    }
+  })();
+  assert.equal(e.status, 400);
+  assert.deepEqual(e.problems, ['scale: is required (sustained_rps at least)', 'slos[0].metric: must be one of availability, latency_p99_ms, latency_p50_ms, throughput_rps, error_rate, recovery_time_s', 'slos[0].comparator: is required', 'slos[0].target: is required', 'slos[1].id: "a" is also the id of slos[0]']);
+  assert.throws(() => m.readIntent('id: [', 'y.yaml'), /y\.yaml is not valid YAML/);
+  const named = m.readIntent(`${good}\nextra: 1\n`.replace('A coupon is never used past its limit', 'Counters live in Redis'), 'shop.yaml');
+  assert.deepEqual(named.warnings, ['"extra" is not part of the intent schema and is left out', 'It names technology (redis): an intent states outcomes and leaves the technology to the design']);
+
+  // Only YAML that is meant as an intent is taken; other attachments are left alone.
+  assert.equal(m.intentAmong([['notes.yaml', 'a: 1'], ['log.txt', good]]), null);
+  assert.equal(m.intentAmong([['ci.yml', 'jobs: {}'], ['shop.yaml', good]]).id, 'shop');
+
+  // Rust unless asked; a project that has a language keeps it.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intent-lang-'));
+  assert.equal(m.projectLanguage(dir), null);
+  assert.deepEqual(m.languageFor(null, m.projectLanguage(dir)), { language: 'Rust', why: 'the default for a new project, as none was asked for' });
+  fs.writeFileSync(path.join(dir, 'go.mod'), 'module x\n');
+  assert.equal(m.languageFor(null, m.projectLanguage(dir)).language, 'Go');
+  assert.match(m.languageFor('typescript', 'Go').why, /though the project is in Go/);
+  fs.rmSync(dir, { recursive: true });
+  assert.equal(m.cleanLanguage('TS'), 'typescript');
+  assert.throws(() => m.cleanLanguage('cobol'), /rust, go, typescript/);
+
+  // Shown only with a run in the proof that exited 0; an estimate is not shown.
+  const ev = m.parseEvidence(['## cap_apply', 'Status: shown', 'Method: test', 'Result: 4 tests pass', '## slo_p99', 'Status: **shown**', 'Method: measurement', '## inv_once', 'Status: shown', 'Method: estimate', '## cost_envelope', 'Status: violated', 'Method: measurement'].join('\n'));
+  const { parseProof } = await import('../src/proof.js');
+  const proof = parseProof('## cap_apply tests\nCommand: cargo test\nExit: 0\n## `slo_p99` bench\nCommand: cargo bench\nExit: 1\n## cap_applyx other\nCommand: true\nExit: 0\n');
+  // A run that shows several ids names them all.
+  assert.equal(m.evidenceOf(s, { inv_once: { status: 'shown', method: 'test' } }, parseProof('## cap_apply, inv_once tests\nCommand: cargo test\nExit: 0\n'))[3].state, 'shown');
+  const rows = m.evidenceOf(s, ev, proof);
+  assert.deepEqual(rows.map((r) => [r.id, r.state]), [['cap_apply', 'shown'], ['slo_p99', 'unrecorded'], ['slo_recovery', 'not_shown'], ['inv_once', 'estimated'], ['cost_envelope', 'violated']]);
+  assert.equal(rows[0].command, 'cargo test');
+  assert.deepEqual(m.gateOf(s, rows), { ok: false, missing: ['slo_p99', 'inv_once', 'cost_envelope'], unattended: false });
+  // Accepted as they are: the gate opens; soft ones never hold it.
+  const took = m.evidenceOf(s, ev, proof, { ids: ['slo_p99', 'inv_once', 'cost_envelope'] });
+  assert.equal(m.gateOf(s, took).ok, true);
+  assert.equal(m.countsLine(m.countsOf(took)), '1 of 4 required shown, 3 accepted by you');
+  assert.match(m.intentPrompt(s, { file: '/b/EVIDENCE.md', language: { language: 'Rust', why: 'the default' } }), /cap_apply \(capability, required\)[\s\S]*slo_recovery \(objective, soft\)[\s\S]*Build it in Rust \(the default\)[\s\S]*\/b\/EVIDENCE\.md/);
+  assert.doesNotMatch(m.intentPrompt(s, { builder: false }), /Build it in|EVIDENCE/);
+});

@@ -3011,3 +3011,28 @@ body.held .toast { bottom: 76px; }
 #new-form :is(label, details).spec-off.spec-off { display: none; }
 .team-plan :is(h1, h2) { font-size: 15px; margin: 12px 0 4px; }
 .team-plan :is(h3, h4) { font-size: 14px; margin: 10px 0 4px; }
+
+/* ---- intent files (intentfile.js) */
+.new-intent { padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--accent) 6%, var(--panel)); font-size: 13px; }
+.new-intent p { margin: 4px 0; }
+.new-intent ul { margin: 4px 0; padding-left: 18px; }
+.new-intent .intent-bad { color: var(--red, #c0392b); }
+#new-form .new-intent .intent-lang { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 500; margin-top: 6px; }
+#new-form .new-intent .intent-lang select { width: auto; }
+.intent-row > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.intent-table { width: 100%; font-size: 12.5px; border-collapse: collapse; }
+.intent-table td, .intent-table th { padding: 4px 6px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--border); }
+.intent-table code { font-size: 12px; }
+.tag:is(.intent-shown, .intent-accepted, .intent-violated, .intent-estimated, .intent-unrecorded) { border-color: transparent; font-weight: 600; }
+.tag:is(.intent-shown, .intent-accepted) { color: color-mix(in srgb, var(--green) 80%, var(--text)); background: color-mix(in srgb, var(--green) 15%, transparent); }
+.tag.intent-violated { color: color-mix(in srgb, var(--red) 85%, var(--text)); background: color-mix(in srgb, var(--red) 14%, transparent); }
+.tag:is(.intent-estimated, .intent-unrecorded) { color: color-mix(in srgb, var(--yellow) 85%, var(--text)); background: color-mix(in srgb, var(--yellow) 15%, transparent); }
+/* A phone: each id as a block of its own, not a table wider than the screen. */
+@media (max-width: 720px) {
+  .intent-table thead { display: none; }
+  .intent-table, .intent-table tbody, .intent-table tr, .intent-table td { display: block; width: auto; }
+  .intent-table tr { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .intent-table td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+}
+.intent-accept { margin-top: 8px; }
+.intent-accept textarea { width: 100%; }

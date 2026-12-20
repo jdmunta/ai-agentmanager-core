@@ -8,7 +8,7 @@ const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixe
  * `slot` is an element to fill with the button and chips; `form` takes drops; `paste` (a textarea)
  * takes pasted files. Returns { paths(), pending(), clear() }.
  */
-export function attachBox({ slot, form, paste, esc, toast }) {
+export function attachBox({ slot, form, paste, esc, toast, onChange = () => {} }) {
   const items = []; // { id, name, size, path?, error?, uploading }
   let seq = 0;
   slot.classList.add('attach-box');
@@ -19,6 +19,7 @@ export function attachBox({ slot, form, paste, esc, toast }) {
   const chips = slot.querySelector('.attach-chips');
 
   function render() {
+    onChange(items.filter((it) => it.path && !it.uploading).map((it) => it.path));
     chips.innerHTML = items
       .map(
         (it) => `<span class="attach-chip ${it.error ? 'fail' : ''}" title="${esc(it.error ?? it.path ?? 'Uploading…')}">${esc(it.name)} <span class="hint">${it.uploading ? 'uploading…' : it.error ? 'failed' : fmtSize(it.size)}</span><button type="button" class="link" data-drop="${it.id}" title="Remove">×</button></span>`,

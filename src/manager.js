@@ -189,6 +189,7 @@ import { Judge, clashPrompt, finishMessage, hash, reviewPrompt, screenPrompt, st
 import { findLocalUrls, findSignInLinks, parseCallback, parseUrl } from './preview.js';
 import { Plugins } from './plugins.js';
 import { specialistPrompt } from './specialists.js';
+import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentAmong, intentPrompt, languageFor, parseEvidence, projectLanguage } from './intentspec.js';
 import { leadPrompt, subagents, teamDir, teamPrompt } from './teams.js';
 import { assistantDir, currentPrompt } from './assistant.js';
 import { learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
@@ -864,9 +865,15 @@ export class AgentManager extends EventEmitter {
     mcp,
     snippets,
     lenses,
+    intentSpec,
+    language,
   }) {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
+    // An intent file among the attachments (intentspec.js), or the one a team or race read for all its agents.
+    const spec = NO_REPO.has(kind) || builds || reviewing || hunting ? null : intentSpec ?? this.intentIn(attachments);
+    language = cleanLanguage(language);
+    if (language && !spec) throw Object.assign(new Error('A language goes with an intent file: attach one, or say the language in the request'), { status: 400 });
     // "local": a model served on this computer, in the harness chosen for those.
     if (engine === 'local') engine = localEngineId(this.config);
     const engineDef = engineOf(engine || this.config.engine || DEFAULT_ENGINE);
@@ -982,6 +989,8 @@ export class AgentManager extends EventEmitter {
       ...(race ? { raceId: race.id, variant: race.variant } : {}),
       ...(team ? { team } : {}),
       ...(imported ? { imported } : {}),
+      // Its intent file (intentspec.js): what it is judged on, id by id, and the language asked for (null: the default).
+      ...(spec ? { intentSpec: this.withEvidence({ ...spec, language, chosen: null, accepted: null }, '', []) } : {}),
     };
     // A project with a level of its own (autonomy.js, set from its track record): its new agents get it when none is named.
     const own = plainTask && !asked ? autonomySettings(this.config).projects[projectOf(agent).name] : null;
@@ -2321,6 +2330,20 @@ export class AgentManager extends EventEmitter {
       writableDir ??= path.dirname(file);
       if (agent.acceptance.status === 'agreed') prompts.push(acceptanceAgreedPrompt(agent.acceptance.points));
       else if (this.acceptanceWaits(agent)) prompts.push(acceptancePrompt(file, { planReview: Boolean(agent.planReview) && agent.planReview.status !== 'approved' }));
+    }
+    // Its intent file: the ids it is judged on; the one building it keeps the evidence and gets the language (intentspec.js).
+    if (agent.intentSpec && task) {
+      fs.mkdirSync(briefDir(agent.id), { recursive: true });
+      const dir = fs.realpathSync(briefDir(agent.id));
+      writableDir ??= dir;
+      const builder = !agent.team || ['builder', 'implementer', 'lead'].includes(agent.team.role);
+      // Decided once, when it first starts: later the project is in the language it chose.
+      let chosen = agent.intentSpec.chosen;
+      if (builder && !chosen) {
+        chosen = languageFor(agent.intentSpec.language, projectLanguage(agent.workdir));
+        this.store.patch(agent.id, { intentSpec: { ...agent.intentSpec, chosen } });
+      }
+      prompts.push(intentPrompt(agent.intentSpec, { file: path.join(dir, EVIDENCE_FILE), language: builder ? chosen : null, builder }));
     }
     // The outcome to measure after it ships: the agent proposes it in its spec (outcome.js).
     if (agent.outcome?.status === 'asked' && task) {
@@ -3746,12 +3769,65 @@ export class AgentManager extends EventEmitter {
     return this.view(this.store.get(agent.id));
   }
 
+  // -------------------------------------------------------------- intent files (intentspec.js)
+
+  /** The intent file among staged attachments, checked (throws 400 with its problems), or null. */
+  intentIn(attachments) {
+    const yaml = stagedFiles(attachments).filter((f) => /\.ya?ml$/i.test(f));
+    return yaml.length ? intentAmong(yaml.map((f) => [path.basename(f).replace(/^\d{4}-\d\d-\d\dT[\d-]+Z-[0-9a-f]{6}-/, ''), fs.readFileSync(f, 'utf8')])) : null;
+  }
+
+  /** The spec with where each id stands, from its EVIDENCE.md text and its proof entries. */
+  withEvidence(spec, text, proof) {
+    const rows = evidenceOf(spec, parseEvidence(text), proof, spec.accepted);
+    return { ...spec, rows, counts: countsOf(rows), gate: gateOf(spec, rows) };
+  }
+
+  /** Read its evidence again when that, its proof or what you accepted changed. */
+  reloadIntent(id) {
+    if (!this.store.get(id)?.intentSpec) return;
+    this.proof?.reload(id); // its runs count only as its proof has them
+    const agent = this.store.get(id);
+    let text = '';
+    let at = null;
+    try {
+      const file = path.join(briefDir(id), EVIDENCE_FILE);
+      at = fs.statSync(file).mtimeMs;
+      text = fs.readFileSync(file, 'utf8');
+    } catch {}
+    const sig = `${at}|${agent.proofDoc?.mtimeMs ?? null}|${(agent.intentSpec.accepted?.ids ?? []).join(',')}`;
+    if (agent.intentSpec.sig === sig) return;
+    this.patch(id, { intentSpec: { ...this.withEvidence(agent.intentSpec, text, this.proof?.read(id) ?? []), sig, evidenceAt: at ? new Date(at).toISOString() : null } });
+  }
+
+  /** Its intent: each id with where it stands, and whether it may merge. */
+  intentOf(ref) {
+    const agent = this.mustGet(ref);
+    if (!agent.intentSpec) throw Object.assign(new Error('This agent has no intent file'), { status: 404 });
+    this.reloadIntent(agent.id);
+    const s = this.store.get(agent.id).intentSpec;
+    return { id: agent.id, name: agent.name, ...s, language: s.chosen ?? languageFor(s.language, null) };
+  }
+
+  /** The person takes the required ids not shown as they are: the work may merge; the agent is told. */
+  acceptIntent(ref, { note } = {}) {
+    const agent = this.mustGet(ref);
+    const v = this.intentOf(agent.id);
+    const open = v.rows.filter((r) => r.required && !['shown', 'accepted'].includes(r.state)).map((r) => r.id);
+    if (!open.length) throw Object.assign(new Error('Every required id is shown: there is nothing to accept'), { status: 409 });
+    note = String(note ?? '').trim().slice(0, 1000) || null;
+    this.patch(agent.id, { intentSpec: { ...this.store.get(agent.id).intentSpec, accepted: { ids: [...(v.accepted?.ids ?? []), ...open], note: [v.accepted?.note, note].filter(Boolean).join('\n') || null, at: now() }, sig: null } });
+    this.tell(agent.id, `The user accepted these intent ids as they are, without more evidence: ${open.join(', ')}.${note ? `\n\nFrom the user:\n${note}` : ''}`, { source: 'intent' });
+    return this.intentOf(agent.id);
+  }
+
   /** Pick up changes to the agent's brief file. */
   reloadBrief(id) {
     const agent = this.store.get(id);
     if (!agent) return;
     const before = agent.brief; // patch() below changes agent.brief in place
     this.proof?.reload(id);
+    this.reloadIntent(id);
     const brief = loadBrief(id, before);
     if (brief) {
       this.patch(id, { brief });
