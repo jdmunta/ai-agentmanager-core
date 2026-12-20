@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.141.0 (2026-12-20)
+
+**Intent files: work judged on the ids of a Software Design Plane L2 intent.**
+
+- **Attach an intent file** (YAML, following [Software Design Plane L2](https://github.com/jdmunta/software-design-plane-l2)) in New agents, a team or a race. It is checked as it uploads, and every problem is listed at once.
+- **Language beside the file**: Rust by default, or Go or TypeScript. A project already in a language keeps it.
+- **Evidence for each id**: shown, estimate only, violated or not shown. An id counts as shown only with a run in its Proof that exited 0, which you can run again.
+- **The merge waits** until every required id is shown, or you accept the rest with a note. With `auto_promote: false` in the file, only you merge it.
+- On the command line: `agentmgr add "…" --intent-file f.yaml --language go`, and `agentmgr intent check`, `show` and `accept`.
+
 ## 1.140.0 (2026-12-20)
 
 **Specialists: several agents on one problem, each with a role.**
