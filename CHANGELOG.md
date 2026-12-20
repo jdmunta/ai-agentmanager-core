@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.140.0 (2026-12-20)
+
+**Specialists: several agents on one problem, each with a role.**
+
+- **+ New agents → Specialists**: pick 2 to 5 roles (Security, Performance, Data, API, User experience, Reliability, Testing, Docs, or your own). They study the problem at the same time and are told not to change code.
+- **One plan, yours to approve.** A lead puts what they found into one plan and says where they disagree. Nothing is built until you approve it.
+- **One builder, then their checks.** The lead builds it alone and the same specialists check the result. Points they leave open are listed at the end, with **Have them fixed**.
+- **A suggestion as you type**: one agent, specialists or a big task, and why. Plain rules in your browser; you choose.
+- On the command line: `agentmgr team start "…" --specialists security,data`, `agentmgr team plan-ok` and `agentmgr team plan-change`.
+- Fixed: refusing to skip a step no longer loses the reason a team stopped.
+
 ## 1.139.0 (2026-12-20)
 
 - **A simpler agent page you can try.** Turn it on with **☰ → Agent page → Simple**. Full stays the default, nothing is removed, and each browser keeps its own choice.
