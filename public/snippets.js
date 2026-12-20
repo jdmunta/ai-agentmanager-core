@@ -18,16 +18,35 @@ export function initSnippets({ api, $, esc, toast }) {
 
   const where = () => new URLSearchParams(Object.entries({ project: form.project.value.trim(), repo: form.repo.value.trim(), dir: form.dir.value.trim() }).filter(([, v]) => v)).toString();
 
-  async function load({ keep = touched } = {}) {
-    try {
-      const was = new Set([...slot.querySelectorAll('input[data-snippet]:checked')].map((i) => i.dataset.snippet));
-      const r = await api('GET', `/snippets?${where()}`);
-      list = r.list.map((s) => ({ ...s, ticked: keep ? was.has(s.id) : s.on }));
+  const ticks = () => [...slot.querySelectorAll('input[data-snippet]:checked')].map((i) => i.dataset.snippet);
+
+  let latest = null; // the newest load: an older one answering late changes nothing
+  function load() {
+    const run = (async () => {
+      let r = null;
+      let failed = null;
+      try {
+        r = await api('GET', `/snippets?${where()}`);
+      } catch (err) {
+        failed = err;
+      }
+      if (latest !== run) return latest;
+      if (failed) {
+        list = [];
+        slot.innerHTML = '';
+        throw failed;
+      }
+      // Read now, not before asking: what you ticked meanwhile counts.
+      const was = new Set(ticks());
+      const gone = list.filter((s) => was.has(s.id) && !r.list.some((x) => x.id === s.id)).map((s) => s.name);
+      list = r.list.map((s) => ({ ...s, ticked: touched ? was.has(s.id) : s.on }));
       render(r.project);
-    } catch {
-      slot.innerHTML = '';
-    }
+      return gone;
+    })();
+    latest = run;
+    return run;
   }
+  const refresh = () => load().catch(() => {}); // without them New agent works as before; chosen() says when it matters
 
   function render(project = null) {
     if (!list.length) {
@@ -40,10 +59,19 @@ export function initSnippets({ api, $, esc, toast }) {
       ${project && list.some((s) => s.on && s.when === 'projects') ? `<span class="hint">ticked for ${esc(project)}</span>` : ''}</div>`;
   }
 
-  /** The ticked snippets' ids, for POST /agents; undefined when there are none (the server adds the defaults). */
-  function chosen() {
-    if (!list.length) return undefined;
-    return [...slot.querySelectorAll('input[data-snippet]:checked')].map((i) => i.dataset.snippet);
+  /**
+   * The ticked snippets' ids, for POST /agents; undefined when there are none (the server adds the
+   * defaults). Looked up again first: the list may still be loading, or one may have been deleted
+   * elsewhere. Then nothing is created without you knowing: an error names it, and it is off the list.
+   */
+  async function chosen() {
+    clearTimeout(timer);
+    const gone = await load();
+    if (gone.length) {
+      const one = gone.length === 1;
+      throw new Error(`${one ? 'The snippet' : 'The snippets'} ${gone.map((n) => `"${n}"`).join(', ')} ${one ? 'was' : 'were'} deleted, so nothing was added. Press the button again to go on without ${one ? 'it' : 'them'}.`);
+    }
+    return list.length ? ticks() : undefined;
   }
 
   // The editor: a dialog of its own over New agent.
@@ -96,7 +124,7 @@ export function initSnippets({ api, $, esc, toast }) {
       try {
         await api('DELETE', `/snippets/${editing}`);
         editing = null;
-        await load();
+        await refresh();
         renderBox();
       } catch (err) {
         toast?.(err.message, 5000);
@@ -110,7 +138,7 @@ export function initSnippets({ api, $, esc, toast }) {
     try {
       await (editing === 'new' ? api('POST', '/snippets', body) : api('PUT', `/snippets/${editing}`, body));
       editing = null;
-      await load();
+      await refresh();
       renderBox();
     } catch (err) {
       const p = box.querySelector('.error');
@@ -121,7 +149,7 @@ export function initSnippets({ api, $, esc, toast }) {
   for (const name of ['project', 'repo', 'dir']) {
     form[name].addEventListener('input', () => {
       clearTimeout(timer);
-      timer = setTimeout(() => load(), 300);
+      timer = setTimeout(refresh, 300);
     });
   }
 
@@ -129,7 +157,9 @@ export function initSnippets({ api, $, esc, toast }) {
     /** New agent opened: the snippets, ticked for what is in the form now. */
     open() {
       touched = false;
-      return load({ keep: false });
+      list = [];
+      slot.innerHTML = ''; // not last time's ticks while they load
+      return refresh();
     },
     chosen,
   };
