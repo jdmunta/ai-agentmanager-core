@@ -5342,6 +5342,8 @@ $('#new-form').addEventListener('submit', async (e) => {
         benchmarks: Boolean(f.get('benchmarks')),
         skills: f.get('skills') || undefined,
         mcp: f.get('mcp') || undefined,
+        snippets: await newSnippets.chosen(),
+        lenses: newLenses.chosen(),
         priority: Number(f.get('priority')),
       });
       dialog.close();
@@ -5378,7 +5380,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       start: f.get('discussDesign') ? false : Boolean(f.get('start')),
       skills: f.get('skills') || undefined,
       mcp: f.get('mcp') || undefined,
-      snippets: newSnippets.chosen(),
+      snippets: await newSnippets.chosen(),
       lenses: newLenses.chosen(),
       guess: f.get('guessFinish') || f.get('guessHours') || f.get('guessReview') ? { finish: f.get('guessFinish') || undefined, hours: f.get('guessHours') || undefined, review: f.get('guessReview') || undefined } : undefined,
       ...containerChoice(e.target),

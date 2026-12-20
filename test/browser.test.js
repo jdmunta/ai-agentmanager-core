@@ -2743,6 +2743,59 @@ test('Snippets in New agents: saved text ticked onto each request, those for eve
   for (const s of (await api('GET', '/snippets')).list) await fetch(`${base}/api/snippets/${s.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
 });
 
+test('Snippets in New agents: one deleted elsewhere while ticked is named, and creating again goes on without it; last time\'s ticks are never sent', { skip }, async () => {
+  const dir = path.join(home, 'snip-gone');
+  fs.mkdirSync(dir, { recursive: true });
+  const form = `document.querySelector('#new-form')`;
+  const call = (method, p, body) => fetch(`${base}/api${p}`, { method, headers: { 'x-agentmgr': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
+  const remove = (id) => call('DELETE', `/snippets/${id}`);
+  const fill = (intent) => `${form}.intents.value = ${JSON.stringify(intent)}; ${form}.dir.value = ${JSON.stringify(dir)}; ${form}.start.checked = false;`;
+  const made = async (intent) => (await api('GET', '/agents')).filter((x) => x.intent.startsWith(intent));
+  const keep = await call('POST', '/snippets', { name: 'Keep', text: 'Keep it small.', when: 'always' });
+  const gone = await call('POST', '/snippets', { name: 'Gone', text: 'Old advice.', when: 'pick' });
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`document.querySelectorAll('#new-snippets input[data-snippet]').length === 2`, 'both listed');
+  await js(`document.querySelector('#new-snippets input[data-snippet="${gone.id}"]').click()`);
+  await remove(gone.id);
+  await js(`(() => { ${fill('Add a health check')} ${form}.requestSubmit(); })()`);
+  await until(`!document.querySelector('#new-error').hidden`, 'told');
+  assert.equal(await js(`document.querySelector('#new-error').textContent`), 'The snippet "Gone" was deleted, so nothing was added. Press the button again to go on without it.');
+  assert.equal((await made('Add a health check')).length, 0);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#new-snippets label')].map((l) => [l.textContent.trim(), l.querySelector('input').checked])`), [['Keep', true]], 'the other stays ticked');
+  await js(`${form}.requestSubmit()`);
+  await until(`!document.querySelector('#new-dialog').open`, 'created');
+  const a = await made('Add a health check');
+  assert.deepEqual(a.map((x) => x.intent), ['Add a health check\n\n## Keep\n\nKeep it small.']);
+  // Deleted between two openings, and sent the moment the form opens: last time's tick isn't in it.
+  await remove(keep.id);
+  await js(`(() => { document.querySelector('#new-btn').click(); ${fill('Add a version page')} ${form}.requestSubmit(); })()`);
+  await until(`!document.querySelector('#new-dialog').open`, 'created at once', 10_000, `document.querySelector('#new-error').textContent`);
+  const b = await made('Add a version page');
+  assert.deepEqual(b.map((x) => x.intent), ['Add a version page']);
+  for (const x of [...a, ...b]) await call('DELETE', `/agents/${x.id}`);
+  // Queued in the backlog: what is ticked stays with the item, and its agent gets it.
+  const run = (await api('GET', '/backlog')).autoRun;
+  await call('POST', '/backlog/settings', { autoRun: false });
+  const tip = await call('POST', '/snippets', { name: 'Tip', text: 'Use the cache.', when: 'pick' });
+  const always = await call('POST', '/snippets', { name: 'Always', text: 'Every time.', when: 'always' });
+  await js(`document.querySelector('#new-btn').click()`);
+  await until(`document.querySelectorAll('#new-snippets input[data-snippet]').length === 2 && document.querySelector('#new-lenses input[data-lens="systems"]')`, 'the ticks');
+  await js(`(() => { document.querySelector('#new-dialog input[name="when"][value="backlog"]').click(); ${form}.outcome.checked = true; for (const id of ['${tip.id}', '${always.id}']) document.querySelector('#new-snippets input[data-snippet="' + id + '"]').click(); document.querySelector('#new-lenses input[data-lens="systems"]').click(); ${fill('Add a queue page')} ${form}.requestSubmit(); })()`);
+  await until(`!document.querySelector('#new-dialog').open`, 'queued', 10_000, `document.querySelector('#new-error').textContent`);
+  const item = (await api('GET', '/backlog')).items.find((x) => x.title === 'Add a queue page');
+  assert.deepEqual([item.snippets, item.lenses, item.outcome], [[tip.id], ['systems'], true]);
+  await call('POST', `/backlog/${item.id}/start`);
+  const [c] = await made('Add a queue page');
+  assert.equal(c.intent, 'Add a queue page\n\n## Tip\n\nUse the cache.', 'the one ticked, and not the one unticked');
+  assert.deepEqual(c.lenses, ['systems']);
+  await call('POST', `/backlog/${item.id}/cancel`);
+  await call('DELETE', `/backlog/${item.id}`);
+  await call('DELETE', `/agents/${c.id}`);
+  for (const s of [tip, always]) await remove(s.id);
+  await call('POST', '/backlog/settings', { autoRun: run });
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
+});
+
 test('Ways of thinking: ticked in New agents onto its instructions; Think in its Brief reviews it aside, and Send has it weigh them', { skip }, async () => {
   const dir = path.join(home, 'lens-folder');
   fs.mkdirSync(dir, { recursive: true });

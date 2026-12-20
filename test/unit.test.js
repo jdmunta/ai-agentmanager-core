@@ -10010,6 +10010,42 @@ test('backlog: an item whose engine is held for new work starts on another one w
   }
 });
 
+test('backlog: snippets, lenses and the outcome chosen for an item reach its agent; a snippet deleted meanwhile is left out, and a split keeps them', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { Backlog } = await import('../src/backlog.js');
+  const { Snippets } = await import('../src/snippets.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amc-blsnip-'));
+  const snippets = new Snippets({ file: path.join(dir, 'snippets.json') });
+  const a = snippets.save({ name: 'A', text: 'a' });
+  const z = snippets.save({ name: 'Z', text: 'z' });
+  const made = [];
+  const manager = Object.assign(new EventEmitter(), { snippets, create: (o) => (made.push(o), { id: `n${made.length}` }) });
+  const b = new Backlog({ manager, store: { data: {}, save() {}, patch() {}, get: () => null }, config: {} });
+  try {
+    b.view = () => ({});
+    b.data.autoRun = false;
+    assert.throws(() => b.add(['x'], { dir, snippets: ['nope'] }), /No snippet named nope/);
+    assert.throws(() => b.add(['x'], { dir, lenses: ['nope'] }), /No lens named nope/);
+    const [one] = b.add(['one'], { dir, snippets: ['A', z.id], lenses: ['systems'], outcome: true });
+    assert.deepEqual([one.snippets, one.lenses, one.outcome], [[a.id, z.id], ['systems'], true]);
+    snippets.remove(z.id);
+    const parts = b.split(one.id, ['p1', 'p2']);
+    assert.deepEqual(parts.map((p) => [p.snippets, p.lenses, p.outcome]), [[[a.id], ['systems'], true], [[a.id], ['systems'], true]]);
+    snippets.remove(a.id);
+    b.launch(parts[0]);
+    assert.deepEqual([made[0].snippets, made[0].lenses, made[0].outcome], [[], ['systems'], true]);
+    // Nothing chosen (the command line, a big task): the defaults when it starts. None chosen stays none.
+    const [plain, none] = [b.add(['plain'], { dir })[0], b.add(['none'], { dir, snippets: [], lenses: [] })[0]];
+    b.launch(plain);
+    b.launch(none);
+    assert.deepEqual([made[1].snippets, made[1].lenses, made[1].outcome], [undefined, undefined, undefined]);
+    assert.deepEqual([made[2].snippets, made[2].lenses], [[], []]);
+  } finally {
+    clearInterval(b.timer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('hold: the landing train, the backlog and landing feedback wait while held, kept with the state, and go on when released', async () => {
   const { EventEmitter } = await import('node:events');
   const { Backlog } = await import('../src/backlog.js');
