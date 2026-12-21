@@ -1,5 +1,5 @@
 // Intent files on the page (intentspec.js on the server). In New agents: an attached intent file is
-// checked as soon as it uploads, summed up, and the language is picked beside it. On an agent's page:
+// checked as soon as it uploads, and summed up. On an agent's page:
 // each id with where it stands, and the way to take the rest as it is so the work may merge.
 
 const STATE = { shown: 'Shown', estimated: 'Estimate only', unrecorded: 'No recorded run', violated: 'Violated', not_shown: 'Not shown', accepted: 'Accepted by you' };
@@ -39,7 +39,7 @@ export function intentRow(a, esc, { open = false } = {}) {
   </details>`;
 }
 
-/** New agents: the attached intent file, checked, and the language. */
+/** New agents: the attached intent file, checked. */
 export function initIntentForm({ api, $, esc }) {
   const box = $('#new-intent');
   let found = null; // the spec, or { error, problems }
@@ -57,14 +57,9 @@ export function initIntentForm({ api, $, esc }) {
     }
     const s = found;
     const counts = KINDS.map((k) => [k, s.elements.filter((e) => e.kind === k).length]).filter(([, n]) => n).map(([k, n]) => plural(n, k)).join(', ');
-    const lang = box.querySelector('select')?.value ?? '';
     box.innerHTML = `<p><b>Intent file</b> ${esc(s.file)}: ${esc(s.goal)}</p>
       <p class="hint">${s.elements.length} ids, ${s.elements.filter((e) => e.required).length} required (${esc(counts)}). The agent shows each one with a run you can repeat; the work merges once every required id is shown or you accept it as it is.${s.unattended ? '' : ' Only you merge it: the file says so.'}</p>
-      ${s.warnings.map((w) => `<p class="hint intent-warn">⚠ ${esc(w)}</p>`).join('')}
-      <label class="intent-lang">Language <select name="language">
-        <option value="">Rust (the default)</option><option value="rust">Rust</option><option value="go">Go</option><option value="typescript">TypeScript</option>
-      </select><span class="hint">for a new project; one already in a language keeps it</span></label>`;
-    box.querySelector('select').value = lang;
+      ${s.warnings.map((w) => `<p class="hint intent-warn">⚠ ${esc(w)}</p>`).join('')}`;
   }
   return {
     /** Check the attached YAML files again (after one is added or removed). */
@@ -87,7 +82,6 @@ export function initIntentForm({ api, $, esc }) {
     },
     /** Whether the request may go: not with an intent file that breaks the schema. */
     blocker: () => (found?.error ? 'The intent file does not follow the schema: fix it or remove it' : null),
-    language: () => (found && !found.error ? box.querySelector('select')?.value || undefined : undefined),
     clear() {
       found = null;
       seq++;

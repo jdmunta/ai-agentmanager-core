@@ -1707,12 +1707,16 @@ On the command line: `agentmgr team start "…" -d . --specialists security,data
 
 **Which one?** A **team** takes one problem through fixed steps with critics. **Specialists** look at one problem from several sides at once. A **big task** splits a large piece of work between many agents. A **race** tries the same thing several ways.
 
+## The language of a new project
+
+A project with no code yet is written in **Rust**, unless you say otherwise: name a language in the request, or pick **Go** or **TypeScript** under **Language** in **+ New agents** (`--language` for `agentmgr add`, `agentmgr team start` and `agentmgr backlog add`). A part that can only run in another language, such as a web page's own scripts or a phone app, is written in that one. A project that already has code keeps its language.
+
 ## Intent files (Software Design Plane L2)
 
 Attach an intent file to a request in **+ New agents**, a team or a race, and the work is judged on its ids. The file follows the Intent IR of [Software Design Plane L2](https://github.com/jdmunta/software-design-plane-l2): capabilities, objectives (SLOs), invariants, cost and policies, stated as outcomes, with the technology left open.
 
 - **Checked as it attaches.** A file that breaks the schema is listed with every problem at once, and nothing starts until it is fixed. A file that names technology (Redis, Kubernetes, a language) gets a warning, because an intent states outcomes. Other YAML files stay ordinary attachments.
-- **The language** is chosen beside the file, not in it: **Rust** unless you pick **Go** or **TypeScript**. A project that already has a language keeps it.
+- **The language** is chosen beside the file, not in it: see [The language of a new project](#the-language-of-a-new-project).
 - **Evidence for each id.** The agent keeps `EVIDENCE.md`: for each id, whether it was shown, how (a test, a measurement, a static check, or only an estimate) and what was found. An id counts as **shown** only with a run in its [Proof](#proof-what-it-ran-and-what-it-did-not-do) that exited 0, which you can run again. An estimate is listed as one.
 - **The merge waits.** Capabilities and hard objectives, invariants and cost are required. The pull request does not merge, by you or by anything automatic, until every required id is shown. To merge anyway, accept the rest as it is on the agent's page, with a note for the record. If the file says `auto_promote: false`, only you can merge it.
 

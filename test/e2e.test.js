@@ -3052,6 +3052,31 @@ test('diagrams: only diagrams, drawn from the documents already written, not par
   assert.equal(d.pending, false);
 });
 
+test('a new project is in Rust unless a language is asked for, from the backlog too; one with code keeps its own', async () => {
+  const prompt = async (a) => {
+    await runningAgent(a.id);
+    const l = await waitFor(() => launches().find((x) => x.args.includes(a.sessionId)), 20000, 'its launch');
+    return l.args[l.args.indexOf('--append-system-prompt') + 1];
+  };
+  const mk = (name, file) => {
+    const d = path.join(home, name);
+    fs.mkdirSync(d, { recursive: true });
+    if (file) fs.writeFileSync(path.join(d, file), '');
+    return d;
+  };
+  const start = async (o) => (await call('POST', '/agents', { intents: ['Build a counter'], ...o })).body[0];
+  assert.match(await prompt(await start({ dir: mk('lang-new', 'README.md') })), /This project is new[\s\S]*write it in Rust, the default for new projects/);
+  assert.match(await prompt(await start({ dir: mk('lang-ts'), language: 'ts' })), /write it in TypeScript \(asked for\)/);
+  assert.doesNotMatch(await prompt(await start({ dir: mk('lang-py', 'app.py') })), /This project is new|the work needs a program/);
+  assert.equal((await call('POST', '/agents', { intents: ['x'], dir: home, language: 'cobol', start: false })).status, 400);
+  assert.equal((await call('POST', '/backlog', { items: ['x'], dir: home, language: 'cobol' })).status, 400);
+  const [it] = (await call('POST', '/backlog', { items: ['Build a queued counter'], dir: mk('lang-go'), worktree: false, language: 'go' })).body;
+  assert.equal(it.language, 'go');
+  const agentId = await waitFor(async () => (await call('GET', '/backlog')).body.items.find((x) => x.id === it.id)?.agentId, 20000, 'the queued item to start');
+  assert.match(await prompt((await call('GET', `/agents/${agentId}`)).body), /write it in Go \(asked for\)/);
+  await call('DELETE', `/backlog/${it.id}`);
+});
+
 test('intent files: an attached one is checked, told to the agent with the language, its evidence read, and the merge held until shown or accepted', async () => {
   const upload = async (name, text) => (await (await fetch(`${base}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: text })).json()).path;
   const yaml = 'id: shop\ngoal: Coupons\ncapabilities:\n  - id: cap_apply\n    description: Apply a coupon\nscale:\n  sustained_rps: 10\nslos:\n  - id: slo_p99\n    metric: latency_p99_ms\n    comparator: "<="\n    target: 50\npolicies:\n  - id: pol\n    kind: promotion\n    statement: x\n    parameters:\n      auto_promote: false\n';
@@ -3059,7 +3084,6 @@ test('intent files: an attached one is checked, told to the agent with the langu
   assert.deepEqual((await call('POST', '/intent/check', { attachments: [bad] })).body.problems, ['scale: is required (sustained_rps at least)', 'slos[0].metric: is required', 'slos[0].comparator: is required', 'slos[0].target: is required']);
   assert.match((await call('POST', '/agents', { intents: ['Build it'], dir: home, attachments: [bad], start: false })).body.error, /broken\.yaml does not follow the intent schema/);
   assert.equal((await call('POST', '/intent/check', { attachments: [await upload('ci.yml', 'jobs: {}')] })).body.none, true, 'other YAML is an ordinary attachment');
-  assert.match((await call('POST', '/agents', { intents: ['Build it'], dir: home, language: 'go', start: false })).body.error, /goes with an intent file/);
 
   const dir = path.join(home, 'intent-new');
   fs.mkdirSync(dir, { recursive: true });
@@ -3080,6 +3104,11 @@ test('intent files: an attached one is checked, told to the agent with the langu
   let v = (await call('GET', `/agents/${a.id}/intent`)).body;
   assert.deepEqual(v.rows.map((r) => [r.id, r.state]), [['cap_apply', 'shown'], ['slo_p99', 'not_shown']]);
   assert.equal(v.language.language, 'Rust');
+  // Built in another language than the default, as the request may ask: said so.
+  fs.writeFileSync(path.join(dir, 'pyproject.toml'), '');
+  fs.appendFileSync(path.join(bdir, 'EVIDENCE.md'), '\n');
+  fs.utimesSync(path.join(bdir, 'EVIDENCE.md'), new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual((await call('GET', `/agents/${a.id}/intent`)).body.language, { language: 'Python', why: 'what the agent built it in, not the default' });
   assert.deepEqual(v.gate, { ok: false, missing: ['slo_p99'], unattended: false });
 
   // Merged by a person only, and only once every required id is shown or accepted.

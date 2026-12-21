@@ -362,6 +362,10 @@
             <select name="engine"><option value="">Claude Code</option></select>
             <span class="hint warn" id="engine-notice" hidden></span>
           </label>
+          <label>
+            Language <span class="hint">a project with code keeps its own</span>
+            <select name="language"><option value="">Rust for a new project</option><option value="rust">Rust</option><option value="go">Go</option><option value="typescript">TypeScript</option></select>
+          </label>
         </div>
         <label>
           Project <span class="hint">optional; a shortcut like <code>cc</code> fills in its repo, or name a new project</span>

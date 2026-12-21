@@ -9,6 +9,7 @@ import { failedAs } from './health.js';
 import { engineOf } from './engines/index.js';
 import { held } from './hold.js';
 import { readAttach } from './attach.js';
+import { cleanLanguage } from './intentspec.js';
 import { cleanLenses } from './lenses.js';
 
 const now = () => new Date().toISOString();
@@ -117,10 +118,11 @@ export class Backlog extends EventEmitter {
   // ------------------------------------------------------------ editing
 
   /** Queue one item per title. Options are what an agent would take (repo, dir, base, project, ...). */
-  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, owner, skills, mcp, snippets, lenses, outcome, name, priority = 2 } = {}) {
+  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, owner, skills, mcp, snippets, lenses, outcome, name, language, priority = 2 } = {}) {
     const list = titles.map((t) => String(t ?? '').trim()).filter(Boolean);
     if (!list.length) throw err(400, 'At least one item is required');
     const pr = parsePriority(priority);
+    language = cleanLanguage(language);
     // Skills and MCP servers for its agent (attach.js): checked now, read again when it starts.
     if (skills || mcp) readAttach({ skills, mcp }, engineOf(engine || this.config.engine || 'claude').id);
     // Snippets and ways of thinking ticked for it ([]: none; not given: the defaults when it starts). Checked now.
@@ -174,6 +176,8 @@ export class Backlog extends EventEmitter {
         snippets: picked,
         lenses: lensKeys,
         outcome: outcome ?? null,
+        // The language asked for (intentspec.js); null: a new project's default.
+        language,
         priority: pr,
         order: order + i,
         status: 'queued',
@@ -307,6 +311,7 @@ export class Backlog extends EventEmitter {
       snippets: it.snippets?.filter((id) => this.manager.snippets?.find(id)),
       lenses: it.lenses ?? undefined,
       outcome: it.outcome ?? undefined,
+      language: it.language ?? undefined,
       priority: it.priority,
       name: it.name || undefined,
     };

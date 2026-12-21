@@ -3577,9 +3577,9 @@ test('Intent files: checked as they attach, the language picked beside them, and
   await js(`document.querySelector('#new-attach [data-drop]').click()`);
   await until(`document.querySelector('#new-intent').hidden`, 'gone with the file');
   await attach('shop.yaml', good);
-  await until(`document.querySelector('#new-intent select[name=language]')`, 'the summary');
+  await until(`document.querySelector('#new-intent .hint')`, 'the summary');
   assert.match(await box(), /Intent file shop\.yaml: Coupons 2 ids, 2 required \(1 capability, 1 objective\)/);
-  await js(`document.querySelector('#new-intent select[name=language]').value = 'go'`);
+  await js(`${form}.language.value = 'go'`);
   await width(390);
   assert.ok(await js(`document.querySelector('#new-dialog').scrollWidth <= document.querySelector('#new-dialog').clientWidth + 1`), 'fits a phone');
   await width(1600);

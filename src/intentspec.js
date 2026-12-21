@@ -8,6 +8,7 @@
 // The language is not in the file (naming one is what the paper calls L1.5): it is chosen when the
 // agent is started, Rust unless asked otherwise, and a project that already has one keeps its own.
 //
+// The language of a new project (Rust unless one is asked for) is decided here too, with or without an intent file.
 // Everything here is pure apart from projectLanguage, which looks at a folder.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -305,15 +306,48 @@ const MARKERS = [
   ['CMakeLists.txt', 'C or C++'],
 ];
 
-/** The language a project already uses, by the files at its root, or null for a new or empty one. */
+// For a project with none of those: its source files, by extension.
+const SOURCES = {
+  rs: 'Rust', go: 'Go', ts: 'TypeScript', tsx: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', py: 'Python', ipynb: 'Python',
+  java: 'Java', kt: 'Kotlin', scala: 'Scala', rb: 'Ruby', php: 'PHP', ex: 'Elixir', exs: 'Elixir', swift: 'Swift', c: 'C or C++', h: 'C or C++', cc: 'C or C++', cpp: 'C or C++', hpp: 'C or C++',
+  cs: 'C#', fs: 'F#', m: 'Objective-C', lua: 'Lua', pl: 'Perl', r: 'R', jl: 'Julia', dart: 'Dart', zig: 'Zig', hs: 'Haskell', clj: 'Clojure', erl: 'Erlang', sh: 'shell scripts', html: 'HTML', css: 'HTML', vue: 'JavaScript', svelte: 'JavaScript',
+};
+const SKIP = new Set(['node_modules', 'target', 'vendor', 'dist', 'build', 'venv', '__pycache__']);
+
+/** The language a project already uses (the files at its root, else most of its source files), or null for a new one: no code yet. */
 export function projectLanguage(dir) {
   if (!dir) return null;
-  try {
-    const names = new Set(fs.readdirSync(dir));
-    for (const [f, lang] of MARKERS) if (names.has(f)) return lang;
-    if ([...names].some((n) => /\.csproj$|\.sln$/.test(n))) return 'C#';
-  } catch {}
-  return null;
+  const marked = (names) => MARKERS.find(([f]) => names.has(f))?.[1] ?? ([...names].some((n) => /\.csproj$|\.sln$/.test(n)) ? 'C#' : null);
+  const count = {};
+  let level = [dir];
+  let seen = 0;
+  // Level by level, so a marker near the top wins; a few folders deep and 3000 names are enough to know.
+  for (let depth = 0; depth < 5 && level.length && seen < 3000; depth++) {
+    const next = [];
+    for (const d of level) {
+      if (seen >= 3000) break;
+      let entries;
+      try {
+        entries = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const lang = marked(new Set(entries.map((e) => e.name)));
+      if (lang) return lang;
+      seen += entries.length;
+      for (const e of entries) {
+        if (e.name.startsWith('.')) continue;
+        if (e.isDirectory()) {
+          if (!SKIP.has(e.name)) next.push(path.join(d, e.name));
+        } else {
+          const l = SOURCES[/\.([a-z]+)$/i.exec(e.name)?.[1]?.toLowerCase()];
+          if (l) count[l] = (count[l] ?? 0) + 1;
+        }
+      }
+    }
+    level = next;
+  }
+  return Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 /** Which language to build in, and why. `asked`: a key of LANGUAGES or null; `existing`: projectLanguage. */
@@ -321,7 +355,21 @@ export function languageFor(asked, existing) {
   if (asked && existing && !existing.includes(LANGUAGES[asked])) return { language: LANGUAGES[asked], why: `asked for, though the project is in ${existing}: add to it in ${LANGUAGES[asked]} only where that fits, and say how they work together` };
   if (asked) return { language: LANGUAGES[asked], why: 'asked for' };
   if (existing) return { language: existing, why: 'the project is already in it' };
-  return { language: LANGUAGES[DEFAULT_LANGUAGE], why: 'the default for a new project, as none was asked for' };
+  return { language: LANGUAGES[DEFAULT_LANGUAGE], why: 'the default for a new project, as none was asked for', byDefault: true };
+}
+
+const UNLESS = 'If the request itself names another language, use that. Where a part can only run in another one (a web page\'s own scripts, a phone app, a plugin), write that part in it, and say so.';
+
+/**
+ * The language, for an agent without an intent file: null when the project has one and none was asked for
+ * (it follows the code that is there).
+ */
+export function languagePrompt(asked, existing) {
+  if (!asked && existing) return null;
+  const l = languageFor(asked, existing);
+  return l.byDefault
+    ? `This project is new: it has no code yet. If the work needs a program, write it in ${l.language}, the default for new projects. ${UNLESS}`
+    : `If the work needs a program, write it in ${l.language} (${l.why}).`;
 }
 
 const LEVEL = { hard: 'required', soft: 'soft' };
@@ -338,7 +386,7 @@ export function intentPrompt(spec, { file, language, builder = true }) {
     (spec.context.length ? `\n${spec.context.join('\n')}` : '') +
     (spec.policies.length ? `\nPolicies:\n${spec.policies.map((p) => `- ${p.id} (${p.kind}): ${p.statement}`).join('\n')}` : '');
   if (!builder) return `${head}\nCheck the work against these ids, and name the ids each of your points is about.`;
-  const lang = language ? `\nBuild it in ${language.language} (${language.why}).` : '';
+  const lang = language ? `\nBuild it in ${language.language} (${language.why}).${language.byDefault ? ` ${UNLESS}` : ''}` : '';
   return (
     `${head}${lang}\n` +
     `Keep the evidence for each id in ${file} (Markdown), next to your brief, one section per id:\n` +
