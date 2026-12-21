@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.144.0 (2026-12-21)
+
+**Ask agents to back each fix with a check (optional, off by default).**
+
+- "Fixed" in a reply to a review comment is the agent's word. Turn this on, and for each point it says is fixed the agent is asked to give the command it ran and its result, or to say "not checked". Where a test can show the fix, it is asked for one that fails without it.
+- It covers review comments, requested changes and the findings of review rounds. Each check is also asked for in the agent's **Proof**, where you can run the commands again.
+- Turn it on at the bottom of the **Land** tab, or with `agentmgr land set --back-fixes on`. It is a request to the agent: a reply without a check is not held back. Left off, nothing changes.
+
 ## 1.143.1 (2026-12-21)
 
 **Fixed: the text size in split screen could stop short of the one you chose.**
