@@ -471,9 +471,9 @@ export class Backlog extends EventEmitter {
     if (it.status !== 'queued') throw err(409, 'Only queued items can be split');
     const titles = (Array.isArray(parts) ? parts : it.aiSplit?.parts ?? []).map((t) => String(t).trim()).filter(Boolean);
     if (titles.length < 2) throw err(400, 'Give at least two parts');
-    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills, mcp, snippets, lenses, outcome, priority } = it;
+    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills, mcp, snippets, lenses, outcome, language, priority } = it;
     const kept = snippets?.filter((s) => this.manager.snippets?.find(s));
-    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills: skills ?? undefined, mcp: mcp ?? undefined, snippets: kept, lenses, outcome, priority });
+    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, autonomy, designDoc, demoPage, benchmarks, engine, skills: skills ?? undefined, mcp: mcp ?? undefined, snippets: kept, lenses, outcome, language, priority });
     this.manager.judge?.feedback('dispatch', { summary: `split "${it.title}"`, verdict: it.aiSplit ? 'split suggested' : 'not suggested', outcome: 'split it' });
     delete this.data.items[id];
     this.changed();

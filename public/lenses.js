@@ -7,6 +7,9 @@ export function initLenses({ api, $, esc }) {
   let list = [];
 
   async function load() {
+    // Not the ones from last time while these load: a tick on them would be lost when they are drawn again.
+    list = [];
+    slot.innerHTML = '';
     try {
       list = (await api('GET', '/lenses')).list;
     } catch {

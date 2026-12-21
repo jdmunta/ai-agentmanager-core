@@ -3065,16 +3065,26 @@ test('a new project is in Rust unless a language is asked for, from the backlog 
     return d;
   };
   const start = async (o) => (await call('POST', '/agents', { intents: ['Build a counter'], ...o })).body[0];
-  assert.match(await prompt(await start({ dir: mk('lang-new', 'README.md') })), /This project is new[\s\S]*write it in Rust, the default for new projects/);
-  assert.match(await prompt(await start({ dir: mk('lang-ts'), language: 'ts' })), /write it in TypeScript \(asked for\)/);
-  assert.doesNotMatch(await prompt(await start({ dir: mk('lang-py', 'app.py') })), /This project is new|the work needs a program/);
+  assert.match(await prompt(await start({ dir: mk('zqnewlang', 'README.md') })), /This project is new[\s\S]*write it in Rust, the default for new projects/);
+  assert.match(await prompt(await start({ dir: mk('zqtslang'), language: 'ts' })), /write it in TypeScript \(asked for\)/);
+  assert.doesNotMatch(await prompt(await start({ dir: mk('zqpylang', 'app.py') })), /This project is new|the work needs a program/);
   assert.equal((await call('POST', '/agents', { intents: ['x'], dir: home, language: 'cobol', start: false })).status, 400);
   assert.equal((await call('POST', '/backlog', { items: ['x'], dir: home, language: 'cobol' })).status, 400);
-  const [it] = (await call('POST', '/backlog', { items: ['Build a queued counter'], dir: mk('lang-go'), worktree: false, language: 'go' })).body;
+  const [it] = (await call('POST', '/backlog', { items: ['Build a queued counter'], dir: mk('zqgolang'), worktree: false, language: 'go' })).body;
   assert.equal(it.language, 'go');
   const agentId = await waitFor(async () => (await call('GET', '/backlog')).body.items.find((x) => x.id === it.id)?.agentId, 20000, 'the queued item to start');
   assert.match(await prompt((await call('GET', `/agents/${agentId}`)).body), /write it in Go \(asked for\)/);
   await call('DELETE', `/backlog/${it.id}`);
+  // Split into parts, each part keeps it.
+  await call('POST', '/backlog/settings', { autoRun: false });
+  try {
+    const [big] = (await call('POST', '/backlog', { items: ['Build two things'], dir: mk('zqsplitlang'), language: 'go' })).body;
+    const parts = (await call('POST', `/backlog/${big.id}/split`, { parts: ['One', 'Two'] })).body;
+    assert.deepEqual(parts.map((p) => p.language), ['go', 'go']);
+    for (const p of parts) await call('DELETE', `/backlog/${p.id}`);
+  } finally {
+    await call('POST', '/backlog/settings', { autoRun: true });
+  }
 });
 
 test('intent files: an attached one is checked, told to the agent with the language, its evidence read, and the merge held until shown or accepted', async () => {
