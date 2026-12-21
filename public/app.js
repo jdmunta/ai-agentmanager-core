@@ -74,6 +74,7 @@ import { initValue } from '/value.js';
 import { initQuality } from '/quality.js';
 import { initOps } from '/ops.js';
 import { initNews } from '/news.js';
+import { initAdapt, suggestionHtml } from '/adapt.js';
 import { initPlan } from '/plan.js';
 import { initSystem } from '/system.js';
 import { adviceHtml, initDecide } from '/decide.js';
@@ -453,7 +454,7 @@ $('#quality-btn').onclick = () => qualityUi.open();
 const opsUi = initOps({ api, $, esc, toast: (m, ms) => toast(m, ms), ago: (t) => ago(t) });
 $('#ops-btn').onclick = () => opsUi.open();
 // AI News: the frontier labs' latest releases, summarized.
-const newsUi = initNews({ api, $, esc, ago, toast: (m, ms) => toast(m, ms) });
+const newsUi = initNews({ api, $, esc, ago, toast: (m, ms) => toast(m, ms), openAdapt: () => adaptUi.open() });
 $('#news-btn').onclick = () => newsUi.open();
 // Plan: project dates with their checklists and reminders, the decision log, the tech debt radar.
 const planUi = initPlan({
@@ -1887,10 +1888,15 @@ const designUi = initDesign({ api, esc, ago, toast, md, projects: () => projects
 $('#design-btn').onclick = () => designUi.open();
 initFocus({ api, esc, toast, $, onChange: (s) => ((focusState = s), renderInbox()) });
 let inboxClass = 'all'; // all | judgement | chore
+// Adapt: suggestions from what is new in working with agents (src/adapt.js), as cards in the inbox.
+let adaptState = { open: [] };
+const adaptUi = initAdapt({ api, esc, ago, toast, onChange: (v) => ((adaptState = v), renderInbox()) });
+$('#adapt-btn').onclick = () => adaptUi.open();
+const adaptNeeds = () => adaptState.open.map((s) => ({ a: { id: 'adapt', name: s.trend.title, priority: 3 }, kind: 'adapt', key: `adapt:${s.id}`, s }));
 const loadCloud = () => cloudUi.load().then((list) => ((cloudRuns = list), renderInbox()), () => {});
 loadCloud();
 setInterval(loadCloud, 60_000);
-const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5 };
+const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
 /** What an agent needs from the user. `both`: overlaps on both agents (detail), else only the one that should rebase (inbox). */
 function needsFor(a, { both = false } = {}) {
   const items = [];
@@ -1954,11 +1960,11 @@ function cloudNeeds() {
   return cloudRuns.filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !r.seen).map((r) => ({ a: { id: `cloud-${r.id}`, name: `☁ ${r.slug}`, priority: 2 }, kind: 'cloud', key: `cloud:${r.id}`, r }));
 }
 function inboxItems() {
-  return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds()]
+  return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds(), ...adaptNeeds()]
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -1991,6 +1997,8 @@ function needCard(it, { inDetail = false } = {}) {
     ? `<a href="#" class="need-agent" data-ib="built-open">⚙ ${esc(a.name)}</a> <span class="hint">${esc(it.r.host)}</span>`
     : it.kind === 'rule'
     ? `<span class="need-agent" title="${esc(it.r.repo)}">${esc(a.name)}</span>`
+    : it.kind === 'adapt'
+    ? '<span class="hint">Adapt</span>'
     : it.kind === 'repeat' || it.kind === 'skilldrift'
     ? `<span class="need-agent">${esc(a.name)}</span>`
     : `<a href="#${a.id}" class="need-agent" data-goto="${a.id}">${prioChip(a.priority ?? 2)}${esc(a.name)}</a>${a.projectInfo?.name ? ` <span class="hint">${esc(a.projectInfo.name)}</span>` : ''}`;
@@ -2008,6 +2016,8 @@ function needCard(it, { inDetail = false } = {}) {
       <ul class="need-files">${r.examples.map((x) => `<li>${esc(x.length > 140 ? `${x.slice(0, 140)}…` : x)}</li>`).join('')}</ul>
       <p class="hint">Save it as a playbook to run it again in one click, or on a schedule.</p>
       <div class="need-actions"><button class="small primary" data-ib="repeat-save">Save as playbook…</button><button class="small" data-ib="repeat-dismiss">Not now</button></div>`;
+  } else if (it.kind === 'adapt') {
+    body = suggestionHtml(it.s, esc, { draft: needDrafts.get(`${it.key}:note`) ?? '', key: it.key });
   } else if (it.kind === 'cloud') {
     const r = it.r;
     body = `<p class="need-title">${r.status === 'completed' ? 'Finished in the cloud' : r.status === 'cancelled' ? 'Cancelled in the cloud' : 'Failed in the cloud'}${r.outcome ? ` (${esc(r.outcome)})` : ''}: ${esc(r.intent.length > 140 ? `${r.intent.slice(0, 140)}…` : r.intent)}</p>
@@ -2412,6 +2422,13 @@ async function onNeed(e) {
         skillDriftState = await api('POST', '/skills/drift/dismiss', { id: key.slice('skilldrift:'.length) });
         renderInbox();
       }, 'Dismissed until what is found changes');
+    case 'adapt-yes':
+    case 'adapt-later':
+    case 'adapt-no': {
+      const taken = await adaptUi.answer(el.dataset.adaptId, el.dataset.ib.slice('adapt-'.length), card.querySelector('.adapt-note')?.value.trim());
+      if (taken) needDrafts.delete(`${key}:note`);
+      return;
+    }
     case 'repeat-dismiss':
       return act(async () => {
         repeatsState = await api('POST', '/repeats/dismiss', { key: key.slice('repeat:'.length) });
@@ -2618,7 +2635,7 @@ function renderNeeds() {
   morph($('#needs-body'), `<div class="needs">${html}</div>`);
 }
 $('#needs-close').onclick = () => $('#needs-dialog').close();
-$('#needs-dialog').addEventListener('close', () => (needsOpen = null));
+$('#needs-dialog').addEventListener('close', () => !$('#needs-dialog').open && (needsOpen = null));
 
 // ------------------------------------------------------------------ checkpoints and forks
 
@@ -5761,6 +5778,8 @@ function handleEvent(msg) {
     qualityUi.changed();
   } else if (msg.t === 'news') {
     newsUi.changed();
+  } else if (msg.t === 'adapt') {
+    adaptUi.changed();
   } else if (msg.t === 'hold') {
     holdUi.set(msg.hold);
   } else if (msg.t === 'train') {

@@ -14488,3 +14488,67 @@ test('intent files (Software Design Plane L2): the schema, the ids, the language
   assert.deepEqual([ex.elements.map((e) => e.id), ex.warnings, ex.unattended], [['cap_convert', 'slo_p99', 'slo_errors', 'inv_rejects_bad_input'], [], false]);
   assert.ok(ex.elements.every((e) => e.required));
 });
+
+test('Adapt: trends checked, compared with what is here, at most three waiting, answers kept, weekly and off by default', async () => {
+  const m = await import('../src/adapt.js');
+  const DAY = 86_400_000;
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const store = { data: {}, save() {} };
+  const config = {};
+  const asked = [];
+  const queued = [];
+  let project = null;
+  let trends = [{ title: 'A', what: 'a', url: 'https://x.example/a', date: '2026-11-30' }, { title: 'Bad', what: 'b', url: 'file:///etc/passwd' }, { title: 'A again', what: 'a', url: 'https://x.example/a' }];
+  let suggestions = [1, 2, 3, 4].map((i) => ({ n: 1, kind: i === 2 ? 'change' : 'use', title: `S${i}`, why: 'w', how: 'h', size: 'huge' }));
+  const adapt = new m.Adapt({ store, config, now: () => t, log() {}, project: () => project, queue: (p, text) => (queued.push([p.shortcut, text]), { id: 'q1' }), web: async (p) => (asked.push(p), JSON.stringify({ trends })), read: async (p) => (asked.push(p), JSON.stringify({ covered: [{ n: 1, by: 'Teams' }, { n: 7, by: 'x' }], suggestions })) });
+  try {
+    adapt.tick();
+    assert.equal(asked.length, 0, 'off by default');
+    // Without its repository among the projects, no change to the code is suggested, whatever the reply says.
+    await adapt.check();
+    assert.match(asked[1], /Do not suggest changes to the code/);
+    assert.doesNotMatch(asked[1], /x\.example|passwd/, 'the page address is not given to the call that reads the code');
+    let v = adapt.view();
+    assert.deepEqual([v.read, v.open.map((s) => [s.title, s.size]), v.covered.map((c) => c.by)], [1, [['S1', null], ['S3', null], ['S4', null]], ['Teams']]);
+    await assert.rejects(adapt.check(), /answer one first/);
+    // Answered: no with a reason (told to the next check), later (back after a month), yes.
+    const id = (title) => store.data.adapt.items.find((s) => s.title === title).id;
+    adapt.answer(id('S1'), { answer: 'no', note: 'Too noisy' });
+    adapt.answer(id('S3'), { answer: 'later' });
+    adapt.answer(id('S4'), { answer: 'yes' });
+    assert.deepEqual([queued.length, adapt.open().length], [0, 0], 'something to use is not queued');
+    assert.throws(() => adapt.answer(id('S1'), { answer: 'yes' }), (e) => e.status === 409);
+    assert.equal((await import('../src/focus.js')).needClass('adapt'), 'judgement');
+    assert.throws(() => adapt.answer('nope', { answer: 'yes' }), (e) => e.status === 404);
+    // On: not before a week has passed; then by itself, with the answers, and changes once the project is there.
+    project = { shortcut: 'am', name: 'agent-manager' };
+    asked.length = 0;
+    adapt.setEnabled(true);
+    assert.equal(adapt.running, null);
+    t += 7 * DAY;
+    adapt.tick();
+    await adapt.running;
+    assert.match(asked[1], /- S1: no \(Too noisy\)[\s\S]*- S3: later[\s\S]*- S4: yes/);
+    assert.doesNotMatch(asked[0], /S1|noisy|agent-manager/, 'the web search is told nothing of it');
+    assert.deepEqual(adapt.open().map((s) => s.title), ['S2'], 'the ones answered are not added again');
+    assert.throws(() => adapt.answer(id('S2'), { answer: 'maybe' }), (e) => e.status === 400);
+    adapt.answer(id('S2'), { answer: 'yes', note: 'Keep it small' });
+    assert.equal(queued[0][0], 'am');
+    assert.match(queued[0][1], /^S2\.\nWhy: w\nHow: h\nFrom the user: Keep it small\n/);
+    assert.doesNotMatch(queued[0][1], /x\.example/, 'the agent gets the suggestion, not the page');
+    t += 24 * DAY;
+    assert.deepEqual(adapt.open().map((s) => s.title), ['S3'], 'put off for a month, then back');
+    // A check that fails says why and is tried again a day later, not every hour.
+    trends = [];
+    await assert.rejects(adapt.check(), /found nothing/);
+    asked.length = 0;
+    adapt.tick();
+    assert.equal(asked.length, 0);
+    t += DAY;
+    adapt.tick();
+    await adapt.running.catch(() => {});
+    assert.equal(asked.length, 1);
+  } finally {
+    adapt.close();
+  }
+});

@@ -18,6 +18,7 @@
 //
 // The model calls made here run on a list of models, best first ("fable", "opus", "sonnet" by
 // default): the first one that answers is used, and one that fails is skipped for a while.
+import { PERSON_MERGES } from './adapt.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { parseJsonReply, specPath } from './brief.js';
@@ -652,6 +653,7 @@ export class Autonomy {
       if (this.manager.acceptanceWaits(agent)) return this.hold(id, key, 'What done means is not agreed yet.');
       const own = v.results?.confidence;
       if (own && own.percent < s.minBuildConfidence) return this.hold(id, key, `The agent's own confidence in this is ${own.percent}%${own.why ? `: ${own.why}` : ''}.`);
+      if (agent.personMerges) return this.hold(id, key, PERSON_MERGES);
       const left = leftOut(agent, v);
       if (left) return this.hold(id, key, left);
       const changes = this.review ? await this.review.get(id) : null;

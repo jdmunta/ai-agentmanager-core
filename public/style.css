@@ -3034,3 +3034,18 @@ body.held .toast { bottom: 76px; }
 }
 .intent-accept { margin-top: 8px; }
 .intent-accept textarea { width: 100%; }
+
+/* ---- Adapt: suggestions from what is new in working with agents (adapt.js) ---- */
+.adapt-dialog { width: min(820px, calc(100% - 32px)); }
+#adapt-body { display: flex; flex-direction: column; min-height: 0; }
+#adapt-body h3 { margin: 16px 0 6px; font-size: 13px; }
+.adapt-on { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; }
+.adapt-on input { width: auto; flex: none; margin: 3px 0 0; }
+.adapt-item { margin-bottom: 10px; }
+.adapt-why { margin: 6px 0; line-height: 1.45; }
+.adapt-how { margin: 6px 0; }
+.adapt-how summary { cursor: pointer; }
+.adapt-how p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.adapt-note { width: 100%; margin: 6px 0; }
+.adapt-list { margin: 0; padding: 0; list-style: none; }
+.adapt-list li { padding: 5px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

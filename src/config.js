@@ -120,6 +120,8 @@ const DEFAULTS = {
   screen: { enabled: false, port: 5900 },
   // AI News: the frontier labs' latest releases, summarized; see NEWS_DEFAULTS in news.js for every field.
   news: { enabled: true },
+  // Adapt: once a week, what is new in working with agents compared with what is here; at most 3 suggestions (adapt.js).
+  adapt: { enabled: false },
   demoPage: false,
   benchmarks: false,
   // The AI judge (stuck, idle screens, reviews); see JUDGE_DEFAULTS in judge.js for every field.

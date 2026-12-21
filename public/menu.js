@@ -100,6 +100,7 @@ export function initMenu({ api, esc, toast, $ }) {
   // part is only editable (and only saved) once it has shown what is set now.
   let opening = 0; // which opening the answers belong to (a late answer from an earlier one is dropped)
   let core = null; // the open-agents limits as the dialog opened (/cleanup)
+  let adapt = null; // whether it looks for improvements by itself (/adapt)
   let updates = null; // the update settings as the dialog opened (/update)
   const fieldsetOf = (name) => form[name].closest('fieldset');
   const waitingFor = new Set();
@@ -130,7 +131,7 @@ export function initMenu({ api, esc, toast, $ }) {
     const local = !remote();
     core = updates = service = containers = sandbox = features = rounds = judge = ground = autonomy = jira = null;
     $('#settings-running').textContent = '';
-    for (const id of ['#settings-features', '#settings-review', '#settings-ground', '#settings-autonomy', '#settings-service', '#settings-sandbox']) $(id).hidden = true;
+    for (const id of ['#settings-features', '#settings-review', '#settings-ground', '#settings-autonomy', '#settings-adapt', '#settings-service', '#settings-sandbox']) $(id).hidden = true;
     for (const name of ['maxRunning', 'updateCheck', 'jiraSite']) fieldsetOf(name).disabled = true;
     // Nothing from an earlier opening shows: each part is hidden or empty until its answer comes.
     for (const k of ['roundsOn', 'roundsMax', 'roundsCritics', 'roundsPr', 'judgeOn']) form[k].closest('label').hidden = true;
@@ -180,6 +181,11 @@ export function initMenu({ api, esc, toast, $ }) {
       form.judgeOn.closest('label').hidden = !judge;
       form.judgeOn.checked = Boolean(judge?.enabled);
       $('#settings-judge-state').textContent = judge?.enabled ? `${judge.calls} of ${judge.cap} calls today.` : '';
+    });
+    part(n, 'Adapt', get('/adapt'), (v) => {
+      adapt = v;
+      $('#settings-adapt').hidden = !adapt;
+      form.adaptOn.checked = Boolean(adapt?.enabled);
     });
     part(n, 'ground rules', get('/ground-rules'), (gr) => {
       ground = gr;
@@ -317,6 +323,7 @@ export function initMenu({ api, esc, toast, $ }) {
       if (Object.keys(changed).length) job('review rounds', async () => void (rounds = await api('PUT', '/prereview', changed)));
     }
     if (judge && form.judgeOn.checked !== Boolean(judge.enabled)) job('the AI judge', async () => void (judge = await api('PUT', '/judge', { enabled: form.judgeOn.checked })));
+    if (adapt && form.adaptOn.checked !== adapt.enabled) job('Adapt', async () => void (adapt = await api('PUT', '/adapt', { enabled: form.adaptOn.checked })));
     if (ground && form.groundRules.value.trim() !== ground.text.trim()) {
       job('ground rules', async () => {
         const g = await api('PUT', '/ground-rules', { text: form.groundRules.value, tell: form.groundTell.checked });

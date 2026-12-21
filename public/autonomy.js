@@ -126,7 +126,7 @@ export function initAutonomy({ dialog, api, esc, toast, ago, agentOf, upsert }) 
     if (el.dataset.auto === 'ok') return ok(id, el.dataset.entry);
     if (el.dataset.auto === 'change') return change(id, el.dataset.entry);
   });
-  dialog.addEventListener('close', () => (id = null));
+  dialog.addEventListener('close', () => !dialog.open && (id = null));
 
   return {
     open(agentId) {

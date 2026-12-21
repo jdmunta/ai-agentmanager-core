@@ -6,7 +6,7 @@ import { expandButton, expandable } from './expand.js';
 
 const SAVED = 'agentmgr.newsLab';
 
-export function initNews({ api, $, esc, ago, toast }) {
+export function initNews({ api, $, esc, ago, toast, openAdapt }) {
   const dialog = $('#news-dialog');
   const body = $('#news-body');
   let data = null;
@@ -89,6 +89,7 @@ export function initNews({ api, $, esc, ago, toast }) {
         <input type="search" class="small news-find" data-news-find placeholder="Find…" value="${esc(query)}" aria-label="Find in the news">
         <button class="small" data-news="refresh" ${data.refreshing || !data.enabled ? 'disabled' : ''} title="Read the release notes again now${s.summaries ? ' and summarize what is new' : ''}">${data.refreshing ? 'Refreshing…' : '↻ Refresh'}</button>
         ${s.search ? `<button class="small" data-news="search" ${data.refreshing || !data.enabled ? 'disabled' : ''} title="Also search the web now for the top 10 AI labs' latest releases (otherwise once every ${s.searchHours} hours). One Claude Code call that may only search and read the web">🔎 Search top labs</button>` : ''}
+        <button class="small" data-news="adapt" title="Adapt: what is new in working with agents, compared with what Agent Manager does; suggestions for you to answer">Adapt</button>
         ${expandButton(dialog)}
         <button class="small head-close" data-news="close" title="Close (Esc)">Close</button>
       </div>
@@ -140,6 +141,7 @@ export function initNews({ api, $, esc, ago, toast }) {
     }
     const b = e.target.closest('[data-news]')?.dataset.news;
     if (b === 'close') return dialog.close();
+    if (b === 'adapt') return dialog.close(), openAdapt?.();
     if (b === 'refresh') return refresh(false);
     if (b === 'search') return refresh(true);
   });

@@ -179,7 +179,7 @@ export function initAcceptance({ dialog, api, esc, toast, ago, agentOf, upsert }
       if (st?.id === id) await load();
     }
   });
-  dialog.addEventListener('close', () => (st = null));
+  dialog.addEventListener('close', () => !dialog.open && (st = null));
 
   return {
     open(id) {

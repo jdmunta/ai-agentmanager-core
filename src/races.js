@@ -106,6 +106,7 @@ export class Races extends EventEmitter {
       project: src.project ?? undefined,
       priority: src.priority,
       autonomy: src.autonomy?.level ?? undefined,
+      personMerges: src.personMerges,
       designDoc: src.designDoc ?? undefined,
       // (It starts at once: what done means was agreed for the task with the first agent.)
       acceptance: false,

@@ -101,6 +101,7 @@ import { Focus } from './focus.js';
 import { driftIn, driftLine, partOf } from './drift.js';
 import { Mutate, breaksMarkdown } from './mutate.js';
 import { News } from './news.js';
+import { Adapt } from './adapt.js';
 import { System } from './system.js';
 import { Advisor } from './advisor.js';
 import { Releases } from './releases.js';
@@ -615,6 +616,31 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     onChange: () => pushNews(),
     oneShot: (prompt, { web, timeoutMs } = {}) => manager.oneShot(null, prompt, { ...manager.writerFor({}), web, timeoutMs }),
   });
+  // Adapt: what is new in working with agents, compared with what is here; suggestions wait for you (adapt.js).
+  let pushAdapt = () => {};
+  const appDir = path.join(__dirname, '..');
+  const appPkg = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
+  const repoPath = (u) => /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(String(u ?? ''))?.[1].toLowerCase() ?? null;
+  const adapt = new Adapt({
+    store,
+    config,
+    save: () => saveConfig({ adapt: config.adapt }),
+    onChange: () => pushAdapt(),
+    web: (prompt, { timeoutMs }) => manager.oneShot(null, prompt, { ...manager.writerFor({ engine: 'claude' }), web: ['WebSearch', 'WebFetch'], timeoutMs }),
+    read: (prompt, { timeoutMs }) => manager.oneShot(null, prompt, { ...manager.writerFor({ engine: 'claude' }), repoRead: true, cwd: appDir, timeoutMs }),
+    // Agent Manager's own repository among the projects: by its GitHub address, or a folder whose package is this one.
+    project: () =>
+      manager.listProjects().find((p) => {
+        if (repoPath(p.repo) && repoPath(p.repo) === repoPath(appPkg.repository?.url)) return true;
+        try {
+          return Boolean(p.dir) && JSON.parse(fs.readFileSync(path.join(p.dir, 'package.json'), 'utf8')).name === appPkg.name;
+        } catch {
+          return false;
+        }
+      }) ?? null,
+    queue: (p, text) => backlog.add([text], { project: p.shortcut, personMerges: true })[0],
+  });
+  manager.inboxSources.push(() => adapt.inbox());
   // Plan: a project's dates with their reminders and checklists, the decision log, the tech debt
   // radar, and the calendar Today is planned around (milestones.js, decisions.js, debt.js, calendar.js).
   let pushPlan = () => {};
@@ -2833,6 +2859,21 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return news.view();
   }));
   api.post('/news/seen', wrap(() => news.seen()));
+  // Adapt (adapt.js): checks, and your answers. An agent can read them, never answer or switch it on.
+  const yourAdapt = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Adapt is turned on, run and answered by the person, not by an agent');
+  };
+  api.get('/adapt', wrap(() => adapt.view()));
+  api.put('/adapt', wrap((req) => (yourAdapt(req), adapt.setEnabled(req.body?.enabled === true))));
+  api.post('/adapt/check', wrap(async (req) => {
+    yourAdapt(req);
+    // Refused at once when it can't start; otherwise it goes on, and the page is told when it is done.
+    const going = adapt.check();
+    going.catch(() => {});
+    if (!adapt.running) await going;
+    return adapt.view();
+  }));
+  api.post('/adapt/:id/answer', wrap((req) => (yourAdapt(req), adapt.answer(req.params.id, req.body ?? {}))));
   // Agents and you (productivity.js): merged work by the agents, and by you with an AI assistant or by hand.
   api.get('/productivity', wrap((req) => productivity.view({ weeks: req.query.weeks, refresh: req.query.refresh === '1' })));
   api.get('/value/report', wrap((req) => value.report(String(req.query.kind ?? 'week'), { current: req.query.current === '1' })));
@@ -3385,6 +3426,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   pushValue = () => broadcast({ t: 'value' });
   pushQuality = () => broadcast({ t: 'quality' });
   pushNews = () => broadcast({ t: 'news' });
+  pushAdapt = () => broadcast({ t: 'adapt' });
   pushPlan = () => broadcast({ t: 'plan' });
   pushOps = () => broadcast({ t: 'ops' });
   pushAdvisor = () => broadcast({ t: 'advisor' });
@@ -3588,6 +3630,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     quality.close();
     weekly.close();
     news.close();
+    adapt.close();
     system.close();
     milestones.close();
     decisions.close();
