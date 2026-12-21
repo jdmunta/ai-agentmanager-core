@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.142.0 (2026-12-20)
+
+**New projects are in Rust unless you say otherwise.**
+
+- A project with no code yet is written in **Rust**, with or without an intent file. Name another language in the request, or pick Go or TypeScript under **Language** in New agents (`--language` for `agentmgr add`, `team start` and `backlog add`). A part that can only run in another language, such as a web page's scripts, is written in that one.
+- A project that already has code keeps its language. Code without a build file, such as plain C or a static site, no longer counts as a new project.
+- Backlog items keep the language you chose, also when an item is split.
+- An intent's page names the language the work was really built in.
+- **Fixed:** a way of thinking ticked right after New agents opened could be lost.
+
 ## 1.141.1 (2026-12-20)
 
 **A minimal intent file to try intent files with.**
