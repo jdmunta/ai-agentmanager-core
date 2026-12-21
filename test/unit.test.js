@@ -14445,7 +14445,20 @@ test('intent files (Software Design Plane L2): the schema, the ids, the language
   // Rust unless asked; a project that has a language keeps it.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intent-lang-'));
   assert.equal(m.projectLanguage(dir), null);
-  assert.deepEqual(m.languageFor(null, m.projectLanguage(dir)), { language: 'Rust', why: 'the default for a new project, as none was asked for' });
+  assert.deepEqual(m.languageFor(null, m.projectLanguage(dir)), { language: 'Rust', why: 'the default for a new project, as none was asked for', byDefault: true });
+  assert.match(m.languagePrompt(null, null), /^This project is new[\s\S]*in Rust[\s\S]*names another language, use that/);
+  assert.match(m.languagePrompt('go', null), /in Go \(asked for\)/);
+  assert.equal(m.languagePrompt(null, 'Python'), null, 'a project with code follows its code');
+  // Papers and settings are not code; source files are, with no build file at the root, and a build file one folder down counts.
+  fs.writeFileSync(path.join(dir, 'README.md'), '# x');
+  fs.mkdirSync(path.join(dir, 'node_modules/y'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules/y/i.js'), '');
+  assert.equal(m.projectLanguage(dir), null);
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src/main.c'), '');
+  assert.equal(m.projectLanguage(dir), 'C or C++');
+  fs.writeFileSync(path.join(dir, 'src/pyproject.toml'), '');
+  assert.equal(m.projectLanguage(dir), 'Python');
   fs.writeFileSync(path.join(dir, 'go.mod'), 'module x\n');
   assert.equal(m.languageFor(null, m.projectLanguage(dir)).language, 'Go');
   assert.match(m.languageFor('typescript', 'Go').why, /though the project is in Go/);

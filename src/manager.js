@@ -189,7 +189,7 @@ import { Judge, clashPrompt, finishMessage, hash, reviewPrompt, screenPrompt, st
 import { findLocalUrls, findSignInLinks, parseCallback, parseUrl } from './preview.js';
 import { Plugins } from './plugins.js';
 import { specialistPrompt } from './specialists.js';
-import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentAmong, intentPrompt, languageFor, parseEvidence, projectLanguage } from './intentspec.js';
+import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentAmong, intentPrompt, languageFor, languagePrompt, parseEvidence, projectLanguage } from './intentspec.js';
 import { leadPrompt, subagents, teamDir, teamPrompt } from './teams.js';
 import { assistantDir, currentPrompt } from './assistant.js';
 import { learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
@@ -873,7 +873,6 @@ export class AgentManager extends EventEmitter {
     // An intent file among the attachments (intentspec.js), or the one a team or race read for all its agents.
     const spec = NO_REPO.has(kind) || builds || reviewing || hunting ? null : intentSpec ?? this.intentIn(attachments);
     language = cleanLanguage(language);
-    if (language && !spec) throw Object.assign(new Error('A language goes with an intent file: attach one, or say the language in the request'), { status: 400 });
     // "local": a model served on this computer, in the harness chosen for those.
     if (engine === 'local') engine = localEngineId(this.config);
     const engineDef = engineOf(engine || this.config.engine || DEFAULT_ENGINE);
@@ -989,6 +988,8 @@ export class AgentManager extends EventEmitter {
       ...(race ? { raceId: race.id, variant: race.variant } : {}),
       ...(team ? { team } : {}),
       ...(imported ? { imported } : {}),
+      // The language asked for; without one, a new project is in Rust (intentspec.js).
+      ...(language ? { language } : {}),
       // Its intent file (intentspec.js): what it is judged on, id by id, and the language asked for (null: the default).
       ...(spec ? { intentSpec: this.withEvidence({ ...spec, language, chosen: null, accepted: null }, '', []) } : {}),
     };
@@ -2344,6 +2345,10 @@ export class AgentManager extends EventEmitter {
         this.store.patch(agent.id, { intentSpec: { ...agent.intentSpec, chosen } });
       }
       prompts.push(intentPrompt(agent.intentSpec, { file: path.join(dir, EVIDENCE_FILE), language: builder ? chosen : null, builder }));
+    } else if (task && !agent.builds && !agent.reviewing && !agent.hunting) {
+      // A new project's language: Rust unless another is asked for (intentspec.js). One with code keeps its own.
+      const line = languagePrompt(agent.language, projectLanguage(agent.workdir));
+      if (line) prompts.push(line);
     }
     // The outcome to measure after it ships: the agent proposes it in its spec (outcome.js).
     if (agent.outcome?.status === 'asked' && task) {
@@ -3797,7 +3802,11 @@ export class AgentManager extends EventEmitter {
     } catch {}
     const sig = `${at}|${agent.proofDoc?.mtimeMs ?? null}|${(agent.intentSpec.accepted?.ids ?? []).join(',')}`;
     if (agent.intentSpec.sig === sig) return;
-    this.patch(id, { intentSpec: { ...this.withEvidence(agent.intentSpec, text, this.proof?.read(id) ?? []), sig, evidenceAt: at ? new Date(at).toISOString() : null } });
+    // Given the default but built in another (the request named it): the page says what is there.
+    let chosen = agent.intentSpec.chosen;
+    const built = chosen?.byDefault ? projectLanguage(agent.workdir) : null;
+    if (built && !built.includes(chosen.language)) chosen = { language: built, why: 'what the agent built it in, not the default' };
+    this.patch(id, { intentSpec: { ...this.withEvidence({ ...agent.intentSpec, chosen }, text, this.proof?.read(id) ?? []), sig, evidenceAt: at ? new Date(at).toISOString() : null } });
   }
 
   /** Its intent: each id with where it stands, and whether it may merge. */

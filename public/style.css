@@ -3017,8 +3017,6 @@ body.held .toast { bottom: 76px; }
 .new-intent p { margin: 4px 0; }
 .new-intent ul { margin: 4px 0; padding-left: 18px; }
 .new-intent .intent-bad { color: var(--red, #c0392b); }
-#new-form .new-intent .intent-lang { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 500; margin-top: 6px; }
-#new-form .new-intent .intent-lang select { width: auto; }
 .intent-row > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .intent-table { width: 100%; font-size: 12.5px; border-collapse: collapse; }
 .intent-table td, .intent-table th { padding: 4px 6px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--border); }

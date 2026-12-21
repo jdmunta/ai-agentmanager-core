@@ -334,7 +334,7 @@ export async function main(argv) {
     .option('-e, --engine <engine>', 'agent engine: claude (default), codex, antigravity, muse, or local (local-codex, local-opencode, local-claude) with --model <server>/<model>: see agentmgr models')
     .option('--file-attach <path>', 'attach a file to the request (a screenshot, a log); repeat for more', collect)
     .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
-    .option('--language <name>', 'with an intent file: rust (the default for a new project), go or typescript; a project already in a language keeps it')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
     .option('--container', 'run each agent in its own Docker container (see agentmgr sandbox)')
     .option('--no-container', 'run on this computer even if containers are the default')
     .option('--plan', 'while a repo URL clones, plan the task with Claude (moves into the repo when ready)')
@@ -4270,7 +4270,7 @@ export async function main(argv) {
     .option('--specialist <"Name: what it looks at">', 'a specialist of your own; repeat for more', collect)
     .option('--separate', 'one agent per role instead of one lead session with sub-agents')
     .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
-    .option('--language <name>', 'with an intent file: rust (the default for a new project), go or typescript; a project already in a language keeps it')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
     .action(async (problem, opts) => {
       await daemon();
       const attachments = await uploadFiles(opts.intentFile ? [opts.intentFile] : []);
@@ -4734,6 +4734,7 @@ export async function main(argv) {
     .option('-p, --priority <P0-P3>', 'P0 urgent, P1 high, P2 normal, P3 low', '2')
     .option('--plan', 'plan with Claude while the repo clones')
     .option('-m, --model <model>', 'claude model')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
     .option('--skill <path>', "a skill for its agent: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
     .option('--mcp <config>', 'MCP servers for its agent: a JSON file like .mcp.json, or its JSON; repeat for more', collect)
     .action(async (items, opts) => {

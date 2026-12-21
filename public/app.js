@@ -5286,8 +5286,8 @@ $('#new-form').addEventListener('submit', async (e) => {
     $('#new-error').hidden = false;
     return;
   }
-  // With an intent file: the language it is built in (intentfile.js).
-  const language = newIntent.language();
+  // The language asked for; empty: Rust for a new project, its own for one with code.
+  const language = f.get('language') || undefined;
   if (f.get('when') === 'team') {
     // "analyst=opus reviewer=opus"
     const models = Object.fromEntries(
@@ -5405,6 +5405,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     try {
       const added = await api('POST', '/backlog', {
         attachments,
+        language,
         items: intents,
         repo: f.get('repo') || undefined,
         dir: f.get('dir') || undefined,
