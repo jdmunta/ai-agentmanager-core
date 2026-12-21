@@ -7235,12 +7235,22 @@ test('landing: new review comments on an open pull request are sent to its agent
     await call('POST', `/agents/${a.id}/refresh`, { withPrs: true });
     assert.equal((await agentNow(a.id)).landing.comments[prUrl].rounds, 1, 'not twice');
 
-    // One more comment later: a second round with just that one.
+    // One more comment later: a second round with just that one. A check behind every fix is asked for once turned on.
+    assert.equal((await call('GET', '/landing')).body.settings.backFixes, false, 'off unless turned on');
+    assert.equal((await call('PUT', '/landing', { backFixes: true })).body.settings.backFixes, true);
+    const told = [];
+    const tell = manager.tell;
+    manager.tell = function (id, text, ...rest) {
+      told.push(text);
+      return tell.call(this, id, text, ...rest);
+    };
     feedback.comments.nodes.push({ id: 'c4', url: `${prUrl}#c4`, body: 'And update the README', createdAt: new Date(Date.now() + 2000).toISOString(), ...who('boss', 'OWNER') });
     write();
     await call('POST', `/agents/${a.id}/refresh`, { withPrs: true });
     seen = (await waitFor(async () => ((await agentNow(a.id)).landing.comments[prUrl].rounds === 2 ? agentNow(a.id) : null), 10000, 'second round')).landing;
+    manager.tell = tell;
     assert.equal(seen.comments[prUrl].count, 4);
+    assert.match(told.find((t) => t.includes('And update the README')), /Back each fix with a check: .*say "not checked"/);
     assert.ok(fs.readFileSync(ghLog, 'utf8').includes('"number=12"'));
 
     // Turned off: nothing more is sent.
@@ -7251,7 +7261,8 @@ test('landing: new review comments on an open pull request are sent to its agent
     await new Promise((r) => setTimeout(r, 300));
     assert.equal((await agentNow(a.id)).landing.comments[prUrl].rounds, 2);
   } finally {
-    await call('PUT', '/landing', { fixComments: true });
+    delete manager.tell;
+    await call('PUT', '/landing', { fixComments: true, backFixes: false });
     await call('POST', `/agents/${a.id}/stop`);
     await call('DELETE', `/agents/${a.id}`);
     for (const [k, v] of [['AGENTMGR_GH_BIN', saved.bin], ['AGENTMGR_NO_GH', saved.noGh], ['FAKE_GH_STATE', saved.st], ['FAKE_GH_LOG', saved.log]]) {

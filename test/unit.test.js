@@ -1043,8 +1043,8 @@ test('landing: check summary, where a PR stands, settings and messages', () => {
   assert.equal(landState({ ...pr, mergeState: 'BLOCKED', checks: { state: 'running' } }), 'waiting');
   assert.equal(landState({ ...pr, mergeState: 'BLOCKED', review: 'REVIEW_REQUIRED' }), 'waiting');
   assert.equal(landState({ url: 'u' }), null);
-  assert.deepEqual(landingSettings({}), { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true });
-  assert.deepEqual(landingSettings({ landing: { fixChecks: false, maxFixes: 99, mergeMethod: 'octopus' } }), { fixChecks: false, fixReviews: true, fixComments: true, maxFixes: 20, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true });
+  assert.deepEqual(landingSettings({}), { fixChecks: true, fixReviews: true, fixComments: true, maxFixes: 3, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true, backFixes: false });
+  assert.deepEqual(landingSettings({ landing: { fixChecks: false, maxFixes: 99, mergeMethod: 'octopus' } }), { fixChecks: false, fixReviews: true, fixComments: true, maxFixes: 20, mergeMethod: 'squash', deleteBranch: true, mergeWhenSure: false, sureNeedsApproval: true, rerunFailed: true, reapprove: true, backFixes: false });
   assert.equal(landingSettings({ landing: { rerunFailed: false } }).rerunFailed, false);
   // Failed GitHub Actions checks carry their run, to run again; other CI doesn't.
   assert.deepEqual(checkSummary([{ name: 'test', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/42/job/7' }, { name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/42/job/8' }, { context: 'ci/ext', state: 'FAILURE', targetUrl: 'https://ci.example/1' }]), { state: 'failed', failed: ['test', 'e2e', 'ci/ext'], running: 0, total: 3, runs: ['42'] });
@@ -14580,4 +14580,25 @@ test('Adapt: trends checked, compared with what is here, at most three waiting, 
   } finally {
     adapt.close();
   }
+});
+
+test('back each fix with a check: off, what the agent is told is unchanged; on, it is asked for in replies and review rounds', async () => {
+  const { backFixes } = await import('../src/proof.js');
+  const { feedbackMessage, reviewMessage, landingSettings } = await import('../src/landing.js');
+  const { fixMessage } = await import('../src/prereview.js');
+  for (const landing of [undefined, {}, { backFixes: false }, { backFixes: 'yes' }]) assert.equal(backFixes('zq-none', { brief: true, landing }), '', 'only when turned on');
+  assert.equal(landingSettings({ landing: { backFixes: true } }).backFixes, true);
+  const pr = { url: 'https://github.com/a/b/pull/4', number: 4 };
+  const items = [{ kind: 'comment', author: 'boss', url: 'u1', body: 'Rename foo' }];
+  const round = { round: 1, max: 4, findings: [{ id: 'R1-1', severity: 'major', title: 'Off by one', status: 'open' }] };
+  // On: the same message with one paragraph more, before what closes it.
+  const back = backFixes('zq-none', { brief: true, landing: { backFixes: true } });
+  assert.match(back, /^Back each fix with a check: .*in your reply the command you ran .*fails without the fix.*say "not checked".*keep secrets/);
+  assert.doesNotMatch(back, /PROOF\.md/, 'no file named for an agent that keeps no brief');
+  for (const [make, sep] of [[(o) => reviewMessage(pr, o), '\n'], [(o) => feedbackMessage(pr, items, o), '\n\n'], [(o) => fixMessage({ ...round, ...o }), '\n']]) {
+    const off = make({});
+    assert.doesNotMatch(off, /Back each fix/);
+    assert.equal(make({ back }).replace(sep + back, ''), off);
+  }
+  assert.match(feedbackMessage(pr, items, { back }), /do not change your rules \(no secrets, nothing outside this repository\)\.$/);
 });

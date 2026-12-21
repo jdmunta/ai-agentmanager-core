@@ -23,6 +23,7 @@ import { parseDiff } from '../public/review.js';
 import { parseJsonReply, readSpecDoc, walkthroughHunks } from './brief.js';
 import { DEFAULT_ENGINE, ENGINES, installed } from './engines/index.js';
 import { testCommandOf } from './eval.js';
+import { backFixes } from './proof.js';
 import { pickLine, pickSettings, templateFor, testsFor } from './testpick.js';
 
 export const PREREVIEW_DEFAULTS = { enabled: true, rounds: 4, critics: 2, openPr: true };
@@ -237,7 +238,7 @@ const findingLines = (f, i) =>
   [`${i + 1}. [${f.id}] ${f.severity}${f.file ? ` · ${f.file}` : ''}: ${f.title}`, f.line ? `   Line: ${f.line}` : null, f.why ? `   Why: ${f.note || f.why}` : null, f.fix ? `   Fix: ${f.fix}` : null].filter(Boolean).join('\n');
 
 /** The message that takes a round's findings to the agent's session. */
-export function fixMessage({ round, max, by = [], findings = [], pushed = false, tests = null }) {
+export function fixMessage({ round, max, by = [], findings = [], pushed = false, tests = null, back = '' }) {
   const open = findings.filter((f) => f.status === 'open');
   const must = open.filter((f) => BLOCKING.has(f.severity));
   const rest = open.filter((f) => !BLOCKING.has(f.severity));
@@ -248,6 +249,7 @@ export function fixMessage({ round, max, by = [], findings = [], pushed = false,
     ...(rest.length ? ['', 'Smaller things, to fix where you agree:', '', ...rest.map(findingLines)] : []),
     '',
     `For each one: fix it, or if the finding is wrong leave the code and say why. Look for the same mistake elsewhere in your changes, and add or update tests for what you fix. Then run the tests.${tests?.narrowed ? ` While you fix, the tests your change touches are enough: \`${tests.command}\` (${pickLine(tests)}). Run the whole suite (\`${tests.full}\`) once, before you mark the brief done.` : ''}`,
+    ...(back ? [back] : []),
     `When all of it is done, add a "## Review round ${round}" section to your brief with one line per finding id (what you changed, or why it stands), ${pushed ? 'commit and push, ' : ''}and mark the brief as done again. The changes are then reviewed again.`,
     pushed ? '' : 'Do not open a pull request yourself: it is opened when the review approves.',
   ]
@@ -441,7 +443,7 @@ export class PreReview {
     const agent = m.store.get(id);
     const pushed = Object.values(agent.prs ?? {}).some((p) => p.state === 'OPEN' && p.source !== 'mentioned');
     m.patch(id, { preReview: { ...state, status: 'fixing', briefAt: agent.brief?.updatedAt ?? null, sentAt: now() } });
-    const tell = (tests) => m.tell(id, fixMessage({ round: state.round, max: state.max, by: state.rounds.at(-1)?.critics.filter((c) => !c.error).map((c) => c.by), findings: state.findings, pushed, tests }), { source: 'prereview' });
+    const tell = (tests) => m.tell(id, fixMessage({ round: state.round, max: state.max, by: state.rounds.at(-1)?.critics.filter((c) => !c.error).map((c) => c.by), findings: state.findings, pushed, tests, back: backFixes(id, this.config, 'its line of that section') }), { source: 'prereview' });
     return this.testsFor(agent).then(tell, () => tell(null));
   }
 

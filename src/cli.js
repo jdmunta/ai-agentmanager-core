@@ -3739,6 +3739,7 @@ export async function main(argv) {
     .option('--fix-checks <on|off>', 'send failing checks to the agent')
     .option('--fix-reviews <on|off>', 'send requested changes to the agent')
     .option('--fix-comments <on|off>', 'send new review comments to the agent while the pull request is open')
+    .option('--back-fixes <on|off>', 'ask the agent for a check behind every fix it reports, also in review rounds (off by default)')
     .option('--max-fixes <n>', 'at most this many times per pull request')
     .option('--method <m>', 'merge method: squash, merge or rebase')
     .option('--delete-branch <on|off>', 'delete the branch on GitHub after merging')
@@ -3746,7 +3747,7 @@ export async function main(argv) {
       await daemon();
       const onOff = (v) => (v === undefined ? undefined : ['on', 'true', 'yes', '1'].includes(String(v).toLowerCase()));
       const patch = Object.fromEntries(
-        [['fixChecks', onOff(opts.fixChecks)], ['fixReviews', onOff(opts.fixReviews)], ['fixComments', onOff(opts.fixComments)], ['maxFixes', opts.maxFixes === undefined ? undefined : Number(opts.maxFixes)], ['mergeMethod', opts.method], ['deleteBranch', onOff(opts.deleteBranch)]].filter(([, v]) => v !== undefined),
+        [['fixChecks', onOff(opts.fixChecks)], ['fixReviews', onOff(opts.fixReviews)], ['fixComments', onOff(opts.fixComments)], ['backFixes', onOff(opts.backFixes)], ['maxFixes', opts.maxFixes === undefined ? undefined : Number(opts.maxFixes)], ['mergeMethod', opts.method], ['deleteBranch', onOff(opts.deleteBranch)]].filter(([, v]) => v !== undefined),
       );
       const { settings } = await api('PUT', '/landing', patch);
       console.log(JSON.stringify(settings, null, 2));
