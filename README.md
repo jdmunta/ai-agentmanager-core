@@ -1235,10 +1235,12 @@ Each agent's pull requests show the same tags (checks, review, conflicts). Pull 
 
 **Review comments go back to the agent too, for as long as the pull request is open.** Each time the pull request is checked, new comments, reviews and line comments are sent to its agent in one message, which wakes a closed agent. The agent makes the changes (or says why not), pushes, and replies on the pull request, answering line comments in their own threads. Only comments from the repo's owners, members and collaborators count, plus review bots' comments on the code (Copilot, for one); approvals, resolved threads, `/agent` commands and the agent's own replies are left out. Comments from before an agent's last turn aren't sent again. The Land tab shows how many were sent.
 
+**Ask for a check behind every fix** (off by default). "Fixed" in a reply is the agent's word. With this on, an agent answering review comments, requested changes or the findings of its [review rounds](#review-rounds-before-a-pull-request) is asked to give, for each point it says is fixed, the command it ran and its result, or to say "not checked". Where a test can show it, it is asked for one that fails without the fix. It is also asked to record each check in its [Proof](#proof-what-it-ran-and-what-it-did-not-do), where you can run the commands again. It is a request to the agent: a reply without a check is not held back. Turn it on at the bottom of the Land tab or with `agentmgr land set --back-fixes on`.
+
 Change these at the bottom of the Land tab, with `agentmgr land set` (`--fix-comments off`), or in config.json:
 
 ```json
-"landing": { "fixChecks": true, "fixReviews": true, "fixComments": true, "maxFixes": 3, "mergeMethod": "squash", "deleteBranch": true }
+"landing": { "fixChecks": true, "fixReviews": true, "fixComments": true, "backFixes": false, "maxFixes": 3, "mergeMethod": "squash", "deleteBranch": true }
 ```
 
 ### The landing train

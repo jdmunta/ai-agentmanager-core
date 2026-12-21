@@ -30,6 +30,27 @@ export const proofPrompt = (file) =>
   'In the Results section of the brief, also list what you did not do: one "- Not done: ..." line for each thing the request asked or ' +
   'clearly implied that you skipped, stubbed, left untested or only assumed, and "- Not done: nothing" when there is none.';
 
+/**
+ * Added to what an agent is told about review comments and findings when "back each fix with a
+ * check" is on (config.json: landing.backFixes, off by default); '' when it is off, so the message
+ * stays as it was. `where`: where it answers. The check goes in its PROOF.md too, when it keeps one.
+ */
+export function backFixes(agentId, config = {}, where = 'your reply') {
+  if (config.landing?.backFixes !== true) return '';
+  let file = null;
+  if (config.brief && config.proof !== false) {
+    try {
+      file = path.join(fs.realpathSync(briefDir(agentId)), PROOF_FILE);
+    } catch {} // it keeps no brief
+  }
+  return (
+    `Back each fix with a check: for every point you say is fixed, give in ${where} the command you ran after the change and its result in a line, ` +
+    'or what you read when no command can show it. Where a test can show it, use one that fails without the fix. ' +
+    'If you did not check a point, say "not checked" next to it. Give only results you really got, and keep secrets and paths of this computer out of anything you post.' +
+    (file ? ` Record each check in ${file} as well, in a section titled "Fix: <what was fixed>".` : '')
+  );
+}
+
 const clip = (s, n) => {
   const t = String(s ?? '').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
