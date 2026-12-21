@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.143.0 (2026-12-21)
+
+**Adapt: Agent Manager keeps up with how people work with AI agents, and asks you before anything changes.**
+
+- Once a week, or when you press **Check now**, it looks for what is new in working with AI agents, compares it with what Agent Manager already does, and suggests at most three things worth your time, or nothing. It is **off until you turn it on**: ☰ → Settings → Adapt, or `agentmgr adapt on`.
+- Suggestions wait in your inbox: **Build it**, **Later** (asks again in a month) or **No** (your reason is given to the next check). For something that is here already, **Got it** marks it as taken up.
+- Changes to Agent Manager itself are suggested only when its repository is one of your projects. The pull request of such a change is merged only by a person, even where Autopilot merges.
+- The web search is given nothing about you or your projects, and no call has both the web and the code. A check makes two calls on your Claude plan and takes a few minutes.
+- **Fixed:** closing **Ask on the side** or **Design discussion** and opening it again right away could lose the new conversation, which then stayed on "Thinking it through…".
+
 ## 1.142.0 (2026-12-20)
 
 **New projects are in Rust unless you say otherwise.**
