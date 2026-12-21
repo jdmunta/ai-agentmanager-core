@@ -206,6 +206,26 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
       const today = input.match(/today is (\d{4}-\d{2}-\d{2})/)[1];
       return json({ items: [{ lab: 'xAI', date: today, title: 'Grok Fake 9', summary: 'A fake frontier model from the web search.', url: 'https://x.ai/news/grok-fake-9' }, { lab: 'Mistral AI', date: '2001-01-01', title: 'Too old', summary: 'Left out.', url: 'https://mistral.ai/old' }] });
     }
+    if (input.startsWith('Find what is new in how people work with AI coding agents')) {
+      // Adapt's web search: only the web tools.
+      const tools = args[args.indexOf('--tools') + 1];
+      if (tools !== 'WebSearch,WebFetch' || !args.includes('--strict-mcp-config')) return process.exit(1);
+      const date = input.match(/today is (\d{4}-\d{2}-\d{2})/)[1];
+      return json({ trends: [{ title: 'Agents with roles', date, what: 'Several agents, each with a role.', url: 'https://trends.example/roles' }, { title: 'Replayable runs', date, what: 'A run can be replayed.', url: 'https://trends.example/replay' }, { title: 'No page', what: 'x', url: 'javascript:alert(1)' }] });
+    }
+    if (input.startsWith('Compare what is new in working with AI coding agents')) {
+      // Adapt's comparison: only reading, in the app's own folder.
+      if (args[args.indexOf('--tools') + 1] !== 'Read,Grep,Glob' || !fs.existsSync('src/adapt.js')) return process.exit(1);
+      const changes = input.includes('"change", a change to this code');
+      return json({
+        covered: [{ n: 1, by: 'Specialists' }],
+        suggestions: [
+          { n: 2, kind: 'use', title: 'Turn on Proof for every agent', why: 'You can run its checks again.', how: 'Settings, Proof.', size: 'small' },
+          { n: 2, kind: 'change', title: changes ? 'Replay a finished run' : 'Not allowed', why: 'See what happened, step by step.', how: 'Add it to src/trace.js.', size: 'medium' },
+          { n: 9, kind: 'use', title: 'From no trend', why: 'x', how: 'x' },
+        ],
+      });
+    }
     if (input.startsWith('Estimate the business value')) {
       // Value: an estimate from the facts; "#novalue" in the request fails the call.
       const facts = JSON.parse(section('facts') || '{}');

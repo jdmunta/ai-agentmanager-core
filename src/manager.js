@@ -867,6 +867,7 @@ export class AgentManager extends EventEmitter {
     lenses,
     intentSpec,
     language,
+    personMerges,
   }) {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
@@ -990,6 +991,8 @@ export class AgentManager extends EventEmitter {
       ...(imported ? { imported } : {}),
       // The language asked for; without one, a new project is in Rust (intentspec.js).
       ...(language ? { language } : {}),
+      // Merged only by a person: built from a suggestion that came from the web (adapt.js).
+      ...(personMerges === true ? { personMerges: true } : {}),
       // Its intent file (intentspec.js): what it is judged on, id by id, and the language asked for (null: the default).
       ...(spec ? { intentSpec: this.withEvidence({ ...spec, language, chosen: null, accepted: null }, '', []) } : {}),
     };
@@ -5544,7 +5547,7 @@ export class AgentManager extends EventEmitter {
     }
     // Others' items (autopilot's held backlog work, skills out of date).
     for (const source of this.inboxSources) items.push(...source());
-    const order = { prompt: 0, limit: 1, waiting: 1, question: 1, rule: 2, review: 2, prereview: 2, autopilot: 2, idea: 2, stuck: 3, conflict: 4, reminder: 5, repeat: 5, skill: 4, skilldrift: 5 };
+    const order = { prompt: 0, limit: 1, waiting: 1, question: 1, rule: 2, review: 2, prereview: 2, autopilot: 2, idea: 2, stuck: 3, conflict: 4, reminder: 5, repeat: 5, skill: 4, skilldrift: 5, adapt: 5 };
     return items.sort((a, b) => order[a.kind] - order[b.kind] || a.priority - b.priority);
   }
 
@@ -5739,6 +5742,7 @@ export class AgentManager extends EventEmitter {
       model: src.model ?? undefined,
       project: src.project ?? undefined,
       priority: src.priority,
+      personMerges: src.personMerges,
       start: true,
       workspace: (a, opts) => this.forkWorkspace(a, src, point, opts),
     });
@@ -5853,7 +5857,7 @@ export class AgentManager extends EventEmitter {
     const ws = { workdir: src.workdir, sourceDir: src.sourceDir, branch: src.branch, worktree: src.worktree, repo: src.repo, baseRef: src.baseRef };
     const permissionMode = target.permissionModes.includes(src.permissionMode) ? src.permissionMode : undefined;
     const name = `${src.name.replace(/-(claude|codex|antigravity|muse|acp-[\w-]+)$/, '')}-${target.id}`;
-    const agent = this.create({ intent, name, engine: target.id, permissionMode, project: src.project ?? undefined, priority: src.priority, start: true, workspace: async () => ws });
+    const agent = this.create({ intent, name, engine: target.id, permissionMode, project: src.project ?? undefined, priority: src.priority, personMerges: src.personMerges, start: true, workspace: async () => ws });
     // The folder is the new agent's now: deleting the old one must not take it.
     this.patch(src.id, { sharedWith: agent.id, worktree: false, continuedOn: { agentId: agent.id, name: agent.name, engine: target.id, label: target.label, at: now() } });
     this.patch(agent.id, { continuesFrom: { agentId: src.id, name: src.name, engine: engineOf(src).id, label: engineOf(src).label, at: now() } });

@@ -187,7 +187,7 @@ test('the top bar fits the window: the view buttons that do not fit go into More
       menuOk: document.querySelector('#menu-btn').getBoundingClientRect().right <= innerWidth,
     })`);
     assert.ok(r.page <= w, `${w}px: the page is ${r.page}px wide`);
-    assert.equal(r.inRow + r.inMore, 29, `${w}px: every view button is in the row or in More`);
+    assert.equal(r.inRow + r.inMore, 30, `${w}px: every view button is in the row or in More`);
     assert.ok(r.newOk && r.menuOk, `${w}px: New agents and the account menu are on screen`);
     if (w >= 1024) assert.ok(r.inRow >= 3, `${w}px: only ${r.inRow} buttons in the row`);
   }
@@ -239,7 +239,7 @@ test('three columns: the views at the left in groups, back in the top bar by the
   const nav = () => js(`(() => { const n = document.querySelector('#top-nav'); const r = n.getBoundingClientRect(); const l = document.querySelector('.layout').getBoundingClientRect();
     return { fixed: getComputedStyle(n).position === 'fixed', left: Math.round(r.left), list: Math.round(l.left) >= Math.round(r.right), groups: [...n.querySelectorAll('.nav-group')].filter((g) => g.offsetHeight).map((g) => g.textContent),
       buttons: n.querySelectorAll(':scope > button').length, more: !document.querySelector('#top-more').hidden }; })()`);
-  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 29, more: false });
+  assert.deepEqual(await nav(), { fixed: true, left: 0, list: true, groups: ['Work', 'Review', 'Plan', 'Insights', 'This computer'], buttons: 30, more: false });
   // The button by the logo puts them in the top bar (with More), remembered; and back.
   await js(`document.querySelector('#nav-toggle').click()`);
   await sleep(300);
@@ -3561,6 +3561,42 @@ test('Specialists in New agents: suggested from the request, roles picked or wri
     await js(`document.querySelector('[data-tab="agents"]').click()`);
   }
   assert.deepEqual(errors, [], 'no errors on the page');
+});
+
+test('Adapt: on in Settings, a check from its window, suggestions answered there and in the inbox, on a phone too', { skip }, async () => {
+  const body = `document.querySelector('#adapt-body')`;
+  await js(`document.querySelector('#adapt-btn').click()`);
+  await until(`document.querySelector('#adapt-dialog').open && ${body}.querySelector('[data-adapt="check"]')`, 'the window');
+  assert.equal(await js(`${body}.querySelector('[data-adapt-on]').checked`), false, 'off until turned on');
+  await js(`${body}.querySelector('[data-adapt="check"]').click()`);
+  await until(`${body}.querySelectorAll('.adapt-item').length === 1`, 'a suggestion: something to use, as its repository is no project here', 20_000);
+  assert.match(await js(`${body}.textContent.replace(/\\s+/g, ' ')`), /Turn on Proof for every agent.*Because of: Replayable runs.*Here already.*Agents with roles.*Specialists/);
+  // What is typed and unfolded stays when the window is drawn again.
+  await js(`(() => { const n = ${body}.querySelector('.adapt-note'); n.focus(); n.value = 'Have it'; n.dispatchEvent(new Event('input', { bubbles: true })); ${body}.querySelector('.adapt-how').open = true; })()`);
+  await until(`${body}.querySelector('.adapt-how').open`, 'unfolded');
+  await width(390);
+  assert.ok(await js(`document.querySelector('#adapt-dialog').scrollWidth <= document.querySelector('#adapt-dialog').clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`${body}.querySelector('[data-adapt-on]').click()`);
+  await until(`(await (await fetch('/api/adapt')).json()).enabled`, 'on');
+  await until(`${body}.querySelector('.adapt-note')?.value === 'Have it' && ${body}.querySelector('.adapt-how').open`, 'the note kept');
+  await js(`${body}.querySelector('[data-adapt="close"]').click()`);
+  // The same one in the inbox, answered there.
+  await js(`document.querySelector('[data-tab="inbox"]').click()`);
+  const card = `document.querySelector('#inbox-view [data-need^="adapt:"]')`;
+  await until(`[...document.querySelectorAll('#inbox-view [data-inbox-one]')].length || ${card}`, 'the inbox');
+  if (!(await js(`Boolean(${card})`))) await js(`document.querySelector('#inbox-view [data-inbox-one]').click()`);
+  await until(card, 'its card');
+  await js(`(() => { const n = ${card}.querySelector('.adapt-note'); n.value = 'On already'; n.dispatchEvent(new Event('input', { bubbles: true })); ${card}.querySelector('[data-ib="adapt-no"]').click(); })()`);
+  await until(`!${card}`, 'gone once answered');
+  assert.deepEqual((await api('GET', '/adapt')).decided.map((s) => [s.state, s.note]), [['no', 'On already']]);
+  // Settings has the same switch.
+  await js(`document.querySelector('#settings-btn').click()`);
+  await until(`!document.querySelector('#settings-adapt').hidden && document.querySelector('#settings-form').adaptOn.checked && !document.querySelector('#settings-save').disabled`, 'on in Settings');
+  await js(`(() => { document.querySelector('#settings-form').adaptOn.checked = false; document.querySelector('#settings-save').click(); })()`);
+  await until(`!(await (await fetch('/api/adapt')).json()).enabled`, 'off again');
+  await js(`document.querySelector('#settings-dialog').open && document.querySelector('#settings-dialog').close()`);
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
 });
 
 test('Intent files: checked as they attach, the language picked beside them, and the ids on the agent page', { skip }, async () => {

@@ -7,6 +7,7 @@
 import os from 'node:os';
 import * as git from './git.js';
 import { NO_REPO } from './manager.js';
+import { PERSON_MERGES } from './adapt.js';
 import { AGENT_MARK, ghBin, landState, newFeedback, prFeedback, unstable } from './tracker.js';
 import { triggerSettings } from './triggers.js';
 import { parseBaseRef } from './review.js';
@@ -391,6 +392,8 @@ export class Landing {
   /** Merge the PR with gh (or turn on auto-merge so GitHub merges it once it may). */
   async merge(ref, { url, method, auto = false, person = false } = {}) {
     const { agent, pr } = this.agentPr(ref, url);
+    // Built from a suggestion that came from the web (adapt.js): merged only by a person.
+    if (agent.personMerges && !person) throw err(409, PERSON_MERGES);
     // Its intent file (intentspec.js): no merge without a person when it says so, and none before every required id is shown or accepted.
     if (agent.intentSpec) {
       this.manager.reloadIntent(agent.id);

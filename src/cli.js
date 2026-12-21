@@ -2162,6 +2162,62 @@ export async function main(argv) {
       }
     });
 
+  const adaptCmd = program.command('adapt').description('Adapt: what is new in working with AI agents, compared with what is here; at most 3 suggestions, yours to answer');
+  const printAdapt = (v) => {
+    console.log(`${v.enabled ? green('on: once a week') : dim('off: only when you check')}${v.checking ? cyan('  checking now') : v.at ? dim(`  checked ${v.at.slice(0, 10)}, ${v.read} trends read`) : ''}`);
+    if (v.error) console.log(yellow(`! The last check failed: ${v.error}`));
+    for (const s of v.open) {
+      console.log(`\n${cyan(s.id)}  ${bold(s.title)}  ${dim(s.kind === 'change' ? `a change to Agent Manager${s.size ? `, ${s.size}` : ''}` : 'use it differently')}`);
+      console.log(`    ${s.why}\n    ${dim(s.how)}\n    ${dim(`${s.trend.title}: ${s.trend.url}`)}`);
+    }
+    if (v.open.length) console.log(dim('\nagentmgr adapt yes | later | no <id> [note]'));
+    else if (v.at) console.log(dim('Nothing waits for your answer.'));
+    if (v.covered.length) console.log(`\n${bold('Here already')}\n${v.covered.map((c) => `  ${c.title} ${dim(c.by)}`).join('\n')}`);
+  };
+  adaptCmd
+    .command('show', { isDefault: true })
+    .description('The suggestions waiting for your answer, and what is here already')
+    .option('--json', 'print JSON')
+    .action(async (opts) => {
+      await daemon();
+      const v = await api('GET', '/adapt');
+      return opts.json ? console.log(JSON.stringify(v, null, 2)) : printAdapt(v);
+    });
+  adaptCmd
+    .command('check')
+    .description('Look now (a few minutes; two calls on your Claude plan)')
+    .action(async () => {
+      await daemon();
+      let v = await api('POST', '/adapt/check');
+      process.stderr.write(dim('Searching the web, then comparing with the code (a few minutes)…\n'));
+      while (v.checking) {
+        await new Promise((r) => setTimeout(r, 2000));
+        v = await api('GET', '/adapt');
+      }
+      printAdapt(v);
+      if (v.error) process.exitCode = 1;
+    });
+  for (const on of [true, false]) {
+    adaptCmd
+      .command(on ? 'on' : 'off')
+      .description(on ? 'Check once a week' : 'Check only when you ask')
+      .action(async () => {
+        await daemon();
+        printAdapt(await api('PUT', '/adapt', { enabled: on }));
+      });
+  }
+  for (const [name, what] of [['yes', 'Take it up: a change is queued in the backlog, and only you merge it'], ['later', 'Ask again in a month'], ['no', "Don't suggest it again (the note says why)"]]) {
+    adaptCmd
+      .command(`${name} <id> [note...]`)
+      .description(what)
+      .action(async (id, note) => {
+        await daemon();
+        const v = await api('POST', `/adapt/${encodeURIComponent(id)}/answer`, { answer: name, note: note.join(' ') || undefined });
+        const s = v.decided.find((x) => x.id === id);
+        console.log(`${green('✓')} ${s.title}${s.itemId ? dim(`  queued as ${s.itemId}`) : ''}`);
+      });
+  }
+
   const actionsCmd = program.command('actions').description("Your action items from Slack and meeting notes (the assistant finds them): decide on each one");
   actionsCmd
     .command('ls', { isDefault: true })
@@ -3744,6 +3800,11 @@ export async function main(argv) {
         if (it.kind === 'repeat') {
           console.log(`${cyan('make it a playbook?')}  asked ${it.count} times: ${it.intent}`);
           console.log(dim(`    agentmgr playbook add "${it.name}" "${it.intent.replace(/"/g, '\\"')}" --projects ${it.projects.join(',') || '<project>'}`));
+          continue;
+        }
+        if (it.kind === 'adapt') {
+          console.log(`${cyan('suggestion')}  ${it.title}`);
+          console.log(dim('    agentmgr adapt'));
           continue;
         }
         if (it.kind === 'skill') {

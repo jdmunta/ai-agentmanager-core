@@ -6,7 +6,7 @@
 //     "Thinking"), only judgement reaches you; chores and alerts are held and come as one digest
 //     when it ends. The minutes count as thinking time in Your time.
 
-export const JUDGEMENT = new Set(['question', 'waiting', 'plan', 'acceptance', 'idea', 'secret', 'design', 'team']);
+export const JUDGEMENT = new Set(['question', 'waiting', 'plan', 'acceptance', 'idea', 'secret', 'design', 'team', 'adapt']);
 export const needClass = (kind) => (JUDGEMENT.has(kind) ? 'judgement' : 'chore');
 // Alerts that still go out during a focus block: something waits on your judgement, or broke.
 export const JUDGEMENT_ALERTS = new Set(['question', 'blocked', 'error']);

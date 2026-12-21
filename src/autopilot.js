@@ -10,6 +10,7 @@
 // and stops early once a round no longer raises the score. Anything else ("look at these first"
 // without a target, a failed step, a closed pull request) waits for you in the inbox, with Ship it to
 // go ahead anyway. An item whose pull request merges is done.
+import { PERSON_MERGES } from './adapt.js';
 import { autonomySettings, leftOut } from './autonomy.js';
 import { landState, unstable } from './tracker.js';
 import { jobFailed } from './health.js';
@@ -174,6 +175,7 @@ export class Autopilot {
     if (state === 'ready') {
       // Not every check passed though GitHub would merge it: waited for, never merged as it is.
       if (unstable(pr)) return this.note(it, { state: 'landing', note: 'GitHub would merge it, but not every check passed yet' });
+      if (agent.personMerges) return this.hold(it, `${PERSON_MERGES} Its pull request is open.`);
       // The agent's own confidence in what it built (its brief): a low one is yours to merge.
       const own = this.manager.view(agent).results?.confidence;
       const min = autonomySettings(this.config).minBuildConfidence;

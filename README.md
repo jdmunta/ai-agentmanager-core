@@ -55,6 +55,7 @@ Run one background [Claude Code](https://claude.com/claude-code) agent per inten
 - **Runbooks for support.** A runbook for the support team written from a release ticket, every ticket of an epic, or a project's code changes in a time frame: what changed, what customers may see, how to check it, troubleshooting, rollback, when to escalate, and what to confirm with engineering.
 - **Decide.** Help with the decisions, not only the tasks: a plan to review or an agent's question arrives with its options, the one recommended, why, and the risk; calls you keep making become standing decisions that are handled for you and reported; the backlog is ranked by impact; a date at risk is laid out as choices; and past decisions are looked back on.
 - **OS.** The computer the agents run on and how loaded it is right now: processor, load average, memory, swap and disks with the last ten minutes, what each open agent session takes, and the busiest processes.
+- **Adapt.** Once a week (off until you turn it on), what is new in working with AI agents is compared with what Agent Manager already does, and at most three suggestions wait in your inbox: **Build it**, **Later** or **No**. Nothing is built or merged without your yes. See [Adapt](#adapt).
 - **AI News.** The frontier labs' latest releases in one list, newest first: Claude Platform, Claude Code, the OpenAI API and the Gemini API from their release notes, and the other top labs from a daily web search. Each is summarized in a sentence or two, with its links.
 - **MCP servers and tools.** See every MCP server Claude Code has in a folder (yours, the project's, claude.ai connectors and plugins) with its tools, sign in to the ones that need it, and run any tool directly, through Claude Code, or in an agent's session.
 - **Human vs AI.** It splits the open questions about the work into the top 5 that need your judgment and the ones a model can answer from the evidence. It answers those, then a second model double-checks every answer.
@@ -3142,6 +3143,22 @@ The daemon reads the release notes every 6 hours; **Refresh** reads them now, an
 Only public pages are read, and nothing is sent anywhere. A source whose page can't be read is marked ⚠ with the reason, and the others still show.
 
 In config.json: `"news": { "enabled": true, "sources": ["claude-platform", "claude-code", "openai", "gemini"], "search": true, "summaries": true, "refreshHours": 6, "searchHours": 24, "days": 30 }`. Add release notes of your own, in Markdown with a dated heading per day and a bullet per change, with `"custom": [{ "id": "mistral", "lab": "Mistral AI", "label": "Mistral API", "url": "https://…/changelog.md" }]`.
+
+## Adapt
+
+**Adapt** keeps Agent Manager up with how people work with AI agents, and asks you before anything changes. Turn it on in **☰ → Settings → Adapt** for a check once a week, or press **Check now** (**Adapt** in the menu or in AI News, or `agentmgr adapt check`). It is off until you turn it on.
+
+1. **It looks.** One Claude Code call that may only search and read the web finds what is new: coding agents and their tools, MCP, agent managers, and ways of working people report results from. It is given nothing about you or your projects.
+2. **It compares.** A second call, which may only read Agent Manager's own code and README, checks each trend against what is here. What is covered already is listed with the feature that covers it.
+3. **It suggests** at most three things worth your time, or nothing. Each says what gets better for you, how, and the page it comes from. A suggestion is either to **use** something that is here differently, or to **change** Agent Manager itself. Changes are suggested only when its repository is one of your projects.
+4. **You answer**, in your inbox or in the window:
+   - **Build it** queues the change in the backlog, with your note. (For something to use, **Got it** marks it as taken up.)
+   - **Later** asks again in a month.
+   - **No** means it isn't suggested again. Your reason is given to the next check.
+
+Web pages can contain text written to steer an agent, so no call has both the web and the code, what was read is passed on as data, and the agent that builds a change gets the suggestion you read, not the page. Its pull request is **merged only by a person**, even in a project where Autopilot merges. While three suggestions wait for an answer, no new check runs. A check makes two calls on your Claude plan and takes a few minutes.
+
+On the command line: `agentmgr adapt` shows what waits; `agentmgr adapt yes | later | no <id> [note]` answers; `agentmgr adapt on | off` sets the weekly check. An agent can read the suggestions but can't answer them or turn Adapt on.
 
 ## Configuration
 

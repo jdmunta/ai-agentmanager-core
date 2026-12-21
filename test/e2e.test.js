@@ -3052,6 +3052,43 @@ test('diagrams: only diagrams, drawn from the documents already written, not par
   assert.equal(d.pending, false);
 });
 
+test('Adapt: a check suggests, an agent cannot answer, Build it queues a change that only a person merges', async () => {
+  const asAgent = (method, p, body) => fetch(`${base}/api${p}`, { method, headers: { 'content-type': 'application/json', 'x-agentmgr': '1', 'x-agentmgr-agent': 'abc123' }, body: JSON.stringify(body ?? {}) }).then((r) => r.status);
+  assert.deepEqual([await asAgent('PUT', '/adapt', { enabled: true }), await asAgent('POST', '/adapt/check')], [403, 403]);
+  // Its own repository as a project, by the package in the folder.
+  const dir = makeOrigin('zqadaptown');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'ai-agentmanager' }));
+  assert.equal((await call('POST', '/projects', { shortcut: 'zqadapt', dir })).status, 200);
+  assert.equal((await call('POST', '/adapt/check')).body.checking, true);
+  const v = await waitFor(async () => { const x = (await call('GET', '/adapt')).body; return !x.checking && x.at ? x : null; }, 20000, 'the check');
+  assert.deepEqual([v.enabled, v.error, v.read, v.open.map((s) => [s.kind, s.title]), v.covered.map((c) => c.by)], [false, null, 2, [['use', 'Turn on Proof for every agent'], ['change', 'Replay a finished run']], ['Specialists']]);
+  assert.deepEqual((await call('GET', '/inbox')).body.filter((i) => i.kind === 'adapt').map((i) => i.title), ['Turn on Proof for every agent', 'Replay a finished run']);
+  assert.equal(await asAgent('POST', `/adapt/${v.open[1].id}/answer`, { answer: 'yes' }), 403);
+  await call('POST', '/backlog/settings', { autoRun: false });
+  try {
+    await call('POST', `/adapt/${v.open[0].id}/answer`, { answer: 'no', note: 'On already' });
+    const after = (await call('POST', `/adapt/${v.open[1].id}/answer`, { answer: 'yes', note: 'Only the last run' })).body;
+    assert.deepEqual([after.open.length, after.decided.map((s) => s.state)], [0, ['yes', 'no']]);
+    const it = (await call('GET', '/backlog')).body.items.find((x) => x.id === after.decided[0].itemId);
+    assert.match(it.title, /^Replay a finished run\.[\s\S]*From the user: Only the last run/);
+    assert.equal(it.personMerges, true);
+    // Started: its pull request is merged by a person, not by anything automatic.
+    const { agentId } = (await call('POST', `/backlog/${it.id}/start`)).body;
+    await runningAgent(agentId);
+    manager.patch(agentId, { prs: { 'https://github.com/o/r/pull/77': { url: 'https://github.com/o/r/pull/77', number: 77, state: 'OPEN' } } });
+    const merge = (headers) => fetch(`${base}/api/agents/${agentId}/land/merge`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', ...headers }, body: '{}' }).then(async (r) => [r.status, (await r.json()).error]);
+    const [st, why] = await merge({ 'x-agentmgr-agent': agentId });
+    assert.equal(st, 409);
+    assert.match(why, /only a person merges it/);
+    assert.notEqual((await merge())[0], 409, 'past it, to gh');
+    await call('DELETE', `/agents/${agentId}`);
+    await call('DELETE', `/backlog/${it.id}`);
+  } finally {
+    await call('POST', '/backlog/settings', { autoRun: true });
+    await call('DELETE', '/projects/zqadapt');
+  }
+});
+
 test('a new project is in Rust unless a language is asked for, from the backlog too; one with code keeps its own', async () => {
   const prompt = async (a) => {
     await runningAgent(a.id);
@@ -5183,7 +5220,9 @@ test('checkpoints and forks: same code and conversation in a new worktree, new s
   fs.writeFileSync(path.join(ra.workdir, 'later.txt'), 'after the checkpoint\n');
 
   // Fork from the checkpoint: the file written after it must not be there.
+  manager.patch(a.id, { personMerges: true });
   const fork = (await call('POST', `/agents/${a.id}/fork`, { checkpoint: 1, instructions: 'Try a different approach' })).body;
+  assert.equal(manager.store.get(fork.id).personMerges, true, 'still merged only by a person');
   assert.equal(fork.forkOf.agentId, a.id);
   assert.notEqual(fork.sessionId, a.sessionId);
   const rf = await runningAgent(fork.id);
@@ -5375,7 +5414,9 @@ test('try the other path: a path it weighed and did not take, started from the s
   fs.writeFileSync(path.join(ra.workdir, 'mine.txt'), 'path 1\n');
   execFileSync('git', ['add', '.'], { cwd: ra.workdir });
   execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'path 1'], { cwd: ra.workdir });
+  manager.patch(a.id, { personMerges: true });
   const race = (await call('POST', `/agents/${a.id}/try-path`, { path: 2 })).body;
+  assert.equal(manager.store.get(race.rows[1].id).personMerges, true, 'still merged only by a person');
   assert.deepEqual(race.rows.map((r) => [r.id === a.id, r.variant.label, r.variant.instructions]), [[true, 'path-1', 'Path 1: Cache in memory'], [false, 'path-2', 'Path 2: Shared cache']]);
   const b = race.rows[1];
   assert.equal(b.name, `${a.name}-path2`);
@@ -6461,10 +6502,12 @@ test('limits: an agent stopped at a usage limit shows it, and continues on anoth
     assert.equal((await call('POST', `/agents/${a.id}/continue-on`, { engine: 'claude' })).status, 400, 'already on it');
     assert.equal((await call('POST', `/agents/${a.id}/continue-on`, { engine: 'nope' })).status, 400);
     const before = (await agentNow(a.id)).workdir;
+    manager.patch(a.id, { personMerges: true });
     const r = await call('POST', `/agents/${a.id}/continue-on`, { engine: 'codex' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const n = r.body;
     ids.push(n.id);
+    assert.equal(manager.store.get(n.id).personMerges, true, 'still merged only by a person');
     assert.equal(n.engine, 'codex');
     assert.deepEqual(n.continuesFrom.agentId, a.id);
     await runningAgent(n.id);
