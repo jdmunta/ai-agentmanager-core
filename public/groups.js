@@ -6,9 +6,9 @@
 // there), with the group's picker, or by clicking an agent in the list while that group is active.
 // The layout and what each group shows are kept per browser.
 
-import { termFont, pinchFont } from '/termfont.js';
-import { touchScroll } from '/touchscroll.js';
-import { richCopy } from '/termcopy.js';
+import { termFont, pinchFont } from './termfont.js';
+import { touchScroll } from './touchscroll.js';
+import { richCopy } from './termcopy.js';
 
 const SAVED = 'agentmgr.groups';
 const MAX_GROUPS = 6;
@@ -29,7 +29,16 @@ export function sentSize(v, cols, rows) {
 
 /** Another view resized the session: show it at that size. */
 export function followSize(v, cols, rows, box) {
-  if (!(cols > 0 && rows > 0) || (cols === v.xterm.cols && rows === v.xterm.rows)) return;
+  if (!(cols > 0 && rows > 0)) return;
+  // Its own last size is what the session took in the end: another view's older one crossed it on
+  // the way and was followed for a moment. It leads again, or larger text would still be shrunk to fit.
+  const mine = v.sentSizes?.at(-1);
+  if (v.follow && mine?.cols === cols && mine.rows === rows && Date.now() - mine.at < 3000) {
+    // Resized while it still follows, so nothing is sent: two views can't answer each other forever.
+    if (cols !== v.xterm.cols || rows !== v.xterm.rows) v.xterm.resize(cols, rows);
+    return ownFont(v);
+  }
+  if (cols === v.xterm.cols && rows === v.xterm.rows) return;
   // A size this view sent a moment ago, coming back after it fitted again: not another view's.
   if (!v.follow && (v.sentSizes ?? []).some((x) => x.cols === cols && x.rows === rows && Date.now() - x.at < 3000)) return;
   v.follow = true;

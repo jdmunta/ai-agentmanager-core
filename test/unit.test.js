@@ -2129,6 +2129,35 @@ test('split screen: every viewer, the one that asked too, is sent the size the s
   assert.deepEqual([got.a.length, got.b.length], [2, 2], 'no change, nothing sent');
 });
 
+test('split screen: a view whose own size comes back after an older one of another view leads again, sending nothing', async () => {
+  const { followSize, sentSize } = await import('../public/groups.js');
+  const had = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => {};
+  try {
+    const box = { querySelector: () => null, classList: { toggle() {}, remove() {} } };
+    const sent = [];
+    const v = { follow: false, xterm: { cols: 89, rows: 29, options: { fontSize: 13 }, element: null } };
+    v.xterm.resize = (cols, rows) => {
+      Object.assign(v.xterm, { cols, rows });
+      if (!v.follow) sent.push([cols, rows]); // as the page's onResize does
+    };
+    // It takes the lead; the size the other view set just before is still on its way, then its own.
+    sentSize(v, 89, 29);
+    followSize(v, 35, 53, box);
+    assert.deepEqual([v.follow, v.xterm.cols], [true, 35], 'followed for a moment');
+    v.xterm.options.fontSize = 6;
+    followSize(v, 89, 29, box);
+    assert.deepEqual([v.follow, v.xterm.cols, v.xterm.rows, v.xterm.options.fontSize, sent], [false, 89, 29, 13, []]);
+    // Another view's size after that is followed, and one it sent long ago is not its own any more.
+    followSize(v, 60, 40, box);
+    v.sentSizes.at(-1).at -= 5000;
+    followSize(v, 89, 29, box);
+    assert.equal(v.follow, true);
+  } finally {
+    globalThis.requestAnimationFrame = had;
+  }
+});
+
 test('production signal: an incident is linked to the merged pull request it belongs to, which then did not hold up', async () => {
   const { matchIncident, verdictOf, totals, Quality } = await import('../src/quality.js');
   const day = 86_400_000;
