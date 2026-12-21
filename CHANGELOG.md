@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.143.1 (2026-12-21)
+
+**Fixed: the text size in split screen could stop short of the one you chose.**
+
+- With one session open in two terminals side by side, going back to one just as the other resized could leave it scaling its text to fit, so a larger text size from the menu showed smaller than chosen (13.4 instead of 14). The terminal you use now always takes the size you set.
+
 ## 1.143.0 (2026-12-21)
 
 **Adapt: Agent Manager keeps up with how people work with AI agents, and asks you before anything changes.**
