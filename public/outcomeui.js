@@ -125,7 +125,7 @@ export function initOutcome({ dialog, api, esc, toast, ago, agentOf, upsert }) {
     st.busy = false;
     await load();
   });
-  dialog.addEventListener('close', () => (st = null));
+  dialog.addEventListener('close', () => !dialog.open && (st = null));
 
   return {
     open(id) {
@@ -211,7 +211,7 @@ export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome
       }
     }
   });
-  dialog.addEventListener('close', () => (st = null));
+  dialog.addEventListener('close', () => !dialog.open && (st = null));
 
   return {
     open(id) {

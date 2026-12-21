@@ -10,6 +10,7 @@ export function initSideChat({ api, $, esc, md, toast }) {
   const form = $('#side-form');
   const hand = $('#side-handoff');
   let agentId = null;
+  let opening = 0;
   let busy = false;
   let mode = 'ask';
   let thread = null;
@@ -105,20 +106,23 @@ export function initSideChat({ api, $, esc, md, toast }) {
 
   /** Opens the panel; `design`: in design mode, and `start` is sent as the first message (Discuss the design first). */
   async function open(a, { design = false, start = '' } = {}) {
-    agentId = a.id;
-    offer(null);
-    $('#side-settle').hidden = true;
-    form.text.value = '';
-    setBusy(false);
+    const mine = ++opening;
     try {
       const t = await api('GET', `/agents/${a.id}/side`);
+      if (mine !== opening) return; // another one was opened meanwhile
+      // Set together with showModal below: a "close" event can come long after the panel closed.
+      agentId = a.id;
+      offer(null);
+      $('#side-settle').hidden = true;
+      form.text.value = '';
+      setBusy(false);
       thread = t;
       setMode(design ? 'design' : t.mode ?? 'ask');
       draw(t);
       // A message drafted at the end of the last talk, not sent yet, is offered again.
       const last = t.turns.at(-1);
       if (last?.role === 'buddy' && last.handoff) offer(last.handoff);
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
       form.text.focus();
       if (start) {
         form.text.value = start;
@@ -286,6 +290,7 @@ export function initSideChat({ api, $, esc, md, toast }) {
   };
   $('#side-chat-close').onclick = () => dialog.close(); // not #side-close: that is the split pane's ✕
   dialog.addEventListener('close', () => {
+    if (dialog.open) return; // the event of an earlier close, after it was opened again
     agentId = null;
     clearTimeout(poll);
   });

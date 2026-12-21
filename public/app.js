@@ -2635,7 +2635,7 @@ function renderNeeds() {
   morph($('#needs-body'), `<div class="needs">${html}</div>`);
 }
 $('#needs-close').onclick = () => $('#needs-dialog').close();
-$('#needs-dialog').addEventListener('close', () => (needsOpen = null));
+$('#needs-dialog').addEventListener('close', () => !$('#needs-dialog').open && (needsOpen = null));
 
 // ------------------------------------------------------------------ checkpoints and forks
 

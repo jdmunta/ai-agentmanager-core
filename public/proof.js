@@ -244,7 +244,7 @@ export function initProof({ dialog, api, esc, toast, ago, agentOf }) {
   dialog.addEventListener('input', (e) => {
     if (e.target.dataset?.breaks === 'command') command = e.target.value;
   });
-  dialog.addEventListener('close', () => ((id = null), (view = null), (breaks = null), (trace = null), (looks = null), (command = '')));
+  dialog.addEventListener('close', () => !dialog.open && ((id = null), (view = null), (breaks = null), (trace = null), (looks = null), (command = '')));
 
   return {
     open(agentId) {

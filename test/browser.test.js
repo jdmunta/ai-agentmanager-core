@@ -3219,6 +3219,11 @@ test('Ask on the side: a question answered while the agent works, the message it
   await until(`${dlg}.querySelector('.side-turn.sent') && document.querySelector('#side-handoff').hidden`, 'sent');
   assert.match(await js(`${dlg}.querySelector('.side-turn.sent').textContent`), /Sent to .*Use SQLite for the cache: it must survive restarts\./);
   assert.equal((await api('GET', `/agents/${a.id}/side`)).turns.at(-1).text, 'Use SQLite for the cache: it must survive restarts.');
+  // Closed and opened again at once: the browser says "closed" late, which must not lose the new conversation.
+  await js(`(() => { document.querySelector('#side-chat-close').click(); document.querySelector('#detail-body [data-act="side"]').click(); })()`);
+  await until(`${dlg}.open && ${dlg}.querySelector('.side-turn.sent')`, 'the panel again');
+  await js(`(() => { const f = document.querySelector('#side-form'); f.text.value = 'And after a crash?'; f.requestSubmit(); })()`);
+  await until(`/And after a crash\\?": it keeps/.test(${dlg}.textContent) && !document.querySelector('#side-status').textContent`, 'answered after opening again');
   await js(`document.querySelector('#side-chat-close').click()`);
   await until(`!document.querySelector('#side-dialog').open`, 'Close closes the panel');
   await api('DELETE', `/agents/${a.id}/side`);
