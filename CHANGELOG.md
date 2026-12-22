@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.147.0 (2026-12-22)
+
+### Rattle: code with machine-checked proofs (experimental, off by default)
+
+[Rattle](https://github.com/anthropics/rattle) is Anthropic's Rust-like language for code written by AI: the agent writes the code, a contract that says what it must do, and a proof that it does. Turn it on in Settings or with `agentmgr rattle on`. With it off, nothing changes.
+
+- **A language to pick.** *Rattle (experimental)* is offered in New agents, and the agent is pointed at Anthropic's own two skills. Rust stays the default for new projects.
+- **A proof check before the merge.** Agent Manager builds the agent's latest commit with all proofs on and looks for ways around a proof. It does not merge the commit until it passes, or until you accept it as it is.
+- **The contracts to read.** **Proofs** on the agent's page lists them, first those that promise less than before.
+- **The compiler** is built once, in Docker, with `agentmgr rattle setup`. This takes hours and needs an Intel or AMD computer with 32 GB of memory for Docker. An Apple chip does not work.
+
+**Not tried yet:** the check was tested with a stand-in for the compiler, and the start of the setup with Anthropic's real sources. A finished compiler, a real proof and a real agent working in Rattle have not been tried. Rattle itself is a research preview that Anthropic says not to use in production.
+
+### Fixed
+
+- **Intent files** on an agent's page stays open when the page refreshes.
+
 ## 1.146.0 (2026-12-22)
 
 ### Pick a Claude model from a list, Opus 5.6 included
