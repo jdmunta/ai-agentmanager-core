@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Command, Option } from 'commander';
 import WebSocket from 'ws';
-import { HOST, PORT, expandHome } from './config.js';
+import { HOST, PORT, expandHome, loadConfig, paths } from './config.js';
 import { api, BASE, closingNote, ensureDaemon, health, isRunning, waitOrEnd } from './client.js';
 import { about, latestRelease } from './about.js';
 import { issuesMarkdown } from './issues.js';
@@ -334,7 +335,7 @@ export async function main(argv) {
     .option('-e, --engine <engine>', 'agent engine: claude (default), codex, antigravity, muse, or local (local-codex, local-opencode, local-claude) with --model <server>/<model>: see agentmgr models')
     .option('--file-attach <path>', 'attach a file to the request (a screenshot, a log); repeat for more', collect)
     .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
-    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript, or rattle when it is on (agentmgr rattle); a project already in a language keeps it')
     .option('--container', 'run each agent in its own Docker container (see agentmgr sandbox)')
     .option('--no-container', 'run on this computer even if containers are the default')
     .option('--plan', 'while a repo URL clones, plan the task with Claude (moves into the repo when ready)')
@@ -1342,6 +1343,138 @@ export async function main(argv) {
         if (a.total > a.hits.length) console.log(dim(`  … ${a.total - a.hits.length} more: agentmgr search ${words.join(' ')} --agent ${a.id}`));
       }
       if (r.more) console.log(dim(`… and ${r.more} more agents`));
+    });
+
+  const rattleCmd = program.command('rattle').description("Rattle, Anthropic's experimental language with machine-checked proofs (off unless turned on): set it up, check an agent's proofs, read its contracts");
+  rattleCmd.enablePositionalOptions();
+  const printRattle = (v) => {
+    console.log(`Rattle: ${v.on ? green('on') : 'off'} · compiler ${v.where === 'docker' ? 'in Docker' : 'on this computer'} · sources ${v.home}`);
+    if (v.ready) console.log(v.ready.ok ? green('ready') : yellow(`not ready: ${v.ready.why}`));
+  };
+  rattleCmd
+    .command('status', { isDefault: true })
+    .description('Whether it is on, and whether its compiler is ready')
+    .action(async () => {
+      await daemon();
+      const v = await api('GET', '/rattle');
+      printRattle(v);
+      if (v.where !== 'docker') return;
+      const { setupState } = await import('./rattle.js');
+      const s = await setupState();
+      if (s.state === 'building') console.log(`${cyan('Building the compiler')} since ${s.since}\n${dim(s.tail)}`);
+      if (s.state === 'failed') console.log(`${red('Building the compiler failed')}\n${s.tail}\nTry again with: agentmgr rattle setup --again`);
+    });
+  for (const state of ['on', 'off']) {
+    rattleCmd
+      .command(state)
+      .description(state === 'on' ? 'Offer Rattle as a language, and check the proofs of work in it before it merges' : 'Stop: nothing is offered or checked')
+      .option('--here', 'the compiler runs on this computer (x86-64 Linux), not in Docker')
+      .option('--docker', 'the compiler runs in Docker (the default)')
+      .option('--home <dir>', "Rattle's repository on this computer; \"\" for the default")
+      .option('--bazel <path>', 'the Bazel (or Bazelisk) program, with --here; "" for the default')
+      .option('--timeout <minutes>', 'the longest a proof check may take (default 60)')
+      .action(async (opts) => {
+        await daemon();
+        printRattle(await api('PUT', '/rattle', {
+          on: state === 'on',
+          ...(opts.here ? { where: 'here' } : opts.docker ? { where: 'docker' } : {}),
+          ...(opts.home !== undefined ? { home: opts.home ? path.resolve(expandHome(opts.home)) : null } : {}),
+          ...(opts.bazel !== undefined ? { bazel: opts.bazel ? expandHome(opts.bazel) : null } : {}),
+          ...(opts.timeout !== undefined ? { timeoutMin: Number(opts.timeout) } : {}),
+        }));
+      });
+  }
+  rattleCmd
+    .command('setup')
+    .description('Get Rattle and build its compiler in Docker, in the background: hours, once. Needs an Intel or AMD computer and 32 GB of memory for Docker')
+    .option('--ref <commit>', "another commit of Anthropic's repository than the one this was written for")
+    .option('--again', 'build again after a failure')
+    .option('--force', 'try even when this computer does not look big enough')
+    .action(async (opts) => {
+      const r = await import('./rattle.js');
+      const { execFileSync, spawnSync } = await import('node:child_process');
+      const s = r.rattleSettings(loadConfig(), paths.home);
+      if (s.where === 'here') throw new Error(`Rattle is set to run on this computer: build it there with ./bootstrap.sh in ${path.join(s.home, 'rattle')}`);
+      const state = await r.setupState();
+      if (state.state === 'building') return console.log(`Already building, since ${state.since}. See: agentmgr rattle`);
+      if (state.state === 'built' && !opts.again) return console.log(green('The compiler is built already.'));
+      if (state.state === 'failed' && !opts.again) throw new Error(`The last build failed:\n${state.tail}\nTry again with --again`);
+      const fits = await r.dockerFits({ force: opts.force });
+      for (const p of fits.problems) console.log(yellow(`! ${p}`));
+      console.log(`Getting Rattle into ${s.home} …`);
+      await r.fetchSources(s.home, opts.ref);
+      console.log('Building the Linux image …');
+      const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docker', 'rattle.Dockerfile');
+      if (spawnSync('docker', ['build', '--platform', 'linux/amd64', '-t', r.IMAGE, '-f', file, path.dirname(file)], { stdio: 'inherit' }).status) throw new Error('The Linux image could not be built');
+      if (state.state !== 'none') execFileSync('docker', ['rm', '-f', r.SETUP], { stdio: 'ignore' });
+      execFileSync('docker', r.setupArgs(s.home), { stdio: 'ignore' });
+      console.log(`${green('Building the compiler in the background.')} Anthropic says 4 to 6 hours on 12 cores, and it can be silent for an hour. Keep the computer awake and Docker running.\nSee how it goes with: agentmgr rattle`);
+    });
+  rattleCmd
+    .command('bazel')
+    .description('For work in Rattle: run bazel build, run or test on the module in this folder, with the compiler set up here')
+    .argument('<command>', 'build, run or test')
+    .argument('[args...]')
+    .allowUnknownOption()
+    .passThroughOptions()
+    .action(async (command, args, _opts, cmd) => {
+      const r = await import('./rattle.js');
+      const { spawn } = await import('node:child_process');
+      const crypto = await import('node:crypto');
+      const s = { ...r.rattleSettings(loadConfig(), paths.home), cacheDir: path.join(paths.home, 'rattle', 'cache') };
+      if (!s.on) throw new Error('Rattle is off. Turn it on with: agentmgr rattle on');
+      // Commander drops a "--": what follows it is for the program, so take it from the command line.
+      const raw = process.argv.slice(process.argv.indexOf(command, process.argv.indexOf('bazel')) + 1);
+      let top = process.cwd();
+      while (!fs.existsSync(path.join(top, 'MODULE.bazel'))) {
+        if (path.dirname(top) === top) throw new Error('No MODULE.bazel here or above: a Rattle project is a Bazel module');
+        top = path.dirname(top);
+      }
+      const name = `agentmgr-rattle-${crypto.randomBytes(5).toString('hex')}`;
+      const run = r.bazelRun(s, { dir: top, command, args: raw, cache: `dev-${crypto.createHash('sha256').update(top).digest('hex').slice(0, 12)}`, name });
+      const child = spawn(run.cmd, run.args, { ...run.opts, stdio: 'inherit' });
+      for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
+      await new Promise((resolve, reject) => {
+        child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error(`${run.cmd} was not found`) : e));
+        child.on('close', (code) => ((process.exitCode = code ?? 1), resolve()));
+      });
+    });
+  rattleCmd
+    .command('check')
+    .description("Build an agent's latest commit with all proofs on, and look for ways around them")
+    .argument('<agent>')
+    .action(async (ref) => {
+      await daemon();
+      const { rattleMarkdown } = await import('./rattle.js');
+      await api('POST', `/agents/${encodeURIComponent(ref)}/rattle/check`, {});
+      let v;
+      do {
+        await new Promise((r) => setTimeout(r, 1500));
+        v = await api('GET', `/agents/${encodeURIComponent(ref)}/rattle`);
+      } while (v.running);
+      process.stdout.write(rattleMarkdown(v, { contracts: false }));
+      if (!v.gate.ok) process.exitCode = 1;
+    });
+  rattleCmd
+    .command('show')
+    .description('What an agent proved: the last check, and its contracts, those that changed first')
+    .argument('<agent>')
+    .option('--json', 'print JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const { rattleMarkdown } = await import('./rattle.js');
+      const v = await api('GET', `/agents/${encodeURIComponent(ref)}/rattle`);
+      process.stdout.write(opts.json ? `${JSON.stringify(v, null, 2)}\n` : rattleMarkdown(v));
+    });
+  rattleCmd
+    .command('accept')
+    .description('Take the checked commit as it is, though it is not fully proved; the next commit is checked again')
+    .argument('<agent>')
+    .argument('[note]', 'why, for the record')
+    .action(async (ref, note) => {
+      await daemon();
+      await api('POST', `/agents/${encodeURIComponent(ref)}/rattle/accept`, { note });
+      console.log('Taken as it is. Its next commit is checked again.');
     });
 
   const intentCmd = program.command('intent').description('Intent files (Software Design Plane L2): check one, see where an agent stands on its ids, accept the rest as they are');
@@ -4344,7 +4477,7 @@ export async function main(argv) {
     .option('--specialist <"Name: what it looks at">', 'a specialist of your own; repeat for more', collect)
     .option('--separate', 'one agent per role instead of one lead session with sub-agents')
     .option('--intent-file <yaml>', 'an intent file (Software Design Plane L2): the work is judged on its ids, see agentmgr intent')
-    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript, or rattle when it is on (agentmgr rattle); a project already in a language keeps it')
     .action(async (problem, opts) => {
       await daemon();
       const attachments = await uploadFiles(opts.intentFile ? [opts.intentFile] : []);
@@ -4808,7 +4941,7 @@ export async function main(argv) {
     .option('-p, --priority <P0-P3>', 'P0 urgent, P1 high, P2 normal, P3 low', '2')
     .option('--plan', 'plan with Claude while the repo clones')
     .option('-m, --model <model>', 'claude model')
-    .option('--language <name>', 'rust (the default for a new project), go or typescript; a project already in a language keeps it')
+    .option('--language <name>', 'rust (the default for a new project), go or typescript, or rattle when it is on (agentmgr rattle); a project already in a language keeps it')
     .option('--skill <path>', "a skill for its agent: a SKILL.md, a skill's folder or a folder of skills; repeat for more", collect)
     .option('--mcp <config>', 'MCP servers for its agent: a JSON file like .mcp.json, or its JSON; repeat for more', collect)
     .action(async (items, opts) => {

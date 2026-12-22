@@ -100,6 +100,7 @@ export function initMenu({ api, esc, toast, $ }) {
   // part is only editable (and only saved) once it has shown what is set now.
   let opening = 0; // which opening the answers belong to (a late answer from an earlier one is dropped)
   let core = null; // the open-agents limits as the dialog opened (/cleanup)
+  let rattle = null; // whether Rattle is offered (/rattle)
   let adapt = null; // whether it looks for improvements by itself (/adapt)
   let updates = null; // the update settings as the dialog opened (/update)
   const fieldsetOf = (name) => form[name].closest('fieldset');
@@ -181,6 +182,12 @@ export function initMenu({ api, esc, toast, $ }) {
       form.judgeOn.closest('label').hidden = !judge;
       form.judgeOn.checked = Boolean(judge?.enabled);
       $('#settings-judge-state').textContent = judge?.enabled ? `${judge.calls} of ${judge.cap} calls today.` : '';
+    });
+    part(n, 'Rattle', get('/rattle'), (v) => {
+      rattle = v;
+      $('#settings-rattle').hidden = !rattle;
+      form.rattleOn.checked = Boolean(rattle?.on);
+      $('#settings-rattle-state').textContent = !rattle?.on ? 'Its compiler is set up with: agentmgr rattle setup' : rattle.ready?.ok ? 'Its compiler is ready.' : rattle.ready?.why ?? '';
     });
     part(n, 'Adapt', get('/adapt'), (v) => {
       adapt = v;
@@ -323,6 +330,12 @@ export function initMenu({ api, esc, toast, $ }) {
       if (Object.keys(changed).length) job('review rounds', async () => void (rounds = await api('PUT', '/prereview', changed)));
     }
     if (judge && form.judgeOn.checked !== Boolean(judge.enabled)) job('the AI judge', async () => void (judge = await api('PUT', '/judge', { enabled: form.judgeOn.checked })));
+    if (rattle && form.rattleOn.checked !== rattle.on) {
+      job('Rattle', async () => {
+        rattle = await api('PUT', '/rattle', { on: form.rattleOn.checked });
+        document.dispatchEvent(new CustomEvent('rattle', { detail: rattle }));
+      });
+    }
     if (adapt && form.adaptOn.checked !== adapt.enabled) job('Adapt', async () => void (adapt = await api('PUT', '/adapt', { enabled: form.adaptOn.checked })));
     if (ground && form.groundRules.value.trim() !== ground.text.trim()) {
       job('ground rules', async () => {

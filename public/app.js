@@ -15,6 +15,7 @@ import { initSnippets } from '/snippets.js';
 import { initSimplePage } from '/simplepage.js';
 import { initSpecialists } from '/specialists.js';
 import { initIntentForm, intentRow } from '/intentfile.js';
+import { rattleRow } from '/rattle.js';
 import { initLenses } from '/lenses.js';
 import { initDropZone } from '/dropzone.js';
 import { initSide } from '/side.js';
@@ -1231,12 +1232,54 @@ function budgetMeter(cost, budget) {
 // Plan steps and the intent's ids, opened, stay open when the detail is drawn again.
 const stepsOpen = new Set();
 const intentOpen = new Set();
+// The Proofs row (rattle.js): opened or not, and its contracts as last read, read again after a check or a commit.
+const rattleOpen = new Set();
+function rattleHtml(a) {
+  const open = rattleOpen.has(a.id);
+  if (open) setTimeout(() => readRattle(a.id));
+  return rattleRow(a, esc, { open, detail: rattleDetail.get(a.id)?.v });
+}
+const rattleDetail = new Map(); // agent id -> { key, v }
+async function readRattle(id) {
+  const a = agents.get(id);
+  if (!a) return;
+  const key = JSON.stringify([a.rattle ?? null, a.git?.head ?? a.updatedAt]);
+  if (rattleDetail.get(id)?.key === key) return;
+  rattleDetail.set(id, { key, v: rattleDetail.get(id)?.v });
+  const v = await api('GET', `/agents/${id}/rattle`).catch((e) => ({ error: e.message }));
+  if (rattleDetail.get(id)?.key !== key) return; // a later read is on its way
+  rattleDetail.set(id, { key, v });
+  const box = id === selectedId && document.querySelector('[data-rattle-box]');
+  const note = box?.querySelector('[data-rattle-note]')?.value;
+  if (!box) return;
+  box.outerHTML = rattleRow(agents.get(id) ?? a, esc, { open: true, detail: v });
+  if (note) document.querySelector('[data-rattle-note]')?.setRangeText(note);
+}
+// Kept from the click, before the browser's own "toggle": a redraw in between would lose that one.
+document.addEventListener(
+  'click',
+  (e) => {
+    const box = e.target.closest?.('summary')?.parentElement;
+    const kept = box?.matches('[data-intent-box]') ? intentOpen : box?.matches('[data-rattle-box]') ? rattleOpen : null;
+    if (!kept || !selectedId) return;
+    if (box.open) kept.delete(selectedId);
+    else kept.add(selectedId);
+  },
+  true,
+);
 document.addEventListener(
   'toggle',
   (e) => {
     if (e.target.matches?.('[data-intent-box]') && selectedId) {
       if (e.target.open) intentOpen.add(selectedId);
       else intentOpen.delete(selectedId);
+      return;
+    }
+    if (e.target.matches?.('[data-rattle-box]') && selectedId) {
+      if (e.target.open) {
+        rattleOpen.add(selectedId);
+        readRattle(selectedId);
+      } else rattleOpen.delete(selectedId);
       return;
     }
     if (!e.target.matches?.('[data-plan-steps]') || !selectedId) return;
@@ -1363,6 +1406,7 @@ function briefPanel(a) {
       <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
+    ${rattleHtml(a)}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
       ${noRepo(a) ? '' : autonomyRow(a, esc)}
       ${planRow(a)}
@@ -1387,6 +1431,7 @@ function briefPanel(a) {
     <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
+    ${rattleHtml(a)}
       ${noRepo(a) ? '' : outcomeRow(a, esc)}
     ${noRepo(a) ? '' : autonomyRow(a, esc)}
     ${planRow(a)}
@@ -4956,6 +5001,16 @@ $('#detail-body').addEventListener('click', async (e) => {
         await api('POST', `/agents/${a.id}/intent/accept`, { note: btn.closest('details')?.querySelector('[data-intent-note]')?.value });
         upsert(await api('GET', `/agents/${a.id}`));
       }, 'Accepted as it is; the agent is told');
+    case 'rattle-check':
+      return act(async () => {
+        await api('POST', `/agents/${a.id}/rattle/check`);
+        upsert(await api('GET', `/agents/${a.id}`));
+      }, 'Checking its proofs; this can take minutes');
+    case 'rattle-accept':
+      return act(async () => {
+        await api('POST', `/agents/${a.id}/rattle/accept`, { note: btn.closest('details')?.querySelector('[data-rattle-note]')?.value });
+        upsert(await api('GET', `/agents/${a.id}`));
+      }, 'Taken as it is; its next commit is checked again');
     case 'accept-skip':
       return act(async () => upsert(await api('POST', `/agents/${a.id}/acceptance/skip`)), 'Not waiting; the agent goes ahead with its own criteria');
     case 'plan-on':
@@ -6607,6 +6662,13 @@ async function loadIsolation() {
 $('#new-form').engine?.addEventListener('change', syncContainerField);
 
 /** The Claude models offered under the Model boxes (Opus 5.6, Sonnet 5.6 and so on, with prices); typing any other name still works. */
+async function loadRattle(v) {
+  v ??= await api('GET', '/rattle').catch(() => null);
+  const o = document.querySelector('#new-form [data-rattle]');
+  o.hidden = o.disabled = !v?.on;
+  if (!v?.on && o.selected) $('#new-form').language.value = '';
+}
+document.addEventListener('rattle', (e) => loadRattle(e.detail));
 async function loadClaudeModels() {
   const v = await api('GET', '/claude-models').catch(() => null);
   $('#claude-models-list').replaceChildren(...(v?.models ?? []).map((m) => Object.assign(document.createElement('option'), { value: m.id, label: m.label })));
@@ -6689,6 +6751,7 @@ async function boot() {
   connectEvents();
   loadEngines();
   loadClaudeModels();
+  loadRattle();
 }
 
 groupsUi = initGroups({

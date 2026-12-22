@@ -190,10 +190,11 @@ import { findLocalUrls, findSignInLinks, parseCallback, parseUrl } from './previ
 import { Plugins } from './plugins.js';
 import { specialistPrompt } from './specialists.js';
 import { L2_REPORT, L2Designer, l2Prompt } from './l2design.js';
+import { Rattle, isRattleProject, rattlePrompt } from './rattle.js';
 import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentFileAmong, intentPrompt, languageFor, languagePrompt, parseEvidence, projectLanguage } from './intentspec.js';
 import { leadPrompt, subagents, teamDir, teamPrompt } from './teams.js';
 import { assistantDir, currentPrompt } from './assistant.js';
-import { learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
+import { agentCli, learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
 import { Rules, describeTool } from './rules.js';
 import { continuePrompt, findLimit } from './limits.js';
 import { runningClaude, scanClaudeSessions } from './sessions.js';
@@ -441,6 +442,18 @@ export class AgentManager extends EventEmitter {
     this.plugins = plugins; // policies before actions, listeners after (src/plugins.js)
     // Your l2 on intent files before an agent builds them, when you turn it on (l2design.js).
     this.l2 = new L2Designer({ config, dir: path.join(paths.home, 'l2') });
+    // Rattle, Anthropic's language with machine-checked proofs, when you turn it on (rattle.js).
+    this.rattle = new Rattle({
+      config,
+      home: paths.home,
+      get: (id) => this.store.get(id),
+      patch: (id, change) => this.patch(id, change),
+      tell: (id, text) => this.tell(id, text, { source: 'landing' }),
+      log: (m) => console.log(`[agentmgr] ${m}`),
+    });
+    // A check cut off by a restart is not running any more.
+    for (const a of store.list()) if (a.rattle?.running) store.patch(a.id, { rattle: { ...a.rattle, running: null } });
+    this.on('prs', (agent) => this.rattle.onPrs(agent).catch((e) => console.log(`[agentmgr] rattle: ${e.message}`)));
     this.l2Sources = new Map(); // agent id -> { text, file }: an intent file l2 has still to run on
     this.runtimes = new Map(); // agent id -> { pty, chunks, size, clients, lastOutputAt, busy, stopping, exited }
     this.inputAt = new Map(); // agent id -> when you last typed into its session or a shell
@@ -880,6 +893,7 @@ export class AgentManager extends EventEmitter {
     // Its text goes to l2, not into the agent's record (l2design.js).
     const { source, ...spec } = found ?? {};
     language = cleanLanguage(language);
+    if (language === 'rattle' && !this.rattle.on) throw Object.assign(new Error('Rattle is off. Turn it on first: agentmgr rattle on'), { status: 400 });
     // "local": a model served on this computer, in the harness chosen for those.
     if (engine === 'local') engine = localEngineId(this.config);
     const engineDef = engineOf(engine || this.config.engine || DEFAULT_ENGINE);
@@ -2357,7 +2371,7 @@ export class AgentManager extends EventEmitter {
       // Decided once, when it first starts: later the project is in the language it chose.
       let chosen = agent.intentSpec.chosen;
       if (builder && !chosen) {
-        chosen = languageFor(agent.intentSpec.language, projectLanguage(agent.workdir));
+        chosen = languageFor(agent.intentSpec.language, this.languageAt(agent.workdir));
         this.store.patch(agent.id, { intentSpec: { ...agent.intentSpec, chosen } });
       }
       prompts.push(intentPrompt(agent.intentSpec, { file: path.join(dir, EVIDENCE_FILE), language: builder ? chosen : null, builder }));
@@ -2365,9 +2379,13 @@ export class AgentManager extends EventEmitter {
       if (builder && agent.intentSpec.l2?.ok && fs.existsSync(path.join(dir, L2_REPORT))) prompts.push(l2Prompt(agent.intentSpec.l2, path.join(dir, L2_REPORT)));
     } else if (task && !agent.builds && !agent.reviewing && !agent.hunting) {
       // A new project's language: Rust unless another is asked for (intentspec.js). One with code keeps its own.
-      const line = languagePrompt(agent.language, projectLanguage(agent.workdir));
+      const line = languagePrompt(agent.language, this.languageAt(agent.workdir));
       if (line) prompts.push(line);
     }
+    // Working in Rattle, when it is on: Anthropic's skills, how to build here, and what is checked (rattle.js).
+    const rattling = task && !agent.builds && !agent.reviewing && !agent.hunting && this.rattle.uses(agent) ? this.rattle.settings() : null;
+    if (rattling && !agent.rattle) this.store.patch(agent.id, { rattle: {} });
+    if (rattling) prompts.push(rattlePrompt(rattling, { cli: agentCli() }));
     // The outcome to measure after it ships: the agent proposes it in its spec (outcome.js).
     if (agent.outcome?.status === 'asked' && task) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
@@ -2434,6 +2452,8 @@ export class AgentManager extends EventEmitter {
       prompts.push(memoryPrompt(memoryText(memoryKey(agent))));
       allowedTools = [`Bash(${learnCommand()}:*)`];
     }
+    // Rattle's own docs, skills and library are outside its folder: it may read them.
+    if (rattling) allowedTools = [...(allowedTools ?? []), `Read(/${rattling.home}/**)`];
     // The repository's standards (standards.js): lessons to follow and the parts marked high risk.
     const standards = task ? this.standards?.prompt(agent) : '';
     if (standards) prompts.push(standards);
@@ -3794,6 +3814,11 @@ export class AgentManager extends EventEmitter {
 
   // -------------------------------------------------------------- intent files (intentspec.js)
 
+  /** The language a folder already has; Rattle only while it is on (rattle.js). */
+  languageAt(dir) {
+    return this.rattle.on && isRattleProject(dir) ? 'Rattle' : projectLanguage(dir);
+  }
+
   /** The intent file among staged attachments, checked (throws 400 with its problems), or null. Its text is `source`. */
   intentIn(attachments) {
     const yaml = stagedFiles(attachments).filter((f) => /\.ya?ml$/i.test(f));
@@ -3863,7 +3888,7 @@ export class AgentManager extends EventEmitter {
     if (agent.intentSpec.sig === sig) return;
     // Given the default but built in another (the request named it): the page says what is there.
     let chosen = agent.intentSpec.chosen;
-    const built = chosen?.byDefault ? projectLanguage(agent.workdir) : null;
+    const built = chosen?.byDefault ? this.languageAt(agent.workdir) : null;
     if (built && !built.includes(chosen.language)) chosen = { language: built, why: 'what the agent built it in, not the default' };
     this.patch(id, { intentSpec: { ...this.withEvidence({ ...agent.intentSpec, chosen }, text, this.proof?.read(id) ?? []), sig, evidenceAt: at ? new Date(at).toISOString() : null } });
   }

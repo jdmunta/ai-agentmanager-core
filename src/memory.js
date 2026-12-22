@@ -76,6 +76,8 @@ export const memoryKey = (agent) => {
 };
 export const memoryFile = (key) => path.join(paths.home, 'memory', `${String(key).replace(/[^\w.-]+/g, '_').slice(0, 120)}.md`);
 
+/** Agent Manager's command, as an agent can run it. */
+export const agentCli = () => `node ${BIN}`;
 export const learnCommand = (bin = `node ${BIN}`) => `${bin} learn`;
 
 /** What earlier agents learned here (inlined, so no file access is needed), and how to add to it. */

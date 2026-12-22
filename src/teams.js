@@ -1050,6 +1050,7 @@ export class Teams extends EventEmitter {
       if (!person && !s.unattended) throw err(409, `Not merged by itself: its intent file (${s.file}) says only a person merges it`);
       if (!s.gate.ok) throw err(409, `Required intent ids not shown yet: ${s.gate.missing.join(', ')}. Accept them as they are on the lead's page to merge anyway`);
     }
+    if (mode === 'merge' && owner) await this.manager.rattle?.mayMerge(owner);
     if (mode === 'keep' || mode === 'merge') {
       if (mode === 'merge') await this.merge(owner);
       Object.assign(team, { stage: 'done', outcome: mode === 'merge' ? 'merged' : 'kept', finishedAt: now() });
