@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.148.0 (2026-12-22)
+
+### Memo first, then a prototype to decide on (off by default)
+
+For a new idea: agree on what it is before anything is built, then see the smallest version that proves it. Tick **Memo first** in New agents, or run `agentmgr add "…" --prototype 4h` (`--memo` for the memo alone). With it off, nothing changes.
+
+- **The memo.** The agent writes one page (what it is and why, who it is for, what it is not, what done looks like, the smallest proof) and builds nothing until you agree. Change any part, send it back or skip it, in the inbox or with `agentmgr memo`.
+- **Checked against it.** What done looks like and what it is not become the points the review checks, so something the memo ruled out shows as **Not met**.
+- **The prototype.** Only the smallest proof, by your time limit, with a demo page and a report of what works, what was cut and what was learned.
+- **You decide:** **Continue**, **Change** (another round, with your note) or **Stop**, on the agent's page or with `agentmgr prototype`. Until you continue, Agent Manager opens no pull request for it and merges none.
+
+The agent follows the waiting and the time limit as instructions; they are not locks. Tried with real agents from the memo to the decision; running out of time, stopping, and plan review together with a prototype have not been tried with a real agent yet.
+
+### Security
+
+- `es-toolkit`, which the diagram library brings in, is updated to 1.54.0 for a high-severity flaw in its `template` function. We found no use of that function here.
+
 ## 1.147.0 (2026-12-22)
 
 ### Rattle: code with machine-checked proofs (experimental, off by default)
