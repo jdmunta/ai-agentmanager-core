@@ -14673,3 +14673,168 @@ test('l2 on intent files: off by default, its run read as a decision, run once p
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Rattle: off by default, contracts read and compared, the ways around a proof found, and Bazel run so a project cannot undo the check', async () => {
+  const r = await import('../src/rattle.js');
+  const { RT, BUILD } = await import('./fake-rattle.js');
+  assert.deepEqual(r.rattleSettings({}, '/h'), { on: false, where: 'docker', home: '/h/rattle/src', bazel: 'bazel', timeoutMin: 60 });
+  assert.equal(r.rattleSettings({ rattle: { on: 'yes' } }, '/h').on, false);
+  assert.throws(() => r.changeRattle({}, { on: 1 }), /on: true or false/);
+  assert.throws(() => r.changeRattle({}, { where: 'moon' }), /docker or here/);
+  assert.throws(() => r.changeRattle({}, { home: 'rel/path' }), /full path/);
+  assert.throws(() => r.changeRattle({}, { timeoutMin: 0 }), /1 to 600/);
+  assert.equal(r.rattleSettings({ rattle: r.changeRattle({ rattle: { home: '/x' } }, { home: '' }) }, '/h').home, '/h/rattle/src', 'back to the default');
+
+  // Contracts: marks, clauses with names and nested braces, ghosts, traits; not bodies, comments, strings or tests.
+  const src = `#![never_panics]
+ghost { from std.List use map };
+pub struct Even { n: u8, ghost even: { n % 2 ≡ 0 }, }
+impl Even {
+    /* fn hidden() {} */
+    #[total]
+    #[inline]
+    pub fn get(&self, xs: [u8; 4]) -> u8
+        requires small { (record { now = 1 }) ≡ x }
+        ensures* { result ≡ self.now }
+    { let s = "fn no() {"; if a { b } else { c } }
+}
+trait Score { fn score(&self) -> u8 ensures { result ≡ 1 }; }
+pub fn plain<'a>(x: &'a str) -> char { '{' }
+#[test]
+fn checks() { assert!(true) }
+fn last() {}
+`;
+  const c = r.readContracts(src, 'src/lib.rt');
+  assert.deepEqual(c.crate, ['never_panics']);
+  assert.deepEqual(c.items.map((i) => [i.within, i.name, i.line, i.marks, i.clauses.map((x) => `${x.kind} ${x.name}`)]), [
+    ['struct Even', 'even', 3, [], ['ghost even']],
+    ['impl Even', 'get', 8, ['total'], ['requires small', 'ensures* null']],
+    ['trait Score', 'score', 13, [], ['ensures null']],
+    [null, 'plain', 14, [], []],
+    [null, 'last', 17, [], []],
+  ]);
+  assert.equal(r.contractText(c.items[1]), '#[total]\npub fn get(&self, xs: [u8; 4]) -> u8\n    requires small { (record { now = 1 }) ≡ x }\n    ensures* { result ≡ self.now }');
+
+  // Compared: a weaker one first, with why; a moved or reformatted one is the same.
+  const at = (t) => ({ 'src/lib.rt': t });
+  assert.deepEqual(r.compareContracts(at(RT), at(`\n\n${RT.replace('{ a + b < 256 }', '{ a + b\n   < 256 }')}`)).rows.map((x) => x.state), ['same']);
+  const weak = r.compareContracts(at(RT), at(RT.replace('#[total]\n', '').replace('result ≡ a + b', 'result ≡ result').replace('a + b < 256', 'a + b < 9') + 'pub fn other() {}\n'));
+  assert.deepEqual(weak.rows.map((x) => [x.name, x.state, x.less]), [['add', 'changed', ['a promise was changed or removed', 'asks more of its callers', 'no longer #[total]']], ['other', 'new', undefined]]);
+  assert.deepEqual(r.compareContracts(at(RT), {}).rows.map((x) => [x.name, x.state, x.less]), [['add', 'removed', ['removed, with what it promised']]]);
+  assert.deepEqual(r.compareContracts(at(`#![total]\n${RT}`), at(RT)).lost, ['src/lib.rt no longer has #![total] for the whole crate']);
+
+  // The ways around a proof.
+  const project = { 'BUILD.bazel': BUILD, 'src/lib.rt': RT, 'MODULE.bazel': '' };
+  assert.deepEqual(r.findShortcuts(project), []);
+  assert.deepEqual(r.findShortcuts({ ...project, 'BUILD.bazel': BUILD.replace('deps', 'proved = True, axioms = [], unproved = [ ], deps') + '# proved = False\n' }), [], 'the defaults, and a comment');
+  const ways = (build) => r.findShortcuts({ ...project, 'BUILD.bazel': `rattle_library(name = "sums",\n${build})` }).map((x) => [x.line, x.what.split(',')[0].split(' ').slice(0, 4).join(' ')]);
+  for (const [b, what] of [['proved = False', 'proofs are skipped for'], ['proved=SETTING', 'proofs are skipped for'], ['unproved = ["m"]', 'these modules are left'], ['axioms = [\n"Prim.Axiom.lem"]', 'these facts are assumed'], ['cc_deps = []', 'calls C or Rust'], ['tags = ["manual"]', 'tagged manual'], ['proves_on_build = False', 'its proofs are left'], ['**{"proved": False}', 'a proof setting is']]) assert.deepEqual(ways(b), [[2, what]], b);
+  assert.deepEqual(r.findShortcuts({ ...project, '.bazelrc': '# checked=take\nbuild --define checked=take\nimport %workspace%/x\n', '.bazelignore': 'src\n', 'extra/src/a.rt': 'fn a() {}', 'none/BUILD.bazel': 'x = 1', 'none/a.rt': '' }).map((x) => `${x.file}:${x.line} ${x.what}`), [
+    '.bazelignore:1 hides folders from the build',
+    '.bazelrc:2 changes what the build checks',
+    '.bazelrc:3 reads build settings from another file',
+    'none/a.rt:1 no rattle_library or rattle_binary builds this file',
+  ]);
+
+  // Bazel: ours last (a .bazelrc cannot undo it), before a program's own arguments; the project read-only in Docker.
+  const own = ['--define=checked=off', '--lockfile_mode=off', '--symlink_prefix=/', '--color=no', '--curses=no'];
+  const here = r.bazelRun({ where: 'here', home: '/r', bazel: 'bz', cacheDir: '/c' }, { dir: '/p', sub: 'm', command: 'run', args: ['//:a.dev', '--', '--only', 'x'], cache: 'k' });
+  assert.deepEqual([here.cmd, here.args, here.opts.cwd], ['bz', ['--output_base=/c/k', '--max_idle_secs=60', 'run', '//:a.dev', '--override_module=rattle=/r/rattle', ...own, '--', '--only', 'x'], '/p/m']);
+  const dk = r.bazelRun({ where: 'docker', home: '/r' }, { dir: '/p', command: 'build', args: ['//...'], cache: 'k', name: 'n' });
+  assert.equal(dk.cmd, 'docker');
+  assert.match(dk.args.join(' '), /^run --rm --init --platform linux\/amd64 --name n -v agentmgr-rattle:\/rattle:ro -v agentmgr-rattle-cache:\/cache --mount type=bind,source=\/p,target=\/project,readonly -w \/project agentmgr-rattle bazel .*--output_base=\/cache\/k build \/\/\.\.\. --override_module=rattle=\/rattle\/src\/rattle --define=checked=off/);
+  assert.throws(() => r.bazelRun({ where: 'here', home: '/r' }, { dir: '/p', command: 'clean' }), /build, run, test only/);
+
+  // Docker that cannot build it is said before hours are spent.
+  const info = (out) => ({ exec: async () => ({ error: null, stdout: out, stderr: '' }) });
+  assert.deepEqual((await r.dockerFits(info(`${40 * 1024 ** 3} x86_64 8\n`))).problems, []);
+  await assert.rejects(r.dockerFits(info(`${8 * 1024 ** 3} aarch64 8\n`)), /this Docker is aarch64, and Rattle needs an Intel or AMD computer; Docker has 8 GB of memory.*--force/);
+  assert.equal((await r.dockerFits({ ...info(`${8 * 1024 ** 3} aarch64 8\n`), force: true })).problems.length, 2);
+});
+
+test('Rattle: the commit is what is checked, not the folder; a failure or a way around a proof holds it, and taking it as it is holds for that commit only', async () => {
+  const { Rattle } = await import('../src/rattle.js');
+  const { fakeRattle, rattleProject, RT, BUILD } = await import('./fake-rattle.js');
+  const { execFileSync } = await import('node:child_process');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rattle-unit-')));
+  const dir = rattleProject(path.join(tmp, 'p'));
+  const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir }).toString().trim();
+  const commit = (m) => (g('add', '-A'), g('commit', '-q', '-m', m), g('rev-parse', 'HEAD'));
+  g('init', '-q');
+  // A .gitattributes that hides files from an export must not hide them here.
+  fs.writeFileSync(path.join(dir, '.gitattributes'), 'src/lib.rt export-ignore\n');
+  const first = commit('one');
+  const config = { rattle: { on: true, where: 'here', home: fakeRattle(path.join(tmp, 'rattle')), bazel: path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-bazel.js') } };
+  const agents = { a: { id: 'a', name: 'sums', workdir: dir, baseRef: `main @ ${first.slice(0, 9)}`, prs: {} } };
+  const told = [];
+  const log = path.join(tmp, 'bazel.log');
+  const runs = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const prev = process.env.FAKE_BAZEL_LOG;
+  process.env.FAKE_BAZEL_LOG = log;
+  try {
+    const r = new Rattle({ config, home: path.join(tmp, 'home'), get: (id) => agents[id], patch: (id, x) => Object.assign(agents[id], x), tell: (id, t) => told.push(t) });
+    // Uncommitted changes are not part of it.
+    fs.writeFileSync(path.join(dir, 'src/lib.rt'), `${RT}// BROKEN_PROOF\n`);
+    const ok = await r.check('a');
+    assert.deepEqual([ok.ok, ok.head, ok.shortcuts, agents.a.rattle.running], [true, first, [], null]);
+    assert.equal(ok.build.output, 'INFO: Build completed successfully, 4 total actions');
+    const ran = runs()[0];
+    assert.equal(ran.version, '9.3.1');
+    assert.ok(ran.files.includes('src/lib.rt') && !ran.cwd.startsWith(dir), 'a copy, with every file');
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'home', 'rattle', 'check')), [], 'and gone after');
+    assert.equal(g('status', '--porcelain'), 'M src/lib.rt', "the agent's index is untouched");
+    await r.mayMerge(agents.a, first);
+
+    // Broken: not merged; the agent hears of it once, from its pull request.
+    const second = commit('two');
+    assert.match(r.gate(agents.a, second).why, /have not been checked yet/);
+    agents.a.prs = { u: { state: 'OPEN', head: second } };
+    await r.onPrs(agents.a);
+    await r.onPrs(agents.a);
+    assert.equal(told.length, 1);
+    assert.match(told[0], /did not pass[\s\S]*open goal `add-returns`[\s\S]*Do not weaken a contract/);
+    await assert.rejects(r.mayMerge(agents.a, second), (e) => e.status === 409 && /Its proof check failed/.test(e.message));
+
+    // It builds, with a way around the proof: held, until you take it, and only that commit.
+    fs.writeFileSync(path.join(dir, 'src/lib.rt'), RT);
+    fs.writeFileSync(path.join(dir, 'BUILD.bazel'), BUILD.replace('deps', 'proved = False, deps'));
+    const third = commit('three');
+    const s = await r.check('a');
+    assert.deepEqual([s.ok, s.build.ok, s.shortcuts.map((x) => `${x.file}:${x.line}`)], [false, true, ['BUILD.bazel:3']]);
+    assert.match(r.gate(agents.a, third).why, /1 part is not fully proved/);
+    r.accept('a', { note: 'a spike' });
+    await r.mayMerge(agents.a, third);
+    fs.writeFileSync(path.join(dir, 'src/lib.rt'), RT.replace('result ≡ a + b', '⊤').replace('#[total]', '// SLOW_PROOF'));
+    const fourth = commit('four');
+    // A merge starts the check when none ran, and says so.
+    await assert.rejects(r.mayMerge(agents.a, fourth), /being checked now/);
+    await assert.rejects(r.mayMerge(agents.a, fourth), /being checked now/);
+    const same = await r.check('a');
+    assert.equal(same.head, fourth, 'the one that was going');
+    assert.equal(runs().filter((x) => x.args.includes('build')).length, 4, 'not run twice');
+    const report = await r.report('a');
+    assert.deepEqual([report.gate.ok, report.accepted.head === third, report.contracts.rows[0].less], [false, true, ['a promise was changed or removed', 'no longer #[total]']]);
+
+    // Off: nothing is held, and nothing is a Rattle project.
+    config.rattle.on = false;
+    assert.equal(r.uses(agents.a), false);
+    await r.mayMerge(agents.a, fourth);
+    await assert.rejects(r.check('a'), /Rattle is off/);
+    // One that cannot run says why, and is not taken for a failed proof.
+    config.rattle.on = true;
+    const bazel = config.rattle.bazel;
+    config.rattle.bazel = path.join(tmp, 'no-bazel');
+    await assert.rejects(r.check('a'), /no-bazel was not found/);
+    assert.deepEqual([agents.a.rattle.error.message.endsWith('was not found'), agents.a.rattle.running, agents.a.rattle.result.head], [true, null, fourth]);
+    config.rattle.bazel = bazel;
+    // Nothing to build in a commit without a module.
+    fs.rmSync(path.join(dir, 'MODULE.bazel'));
+    fs.writeFileSync(path.join(dir, 'BUILD.bazel'), BUILD);
+    commit('five');
+    assert.match((await r.check('a')).build.output, /no MODULE\.bazel/);
+  } finally {
+    if (prev === undefined) delete process.env.FAKE_BAZEL_LOG;
+    else process.env.FAKE_BAZEL_LOG = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

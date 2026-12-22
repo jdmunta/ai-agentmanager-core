@@ -365,7 +365,7 @@
           </label>
           <label>
             Language <span class="hint">a project with code keeps its own</span>
-            <select name="language"><option value="">Rust for a new project</option><option value="rust">Rust</option><option value="go">Go</option><option value="typescript">TypeScript</option></select>
+            <select name="language"><option value="">Rust for a new project</option><option value="rust">Rust</option><option value="go">Go</option><option value="typescript">TypeScript</option><option value="rattle" data-rattle hidden disabled>Rattle (experimental)</option></select>
           </label>
         </div>
         <label>
@@ -1444,6 +1444,11 @@
           <p class="hint">Shows <b>Update to …</b> in the top bar; one click installs it and restarts, and running agents resume.</p>
           <label class="check"><input type="checkbox" name="updateAuto" /> Update by itself when every agent is waiting or stopped</label>
           <p class="hint">A new release is installed as soon as it is found, while agents go on working; the restart onto it waits until none is working, and the agents resume.</p>
+        </fieldset>
+        <fieldset id="settings-rattle" hidden>
+          <legend>Rattle (experimental)</legend>
+          <label class="check"><input type="checkbox" name="rattleOn" /> Offer Rattle, Anthropic's language with machine-checked proofs, for new projects</label>
+          <p class="hint">Work in it merges only when its proofs pass, or when you take it as it is. A research preview: not for production, and only for x86-64 Linux programs. <span id="settings-rattle-state"></span></p>
         </fieldset>
         <fieldset id="settings-adapt" hidden>
           <legend>Adapt</legend>

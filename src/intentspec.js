@@ -16,7 +16,8 @@ import YAML from 'yaml';
 import { L2_REPORT, l2Line } from './l2design.js';
 
 export const EVIDENCE_FILE = 'EVIDENCE.md';
-export const LANGUAGES = { rust: 'Rust', go: 'Go', typescript: 'TypeScript' };
+// Rattle only while it is turned on (rattle.js); the manager refuses it otherwise.
+export const LANGUAGES = { rust: 'Rust', go: 'Go', typescript: 'TypeScript', rattle: 'Rattle' };
 export const DEFAULT_LANGUAGE = 'rust';
 
 const METRICS = ['availability', 'latency_p99_ms', 'latency_p50_ms', 'throughput_rps', 'error_rate', 'recovery_time_s'];
@@ -291,7 +292,7 @@ export function intentFileAmong(files) {
 export function cleanLanguage(v) {
   if (v == null || v === '') return null;
   const k = String(v).toLowerCase().replace(/^ts$/, 'typescript').replace(/^golang$/, 'go');
-  if (!LANGUAGES[k]) throw err(400, `language must be one of ${Object.keys(LANGUAGES).join(', ')}`);
+  if (!Object.hasOwn(LANGUAGES, k)) throw err(400, `language must be one of ${Object.keys(LANGUAGES).filter((l) => l !== 'rattle').join(', ')} (or rattle, when it is on: agentmgr rattle on)`);
   return k;
 }
 

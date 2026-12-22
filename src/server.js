@@ -11,6 +11,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { ensureHome, expandHome, HOST, loadConfig, paths, PORT, saveConfig } from './config.js';
 import { changeL2 } from './l2design.js';
+import { changeRattle } from './rattle.js';
 import { AgentManager, MACHINE, NO_REPO, projectOf, repoCacheDir, shellNumber } from './manager.js';
 import { Backlog } from './backlog.js';
 import { Races } from './races.js';
@@ -3059,6 +3060,32 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     config.intentDesign = changeL2(config, req.body ?? {});
     saveConfig({ intentDesign: config.intentDesign });
     return manager.l2.settings();
+  }));
+  // Rattle (rattle.js): off unless you turn it on. Whether it is on, checking a commit's proofs and
+  // taking one as it is are the person's: the check builds what an agent wrote.
+  api.get('/rattle', wrap(() => manager.rattle.view()));
+  api.put('/rattle', wrap((req) => {
+    personOnly(req, 'Changing Rattle settings');
+    config.rattle = changeRattle(config, req.body ?? {});
+    saveConfig({ rattle: config.rattle });
+    manager.rattle.built = false;
+    return manager.rattle.view();
+  }));
+  api.get('/agents/:id/rattle', wrap((req) => manager.rattle.report(manager.mustGet(req.params.id).id)));
+  api.post('/agents/:id/rattle/check', wrap(async (req) => {
+    personOnly(req, 'The proof check');
+    const { id } = manager.mustGet(req.params.id);
+    if (req.body?.wait === true) return manager.rattle.check(id);
+    // It can take minutes: what stops it from starting is answered, the rest shows on the page.
+    const can = await manager.rattle.ready();
+    if (manager.rattle.on && !can.ok) throw fail(409, can.why);
+    const early = await Promise.race([manager.rattle.check(id).then((r) => ({ r }), (e) => ({ e })), new Promise((r) => setTimeout(r, 400, null))]);
+    if (early?.e) throw early.e;
+    return early?.r ?? { started: true };
+  }));
+  api.post('/agents/:id/rattle/accept', wrap((req) => {
+    personOnly(req, 'Taking work that is not proved');
+    return manager.rattle.accept(manager.mustGet(req.params.id).id, req.body ?? {});
   }));
   api.get('/agents/:id/intent', wrap((req) => manager.intentOf(req.params.id)));
   api.post('/agents/:id/intent/accept', wrap((req) => {

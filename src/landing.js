@@ -406,6 +406,8 @@ export class Landing {
       if (!person && !s.unattended) throw err(409, `Not merged by itself: its intent file (${s.file}) says only a person merges it`);
       if (!s.gate.ok) throw err(409, `Required intent ids not shown yet: ${s.gate.missing.join(', ')}. Accept them as they are on the agent's page to merge anyway`);
     }
+    // In Rattle: only a commit whose proofs passed, or that the person took as it is (rattle.js).
+    await this.manager.rattle?.mayMerge(agent, pr.head);
     // A part of a stack merges only after the part below it (stack.js), whoever asks.
     const may = this.manager.stacks?.mayMerge(agent, pr.url);
     if (may && !may.ok) throw err(409, may.why);
@@ -414,6 +416,8 @@ export class Landing {
     if (!MERGE_METHODS.includes(method)) throw err(400, `method must be one of ${MERGE_METHODS.join(', ')}`);
     this.manager.plugins.check('agent.merge', { agent: this.manager.auditView(agent), url: pr.url, method, auto: Boolean(auto) });
     const args = ['pr', 'merge', pr.url, `--${method}`];
+    // The commit that was proved, and not one pushed since.
+    if (pr.head && this.manager.rattle?.uses(agent)) args.push('--match-head-commit', pr.head);
     if (auto) args.push('--auto');
     if (s.deleteBranch && !auto) args.push('--delete-branch');
     try {

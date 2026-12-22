@@ -1718,6 +1718,21 @@ On the command line: `agentmgr team start "…" -d . --specialists security,data
 
 A project with no code yet is written in **Rust**, unless you say otherwise: name a language in the request, or pick **Go** or **TypeScript** under **Language** in **+ New agents** (`--language` for `agentmgr add`, `agentmgr team start` and `agentmgr backlog add`). A part that can only run in another language, such as a web page's own scripts or a phone app, is written in that one. A project that already has code keeps its language.
 
+## Rattle: code with machine-checked proofs (experimental, off by default)
+
+[Rattle](https://github.com/anthropics/rattle) is Anthropic's Rust-like language for code written by AI. The agent writes the code, a contract that says what it must do, and a proof that it does; the build fails unless the proof holds. You read the contracts, not every line. It is a research preview: Anthropic does not maintain it and says not to use it in production, and it makes programs for x86-64 Linux only.
+
+Turn it on in Settings or with `agentmgr rattle on`. Then:
+
+- **A language to pick.** *Rattle (experimental)* is offered in New agents (`--language rattle` on the command line). Rust stays the default for new projects.
+- **Anthropic's own two skills.** An agent working in Rattle is pointed at them, and builds with `agentmgr rattle bazel build //...` (also `run` and `test`).
+- **A proof check before it merges.** Agent Manager builds a copy of the agent's latest commit with all proofs on, when its pull request opens or when you press **Check proofs**. It also looks for ways around a proof: skipped proofs, assumed facts, foreign code, files no rule builds, build settings that change what is checked. A failure is sent back to the agent. Agent Manager does not merge the commit until it passes, or until you take it as it is; the next commit is checked again. (A merge you make on GitHub itself is not held.)
+- **The contracts to read.** **Proofs** on the agent's page lists them against where the branch started: first those that promise less or ask more of their callers, then other changes and new ones, and the public functions with no contract. A proof shows that the code does what its contract says, not that the contract says what you want.
+
+**The compiler** has no download: it is built once, in Docker, with `agentmgr rattle setup`. Anthropic says 4 to 6 hours on 12 cores. It needs an Intel or AMD computer and 32 GB of memory for Docker (Anthropic names about 10 GB of disk to use it; allow more to build it); an Intel Mac works, an Apple chip does not. `agentmgr rattle` shows how the build is going. On x86-64 Linux with Rattle built already, use `agentmgr rattle on --here --home /path/to/rattle` (this runs the build outside a container, so only for agents you trust).
+
+`agentmgr rattle check <agent>` runs the check, `show` prints the result and the contracts, `accept <agent> [note]` takes a commit as it is, and `on --timeout <minutes>` changes how long a check may take (60).
+
 ## Intent files (Software Design Plane L2)
 
 Attach an intent file to a request in **+ New agents**, a team or a race, and the work is judged on its ids. The file follows the Intent IR of [Software Design Plane L2](https://github.com/jdmunta/software-design-plane-l2): capabilities, objectives (SLOs), invariants, cost and policies, stated as outcomes, with the technology left open.

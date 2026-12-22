@@ -9435,3 +9435,54 @@ test('bugs dashboard: Jira\'s open bugs counted with the agent on each, a bug ha
     jira.close();
   }
 });
+
+test('Rattle (off by default): refused while off; on, the agent is told how to work in it, and only a proved commit merges', async () => {
+  const { fakeRattle, rattleProject, RT } = await import('./fake-rattle.js');
+  const put = (p, body, headers = {}) => fetch(`${base}/api${p}`, { method: p.endsWith('rattle') && !p.includes('agents') ? 'PUT' : 'POST', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', ...headers }, body: JSON.stringify(body) }).then(async (r) => [r.status, await r.json()]);
+  const dir = path.join(home, 'rattle-new');
+  fs.mkdirSync(dir, { recursive: true });
+  assert.equal((await call('GET', '/rattle')).body.on, false);
+  const off = await call('POST', '/agents', { intents: ['Sum'], dir, language: 'rattle' });
+  assert.deepEqual([off.status, /agentmgr rattle on/.test(off.body.error)], [400, true]);
+  assert.equal((await put('/rattle', { on: true }, { 'x-agentmgr-agent': 'x' }))[0], 403, 'not by an agent');
+  const src = fs.realpathSync(fakeRattle(path.join(home, 'rattle-src')));
+  try {
+    const [, v] = await put('/rattle', { on: true, where: 'here', home: src, bazel: path.join(here, 'fake-bazel.js') });
+    assert.deepEqual([v.on, v.ready], [true, { ok: true }]);
+    const [a] = (await call('POST', '/agents', { intents: ['Add two numbers'], dir, language: 'rattle' })).body;
+    await runningAgent(a.id);
+    const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 20000, 'its launch');
+    const sys = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
+    assert.match(sys, /write it in Rattle \(asked for\)[\s\S]*is not Rust, and its proofs are in AnTT[\s\S]*rattle bazel build \/\/\.\.\./);
+    assert.ok(sys.includes(path.join(src, 'skills', 'rattle', 'SKILL.md')));
+    assert.ok(launch.args.join(' ').includes(`Read(/${src}/**)`), 'it may read them');
+
+    rattleProject(dir);
+    const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: dir }).toString().trim();
+    g('init', '-q');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'one');
+    const url = 'https://github.com/o/r/pull/77';
+    const pr = () => manager.patch(a.id, { prs: { [url]: { url, number: 77, state: 'OPEN', head: g('rev-parse', 'HEAD') } } });
+    assert.equal((await put(`/agents/${a.id}/rattle/check`, {}, { 'x-agentmgr-agent': a.id }))[0], 403);
+    const [st, r] = await put(`/agents/${a.id}/rattle/check`, { wait: true });
+    assert.deepEqual([st, r.ok], [200, true]);
+    pr();
+    assert.notEqual((await put(`/agents/${a.id}/land/merge`, {}))[0], 409, 'past the proofs, to gh');
+
+    fs.writeFileSync(path.join(dir, 'src/lib.rt'), RT.replace('a + b\n}', 'a // BROKEN_PROOF\n}'));
+    g('commit', '-qam', 'two');
+    pr();
+    assert.equal((await put(`/agents/${a.id}/rattle/check`, { wait: true }))[1].ok, false);
+    const [held, why] = await put(`/agents/${a.id}/land/merge`, {});
+    assert.deepEqual([held, /Its proof check failed/.test(why.error)], [409, true]);
+    const seen = (await call('GET', `/agents/${a.id}/rattle`)).body;
+    assert.deepEqual([seen.gate.ok, seen.contracts.rows.map((x) => x.name)], [false, ['add']]);
+    assert.equal((await put(`/agents/${a.id}/rattle/accept`, {}, { 'x-agentmgr-agent': a.id }))[0], 403);
+    assert.equal((await put(`/agents/${a.id}/rattle/accept`, { note: 'spike' }))[0], 200);
+    assert.notEqual((await put(`/agents/${a.id}/land/merge`, {}))[0], 409);
+    await call('DELETE', `/agents/${a.id}`);
+  } finally {
+    await put('/rattle', { on: false, where: 'docker', home: null, bazel: null });
+  }
+});

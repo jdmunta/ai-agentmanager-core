@@ -136,6 +136,49 @@ test('Intent files with your l2: turned on beside the file, its decision shown, 
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('Rattle: not offered until it is on in Settings; then a language, and a Proofs row with the check and the contracts to read', { skip }, async () => {
+  const { fakeRattle, rattleProject, RT, BUILD } = await import('./fake-rattle.js');
+  const option = `document.querySelector('#new-form [data-rattle]')`;
+  assert.deepEqual(await js(`[${option}.hidden, ${option}.disabled]`), [true, true], 'off by default');
+  const dir = path.join(home, 'rattle-ui');
+  let id;
+  try {
+    await api('PUT', '/rattle', { where: 'here', home: fakeRattle(path.join(home, 'rattle-src')), bazel: path.join(here, 'fake-bazel.js') });
+    await js(`document.querySelector('#settings-btn').click()`);
+    await until(`!document.querySelector('#settings-rattle').hidden`, 'the setting');
+    await js(`{ const f = document.querySelector('#settings-form'); f.rattleOn.checked = true; f.requestSubmit(); }`);
+    await until(`!${option}.disabled`, 'offered');
+    rattleProject(dir, { 'BUILD.bazel': BUILD.replace('deps', 'axioms = ["Prim.Axiom.lem"], deps') });
+    const { execFileSync } = await import('node:child_process');
+    const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir });
+    g('init', '-q');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'one');
+    [{ id }] = await api('POST', '/agents', { intents: ['Add numbers in Rattle'], dir, language: 'rattle' });
+    await js(`document.querySelector('[data-tab="agents"]').click()`);
+    await until(`document.querySelector('#agent-list li[data-id="${id}"]')`, 'it in the list');
+    await js(`document.querySelector('#agent-list li[data-id="${id}"]').click()`);
+    await until(`document.querySelector('[data-rattle-box]')`, 'the row');
+    assert.match(await js(`document.querySelector('[data-rattle-box] summary').textContent`), /Proofs\s+Not checked yet/);
+    await js(`document.querySelector('[data-rattle-box] summary').click()`);
+    await until(`document.querySelector('[data-act="rattle-check"]')`, 'what it holds');
+    assert.match(await js(`document.querySelector('.rattle-contract').textContent`), /#\[total\][\s\S]*ensures \{ result ≡ a \+ b \}/);
+    await js(`document.querySelector('[data-act="rattle-check"]').click()`);
+    await until(`/Not fully proved/.test(document.querySelector('[data-rattle-box] summary').textContent) && document.querySelector('[data-act="rattle-accept"]')`, 'the result', 20_000);
+    assert.match(await js(`document.querySelector('[data-rattle-box]').textContent`), /these facts are assumed, not proved\s+BUILD\.bazel:3/);
+    await width(390);
+    assert.ok(await js(`document.documentElement.scrollWidth <= innerWidth + 1`), 'fits a phone');
+    await width(1600);
+    await js(`document.querySelector('[data-act="rattle-accept"]').click()`);
+    await until(`/Taken by you/.test(document.querySelector('[data-rattle-box] summary').textContent) && /It may merge/.test(document.querySelector('[data-rattle-box]').textContent)`, 'taken');
+  } finally {
+    if (id) await api('DELETE', `/agents/${id}`);
+    await api('PUT', '/rattle', { on: false, where: 'docker', home: null, bazel: null });
+    await width(1600);
+  }
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test('Model boxes: the Claude models with their prices to pick from, for Claude Code only; any name can still be typed', { skip }, async () => {
   await js(`document.querySelector('#new-btn').click()`);
   const form = `document.querySelector('#new-form')`;
