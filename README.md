@@ -1723,6 +1723,12 @@ Attach an intent file to a request in **+ New agents**, a team or a race, and th
 - **Evidence for each id.** The agent keeps `EVIDENCE.md`: for each id, whether it was shown, how (a test, a measurement, a static check, or only an estimate) and what was found. An id counts as **shown** only with a run in its [Proof](#proof-what-it-ran-and-what-it-did-not-do) that exited 0, which you can run again. An estimate is listed as one.
 - **The merge waits.** Capabilities and hard objectives, invariants and cost are required. The pull request does not merge, by you or by anything automatic, until every required id is shown. To merge anyway, accept the rest as it is on the agent's page, with a note for the record. If the file says `auto_promote: false`, only you can merge it.
 
+**Run l2 on it first** (off unless you turn it on). With [l2](https://github.com/jdmunta/software-design-plane-l2) installed, tick **Run l2 on it first** beside the attached file, or run `agentmgr intent l2 on --command ~/path/to/.venv/bin/l2` (without `--command` it uses `l2` on the PATH).
+- **Before you start**, `l2 run` searches architectures for the file. New agents shows its decision: the design it picked, the others it kept and what each is best at, and the ones it rejected for breaking a hard constraint.
+- **If l2 can't run on the file**, it shows l2's reason, and the agent, team or race is not started. That covers a file l2 rejects, a program that isn't found, and a run that takes longer than two minutes.
+- **The agent that builds** is told to start from the picked design and to say why wherever it departs from it. l2's full record is `L2-DESIGN.md` next to its brief. The ids it is judged on and the language don't change, and l2's numbers are simulated, so they don't count as evidence.
+- **l2 runs once per file.** Checking the file and then starting from it use the same run. Agents started without New agents, such as from the backlog, run l2 just before they start. If it fails there, the agent starts without a design and its page says why.
+
 To try it, start from [docs/examples/intent-minimal.yaml](docs/examples/intent-minimal.yaml), a temperature converter with four ids. Each can be shown on a laptop, so the work can reach the merge without you accepting anything. It is also in the installed package, under `docs/examples`.
 
 On the command line:
@@ -1730,6 +1736,7 @@ On the command line:
 - `agentmgr intent check intent.yaml` checks a file without starting anything.
 - `agentmgr intent show <agent>` shows where each id stands.
 - `agentmgr intent accept <agent> "note"` accepts the ids that aren't shown yet.
+- `agentmgr intent l2 on|off [--command <path>]` turns running l2 first on or off; with neither, it shows the setting.
 
 ## Races
 

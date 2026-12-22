@@ -1365,6 +1365,18 @@ export async function main(argv) {
       }
     });
   intentCmd
+    .command('l2')
+    .description('Run your l2 on an intent file before an agent builds it (off unless turned on): New agents shows its decision, an agent is not started when l2 cannot run on the file, and the one building starts from the design it picked')
+    .argument('[state]', 'on or off; leave out to see the setting')
+    .option('--command <path>', 'the l2 program, e.g. ~/l2/.venv/bin/l2 (default: l2 on the PATH); "" for the default')
+    .action(async (state, opts) => {
+      await daemon();
+      if (state && !['on', 'off'].includes(state)) throw new Error('on or off');
+      const body = { ...(state ? { on: state === 'on' } : {}), ...(opts.command !== undefined ? { command: opts.command ? expandHome(opts.command) : null } : {}) };
+      const v = Object.keys(body).length ? await api('PUT', '/intent/l2', body) : await api('GET', '/intent/l2');
+      console.log(`l2 on intent files: ${v.on ? green('on') : 'off'} · ${v.command ?? 'l2 on the PATH'}`);
+    });
+  intentCmd
     .command('show')
     .description("Where an agent's intent ids stand: shown, estimated, violated or not shown, and whether it may merge")
     .argument('<agent>')

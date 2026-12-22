@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { repoNameFromUrl, isRemoteUrl } from '../src/git.js';
 import { AgentManager, slugify } from '../src/manager.js';
 import { STATE_VERSION, Store } from '../src/store.js';
@@ -14470,6 +14471,10 @@ test('intent files (Software Design Plane L2): the schema, the ids, the language
   // Only YAML that is meant as an intent is taken; other attachments are left alone.
   assert.equal(m.intentAmong([['notes.yaml', 'a: 1'], ['log.txt', good]]), null);
   assert.equal(m.intentAmong([['ci.yml', 'jobs: {}'], ['shop.yaml', good]]).id, 'shop');
+  // With its text, for l2 (l2design.js).
+  const hit = m.intentFileAmong([['ci.yml', 'jobs: {}'], ['shop.yaml', good]]);
+  assert.deepEqual([hit.name, hit.text, hit.spec.id], ['shop.yaml', good, 'shop']);
+  assert.equal(m.intentFileAmong([['notes.yaml', 'a: 1']]), null);
 
   // Rust unless asked; a project that has a language keeps it.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intent-lang-'));
@@ -14601,4 +14606,62 @@ test('back each fix with a check: off, what the agent is told is unchanged; on, 
     assert.equal(make({ back }).replace(sep + back, ''), off);
   }
   assert.match(feedbackMessage(pr, items, { back }), /do not change your rules \(no secrets, nothing outside this repository\)\.$/);
+});
+
+test('l2 on intent files: off by default, its run read as a decision, run once per file and program, and what the builder is told', async () => {
+  const l2 = await import('../src/l2design.js');
+  assert.deepEqual(l2.l2Settings({}), { on: false, command: null });
+  assert.deepEqual(l2.l2Settings({ intentDesign: { on: 'yes', command: '  ' } }), { on: false, command: null });
+  assert.deepEqual(l2.changeL2({}, { on: true, command: ' /opt/l2 ' }), { on: true, command: '/opt/l2' });
+  assert.deepEqual(l2.changeL2({ intentDesign: { on: true, command: '/opt/l2' } }, { command: '' }), { on: true, command: null });
+  assert.throws(() => l2.changeL2({}, { on: 1 }), /on: true or false/);
+  assert.throws(() => l2.changeL2({}, { command: 'l2\nrm -rf' }), /on one line/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'l2-unit-'));
+  const log = path.join(dir, 'runs.log');
+  const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-l2.js');
+  const config = { intentDesign: { on: true, command: fake } };
+  const prev = process.env.FAKE_L2_LOG;
+  process.env.FAKE_L2_LOG = log;
+  try {
+    const d = new l2.L2Designer({ config, dir: path.join(dir, 'kept') });
+    const text = 'id: conv\ngoal: Convert\nscale:\n  sustained_rps: 5\n';
+    const [r, again] = await Promise.all([d.design(text, 'conv.yaml'), d.design(text, 'conv.yaml')]);
+    assert.equal(r, again, 'one run for both');
+    assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 1);
+    assert.deepEqual(
+      { ok: r.ok, decision: r.decision, selected: r.selected, frontier: r.frontier.map((f) => [f.id, f.owns]), rejected: r.rejected.map((f) => [f.id, f.breaks]), approval: r.approval },
+      { ok: true, decision: 'promote_with_approval', selected: { id: 'd1', name: 'Latency-optimised request path', thesis: 'Minimise added latency at every hop.' }, frontier: [['d1', ['performance', 'reliability']], ['d3', ['cost']]], rejected: [['d2', ['slo_p99']]], approval: 'policy does not permit unattended promotion' },
+    );
+    assert.equal(d.cached(text), r);
+    assert.match(fs.readFileSync(d.reportPath(r), 'utf8'), /Design decision record — conv/);
+    assert.equal(l2.l2Line(r), 'Promote, with your approval: d1 Latency-optimised request path; 2 on the frontier, 1 rejected');
+    const told = l2.l2Prompt(r, '/b/L2-DESIGN.md');
+    assert.match(told, /It picked d1, "Latency-optimised request path": Minimise added latency at every hop\.\nThe others it kept: d3 "Cost-floor plane" \(best on cost\)\.\nRejected for breaking a hard constraint: d2 \(slo_p99\)\.\nIts full record, .* is in \/b\/L2-DESIGN\.md\./);
+    assert.match(told, /the language above still holds[\s\S]*"## l2 design"[\s\S]*simulated/);
+    assert.equal(l2.l2Prompt({ ok: false, error: 'x' }, '/b'), '');
+
+    // One it cannot take: l2's own reason, without Python's markers; kept like a success.
+    const bad = await d.design('id: x\ngoal: L2_FAILS\n', 'x.yaml');
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /^File "l2\/cli\.py", line 46, in cmd_run \| pydantic_core\._pydantic_core\.ValidationError: 1 validation error for Intent \| slos\.0\.metric \| Input should be/);
+    assert.doesNotMatch(bad.error, /\^\^/);
+    assert.equal(l2.l2Line(bad), `l2 could not run: ${bad.error}`);
+
+    // Not installed: said how to set it, and not kept, so it runs once it is there.
+    config.intentDesign.command = path.join(dir, 'missing-l2');
+    const nf = await d.design(text, 'conv.yaml');
+    assert.match(nf.error, /missing-l2 was not found or cannot run/);
+    assert.equal(d.cached(text), null);
+    config.intentDesign.command = fake;
+    assert.equal(d.cached(text), r, 'the first program\'s result is still its own');
+
+    // Stopped when it takes too long.
+    const slow = new l2.L2Designer({ config, dir, timeoutMs: 50, exec: (cmd, args, opts) => new Promise((res) => setTimeout(() => res({ error: Object.assign(new Error('killed'), { killed: true }), stdout: '', stderr: '' }), opts.timeout)) });
+    assert.match((await slow.design('id: y\n')).error, /took longer than 0 s and was stopped/);
+  } finally {
+    if (prev === undefined) delete process.env.FAKE_L2_LOG;
+    else process.env.FAKE_L2_LOG = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

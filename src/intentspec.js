@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
+import { L2_REPORT, l2Line } from './l2design.js';
 
 export const EVIDENCE_FILE = 'EVIDENCE.md';
 export const LANGUAGES = { rust: 'Rust', go: 'Go', typescript: 'TypeScript' };
@@ -268,6 +269,11 @@ export function readIntent(text, file = 'intent.yaml') {
  * pairs; → the spec, or null when none is. One that is meant as an intent but breaks the schema throws.
  */
 export function intentAmong(files) {
+  return intentFileAmong(files)?.spec ?? null;
+}
+
+/** intentAmong, with the file's text: { spec, text, name }, or null. */
+export function intentFileAmong(files) {
   for (const [name, text] of files) {
     if (!/\.ya?ml$/i.test(name)) continue;
     let doc;
@@ -276,7 +282,7 @@ export function intentAmong(files) {
     } catch {
       continue; // not YAML after all: an ordinary attachment
     }
-    if (looksLikeIntent(doc)) return readIntent(text, name);
+    if (looksLikeIntent(doc)) return { spec: readIntent(text, name), text: String(text), name };
   }
   return null;
 }
@@ -470,6 +476,8 @@ const MARK = { shown: '✅', estimated: '≈', unrecorded: '❔', violated: '❌
 export function intentMarkdown(v, name) {
   const out = [`# Intent: ${name}`, '', `${v.file} · ${v.goal}`, `Language: ${v.language?.language ?? '—'}${v.language ? ` (${v.language.why})` : ''}`, `${countsLine(v.counts)}${v.gate.ok ? '' : `. Not merged until shown or accepted: ${v.gate.missing.join(', ')}`}`, ''];
   if (!v.unattended) out.push('Only you merge it: the file says auto_promote: false.', '');
+  // What your l2 decided for it before it started (l2design.js).
+  if (v.l2) out.push(v.l2.pending ? 'l2: still to run' : `l2: ${l2Line(v.l2)}${v.l2.ok ? ` (its record: ${L2_REPORT} next to the brief)` : ''}`, '');
   for (const r of v.rows) out.push(`- ${MARK[r.state]} **${r.id}** (${r.kind}${r.required ? '' : ', soft'}) ${r.text}\n  ${STATE_LABEL[r.state]}${r.method !== 'none' ? ` · ${r.method}` : ''}${r.result ? `: ${r.result}` : ''}${r.command ? `\n  \`${r.command}\` (exit ${r.exit})` : ''}`);
   if (v.warnings.length) out.push('', ...v.warnings.map((w) => `Note: ${w}`));
   return [...out, ''].join('\n');

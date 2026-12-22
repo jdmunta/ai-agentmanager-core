@@ -3017,6 +3017,10 @@ body.held .toast { bottom: 76px; }
 .new-intent p { margin: 4px 0; }
 .new-intent ul { margin: 4px 0; padding-left: 18px; }
 .new-intent .intent-bad { color: var(--red, #c0392b); }
+.intent-l2 { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.intent-l2 label { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+.intent-l2 input[type=text] { font: inherit; font-size: 12px; padding: 1px 4px; }
+.intent-row .intent-l2 .intent-bad { color: var(--red, #c0392b); }
 .intent-row > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .intent-table { width: 100%; font-size: 12.5px; border-collapse: collapse; }
 .intent-table td, .intent-table th { padding: 4px 6px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--border); }

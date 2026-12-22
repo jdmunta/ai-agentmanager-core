@@ -189,7 +189,8 @@ import { Judge, clashPrompt, finishMessage, hash, reviewPrompt, screenPrompt, st
 import { findLocalUrls, findSignInLinks, parseCallback, parseUrl } from './preview.js';
 import { Plugins } from './plugins.js';
 import { specialistPrompt } from './specialists.js';
-import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentAmong, intentPrompt, languageFor, languagePrompt, parseEvidence, projectLanguage } from './intentspec.js';
+import { L2_REPORT, L2Designer, l2Prompt } from './l2design.js';
+import { cleanLanguage, countsOf, EVIDENCE_FILE, evidenceOf, gateOf, intentFileAmong, intentPrompt, languageFor, languagePrompt, parseEvidence, projectLanguage } from './intentspec.js';
 import { leadPrompt, subagents, teamDir, teamPrompt } from './teams.js';
 import { assistantDir, currentPrompt } from './assistant.js';
 import { learnCommand, memoryKey, memoryPrompt, memoryText } from './memory.js';
@@ -438,6 +439,9 @@ export class AgentManager extends EventEmitter {
     this.store = store;
     this.config = config;
     this.plugins = plugins; // policies before actions, listeners after (src/plugins.js)
+    // Your l2 on intent files before an agent builds them, when you turn it on (l2design.js).
+    this.l2 = new L2Designer({ config, dir: path.join(paths.home, 'l2') });
+    this.l2Sources = new Map(); // agent id -> { text, file }: an intent file l2 has still to run on
     this.runtimes = new Map(); // agent id -> { pty, chunks, size, clients, lastOutputAt, busy, stopping, exited }
     this.inputAt = new Map(); // agent id -> when you last typed into its session or a shell
     this.shells = new Map(); // agent id -> ancillary shell runtime in the agent's folder
@@ -872,7 +876,9 @@ export class AgentManager extends EventEmitter {
     intent = (intent ?? '').trim();
     const staged = stagedFiles(attachments);
     // An intent file among the attachments (intentspec.js), or the one a team or race read for all its agents.
-    const spec = NO_REPO.has(kind) || builds || reviewing || hunting ? null : intentSpec ?? this.intentIn(attachments);
+    const found = NO_REPO.has(kind) || builds || reviewing || hunting ? null : intentSpec ?? this.intentIn(attachments);
+    // Its text goes to l2, not into the agent's record (l2design.js).
+    const { source, ...spec } = found ?? {};
     language = cleanLanguage(language);
     // "local": a model served on this computer, in the harness chosen for those.
     if (engine === 'local') engine = localEngineId(this.config);
@@ -994,7 +1000,7 @@ export class AgentManager extends EventEmitter {
       // Merged only by a person: built from a suggestion that came from the web (adapt.js).
       ...(personMerges === true ? { personMerges: true } : {}),
       // Its intent file (intentspec.js): what it is judged on, id by id, and the language asked for (null: the default).
-      ...(spec ? { intentSpec: this.withEvidence({ ...spec, language, chosen: null, accepted: null }, '', []) } : {}),
+      ...(found ? { intentSpec: this.withEvidence({ ...spec, language, chosen: null, accepted: null, ...this.l2For(spec, source) }, '', []) } : {}),
     };
     // A project with a level of its own (autonomy.js, set from its track record): its new agents get it when none is named.
     const own = plainTask && !asked ? autonomySettings(this.config).projects[projectOf(agent).name] : null;
@@ -1028,6 +1034,8 @@ export class AgentManager extends EventEmitter {
     if (named.length) agent.benchModules = named.map((m) => m.path);
     if (attach && (attach.skills.length || Object.keys(attach.servers).length)) agent.attached = writeAttach(agent.id, attach);
     this.store.put(agent);
+    if (agent.intentSpec?.l2?.pending) this.l2Sources.set(agent.id, { text: source, file: spec.file });
+    if (agent.intentSpec?.l2?.ok) this.copyL2Report(agent.id);
     this.registerProject(agent);
     this.changed(agent);
     this.writeIntent(agent.id);
@@ -1890,6 +1898,11 @@ export class AgentManager extends EventEmitter {
     const done = (async () => {
       try {
         const ws = await (workspace ?? ((a, o) => this.prepareWorkspace(a, o)))(agent, { signal, progress });
+        // Your l2 on its intent file, when it has not run on it yet: first, so the agent starts from its design (l2design.js).
+        if (this.store.get(agent.id)?.intentSpec?.l2?.pending) {
+          progress({ phase: 'Running l2 on the intent file' });
+          await this.finishL2(agent.id);
+        }
         progress({ phase: 'Reading git info' });
         const info = await git.gitInfo(ws.workdir);
         if (!this.store.get(agent.id)) return;
@@ -2348,6 +2361,8 @@ export class AgentManager extends EventEmitter {
         this.store.patch(agent.id, { intentSpec: { ...agent.intentSpec, chosen } });
       }
       prompts.push(intentPrompt(agent.intentSpec, { file: path.join(dir, EVIDENCE_FILE), language: builder ? chosen : null, builder }));
+      // The design your l2 picked for it (l2design.js): where the one building it starts.
+      if (builder && agent.intentSpec.l2?.ok && fs.existsSync(path.join(dir, L2_REPORT))) prompts.push(l2Prompt(agent.intentSpec.l2, path.join(dir, L2_REPORT)));
     } else if (task && !agent.builds && !agent.reviewing && !agent.hunting) {
       // A new project's language: Rust unless another is asked for (intentspec.js). One with code keeps its own.
       const line = languagePrompt(agent.language, projectLanguage(agent.workdir));
@@ -3779,10 +3794,51 @@ export class AgentManager extends EventEmitter {
 
   // -------------------------------------------------------------- intent files (intentspec.js)
 
-  /** The intent file among staged attachments, checked (throws 400 with its problems), or null. */
+  /** The intent file among staged attachments, checked (throws 400 with its problems), or null. Its text is `source`. */
   intentIn(attachments) {
     const yaml = stagedFiles(attachments).filter((f) => /\.ya?ml$/i.test(f));
-    return yaml.length ? intentAmong(yaml.map((f) => [path.basename(f).replace(/^\d{4}-\d\d-\d\dT[\d-]+Z-[0-9a-f]{6}-/, ''), fs.readFileSync(f, 'utf8')])) : null;
+    const hit = yaml.length ? intentFileAmong(yaml.map((f) => [path.basename(f).replace(/^\d{4}-\d\d-\d\dT[\d-]+Z-[0-9a-f]{6}-/, ''), fs.readFileSync(f, 'utf8')])) : null;
+    return hit ? { ...hit.spec, source: hit.text } : null;
+  }
+
+  /**
+   * With your l2 on (l2design.js): run it on an intent file before an agent starts from it, so the
+   * agent starts from its design. One it cannot run on is refused, with l2's reason.
+   * → the spec with its result (or as it was, when l2 is off).
+   */
+  async designIntent(spec) {
+    if (!spec?.source || !this.l2.settings().on) return spec;
+    const r = await this.l2.design(spec.source, spec.file);
+    if (!r.ok) throw Object.assign(new Error(`l2 could not run on ${spec.file}: ${r.error}. Fix the file, or turn off "Run l2 first" (agentmgr intent l2 off).`), { status: 400, l2: r });
+    return { ...spec, l2: r };
+  }
+
+  /** At create: what l2 found for this file ({ l2 }), or that it is still to run ({ l2: { pending } }); {} with l2 off. */
+  l2For(spec, source) {
+    if (spec.l2) return { l2: spec.l2 };
+    if (!source || !this.l2.settings().on) return {};
+    return { l2: this.l2.cached(source) ?? { pending: true } };
+  }
+
+  /** l2 on an agent's intent file, now (before it starts). One that fails is shown on its page; the agent starts without a design. */
+  async finishL2(id) {
+    const src = this.l2Sources.get(id);
+    this.l2Sources.delete(id);
+    const r = src ? await this.l2.design(src.text, src.file) : { ok: false, error: 'the daemon restarted before l2 ran on it' };
+    const agent = this.store.get(id);
+    if (!agent?.intentSpec) return;
+    this.patch(id, { intentSpec: { ...agent.intentSpec, l2: r } });
+    if (r.ok) this.copyL2Report(id);
+  }
+
+  /** l2's full record next to the agent's brief, for it to read. */
+  copyL2Report(id) {
+    const from = this.l2.reportPath(this.store.get(id)?.intentSpec?.l2);
+    if (!from) return;
+    try {
+      fs.mkdirSync(briefDir(id), { recursive: true });
+      fs.copyFileSync(from, path.join(briefDir(id), L2_REPORT));
+    } catch {}
   }
 
   /** The spec with where each id stands, from its EVIDENCE.md text and its proof entries. */

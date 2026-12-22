@@ -3193,6 +3193,76 @@ test('intent files: an attached one is checked, told to the agent with the langu
   await call('DELETE', `/teams/${team.id}?agents=1`);
 });
 
+test('intent files with your l2 (off by default): checked in New agents, the agent refused when l2 cannot run, and the builder told its design', async () => {
+  const upload = async (name, text) => (await (await fetch(`${base}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: text })).json()).path;
+  const yaml = (goal) => `id: conv\ngoal: ${goal}\ncapabilities:\n  - id: cap_convert\n    description: Convert\nscale:\n  sustained_rps: 10\n`;
+  const log = path.join(home, 'fake-l2.log');
+  process.env.FAKE_L2_LOG = log;
+  const runs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+  // Off: nothing runs and nothing changes.
+  assert.deepEqual((await call('GET', '/intent/l2')).body, { on: false, command: null });
+  const off = await upload('conv.yaml', yaml('Convert temperatures'));
+  const checked = (await call('POST', '/intent/check', { attachments: [off] })).body;
+  assert.deepEqual([checked.id, checked.l2, checked.source, checked.l2Setting], ['conv', undefined, undefined, { on: false, command: null }]);
+  const dir0 = path.join(home, 'l2-off');
+  fs.mkdirSync(dir0, { recursive: true });
+  const [a0] = (await call('POST', '/agents', { intents: ['Build it'], dir: dir0, attachments: [off], start: false })).body;
+  assert.equal(a0.intentSpec.l2, undefined);
+  assert.equal(a0.intentSpec.source, undefined, 'the file text is not kept on the agent');
+  assert.equal(runs(), 0);
+  await call('DELETE', `/agents/${a0.id}`);
+
+  // Turned on by the person only.
+  const put = (body, headers = {}) => fetch(`${base}/api/intent/l2`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-agentmgr': '1', ...headers }, body: JSON.stringify(body) }).then(async (r) => [r.status, await r.json()]);
+  assert.equal((await put({ on: true }, { 'x-agentmgr-agent': 'x' }))[0], 403);
+  assert.equal((await put({ on: 'yes' }))[0], 400);
+  try {
+    assert.deepEqual((await put({ on: true, command: path.join(here, 'fake-l2.js') }))[1], { on: true, command: path.join(here, 'fake-l2.js') });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).intentDesign, { on: true, command: path.join(here, 'fake-l2.js') });
+
+    // Checked in New agents, then started: l2 runs once for the file.
+    const file = await upload('conv.yaml', yaml('Convert temperatures over HTTP'));
+    const c = (await call('POST', '/intent/check', { attachments: [file] })).body;
+    assert.deepEqual([c.l2.ok, c.l2.decision, c.l2.selected.id, c.l2.selected.name, c.l2.rejected[0].breaks], [true, 'promote_with_approval', 'd1', 'Latency-optimised request path', ['slo_p99']]);
+    assert.equal(runs(), 1);
+    const dir = path.join(home, 'l2-on');
+    fs.mkdirSync(dir, { recursive: true });
+    const [a] = (await call('POST', '/agents', { intents: ['Build the converter'], dir, attachments: [file] })).body;
+    assert.equal(runs(), 1, 'not run again for the same file');
+    assert.deepEqual([a.intentSpec.l2.ok, a.intentSpec.l2.selected.id], [true, 'd1']);
+    const report = path.join(home, 'briefs', a.id, 'L2-DESIGN.md');
+    assert.match(fs.readFileSync(report, 'utf8'), /Design decision record — conv/);
+    await runningAgent(a.id);
+    const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 20000, 'its launch');
+    const sys = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
+    assert.match(sys, /Build it in Rust[\s\S]*the user's l2 searched architectures for this intent file[\s\S]*It picked d1, "Latency-optimised request path"[\s\S]*Rejected for breaking a hard constraint: d2 \(slo_p99\)/);
+    assert.ok(sys.includes(fs.realpathSync(report)), 'where its full record is');
+    assert.match((await call('GET', `/agents/${a.id}/intent`)).body.l2.rationale, /1 disqualified/);
+    await call('DELETE', `/agents/${a.id}`);
+
+    // A file l2 cannot run on: shown in New agents, and no agent is started from it.
+    const failing = await upload('conv.yaml', yaml('L2_FAILS here'));
+    const fc = (await call('POST', '/intent/check', { attachments: [failing] })).body;
+    assert.equal(fc.l2.ok, false);
+    assert.match(fc.l2.error, /ValidationError: 1 validation error for Intent/);
+    const before = (await call('GET', '/agents')).body.length;
+    const refused = await call('POST', '/agents', { intents: ['Build it'], dir, attachments: [failing] });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /l2 could not run on conv\.yaml: .*ValidationError.*Fix the file, or turn off "Run l2 first"/);
+    assert.equal((await call('GET', '/agents')).body.length, before);
+    const team = await call('POST', '/teams', { intent: 'Build it', repo: `file://${makeOrigin('l2-team')}`, attachments: [failing], specialists: ['security'] });
+    assert.equal(team.status, 400, 'nor a team');
+
+    // Not found: said how to set it, and tried again next time.
+    await put({ command: path.join(home, 'no-such-l2') });
+    const nf = (await call('POST', '/intent/check', { attachments: [failing] })).body;
+    assert.match(nf.l2.error, /no-such-l2 was not found or cannot run\. Set where l2 is: agentmgr intent l2 on --command/);
+  } finally {
+    await put({ on: false, command: null });
+    delete process.env.FAKE_L2_LOG;
+  }
+});
+
 test('attachments: staged before the agent exists, copied to each agent, listed in its request', async () => {
   const upload = async (name, text) => {
     const res = await fetch(`${base}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'x-agentmgr': '1', 'content-type': 'application/octet-stream' }, body: text });
