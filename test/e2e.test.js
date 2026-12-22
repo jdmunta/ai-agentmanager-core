@@ -1600,6 +1600,121 @@ test('plan review: the agent writes a plan and waits; approve or send it back fr
   await call('DELETE', `/agents/${b.id}`);
 });
 
+test('memo first: nothing is built until you agree; then the prototype by its time, and nothing is opened or merged until you decide', async () => {
+  const { told, restore } = recordTold();
+  const origin = makeOrigin('memo');
+  const sysOf = async (id) => {
+    const l = await waitFor(() => launches().find((x) => x.args?.includes(id) && x.args.includes('--append-system-prompt')), 20000, 'launch');
+    return l.args[l.args.indexOf('--append-system-prompt') + 1];
+  };
+  const memoMd = (who) => `# Memo: tips\n## What and why\nA tip calculator.\n## Who it is for\n${who}\n## What it is not\n- An accounting tool\n## Done looks like\n- 20% of 50 shows 10\n- It splits by people\n## Smallest proof\n- One page that shows the tip\n## Questions for you\n- Who is it for?\n`;
+
+  // Off unless asked for.
+  const [plain] = (await call('POST', '/agents', { intent: 'No memo here', start: false })).body;
+  assert.ok(!('memo' in plain) && !('prototype' in plain));
+  assert.equal((await call('GET', `/agents/${plain.id}/memo`)).body.status, 'none');
+  assert.equal((await call('POST', `/agents/${plain.id}/memo/agree`, {})).status, 409);
+  assert.equal((await call('POST', '/agents', { intent: 'Bad time', prototype: '1m' })).status, 400);
+
+  const [a] = (await call('POST', '/agents', { intent: 'Make a tip calculator', repo: `file://${origin}`, prototype: '1h', acceptance: true })).body;
+  assert.deepEqual([a.memo.status, a.prototype, a.acceptance, a.demoPage], ['writing', { minutes: 60, status: 'memo', rounds: 0 }, null, true]);
+  const sys = await sysOf(a.sessionId);
+  const dir = fs.realpathSync(path.join(home, 'briefs', a.id));
+  assert.ok(sys.includes(`then write ${dir}/MEMO.md`) && !sys.includes('Do not stop to wait for approval') && !sys.includes('write a design doc to'), sys);
+  assert.equal((await call('POST', `/agents/${a.id}/memo/agree`, {})).status, 409, 'nothing written yet');
+
+  // Written: it waits for you. Sent back, revised, then agreed with your changes. Never by an agent.
+  const memoIs = (s) => waitFor(async () => ((await agentNow(a.id)).memo.status === s ? agentNow(a.id) : null), 8000, `memo ${s}`);
+  fs.writeFileSync(path.join(dir, 'MEMO.md'), memoMd(''));
+  await memoIs('review');
+  assert.deepEqual((await call('GET', `/agents/${a.id}/memo`)).body.missing, ['Who it is for']);
+  assert.match((await call('POST', `/agents/${a.id}/memo/agree`, {})).body.error, /Fill in first: Who it is for/);
+  assert.equal((await call('POST', `/agents/${a.id}/memo/changes`, {})).status, 400);
+  await call('POST', `/agents/${a.id}/memo/changes`, { note: 'It is for waiters' });
+  assert.match(told.at(-1), /^Memo changes requested\.[\s\S]*It is for waiters$/);
+  assert.equal((await agentNow(a.id)).memo.status, 'changes');
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(path.join(dir, 'MEMO.md'), memoMd('Sam, a waiter'));
+  await memoIs('review');
+  for (const r of ['memo/agree', 'memo/skip', 'memo/changes', 'prototype/decide', 'prototype/extend']) {
+    assert.equal((await call('POST', `/agents/${a.id}/${r}`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, r);
+  }
+  assert.equal((await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'continue' })).status, 409, 'the memo first');
+  const ok = await call('POST', `/agents/${a.id}/memo/agree`, { memo: { not: ['An accounting tool', 'A phone app'] } });
+  assert.deepEqual(ok.body.memo.memo.questions, [], 'agreeing answers them');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual([ok.body.memo.status, ok.body.prototype.status, ok.body.prototype.rounds], ['agreed', 'building', 1]);
+  assert.equal(Math.round((Date.parse(ok.body.prototype.dueAt) - Date.now()) / 60_000), 60);
+  assert.deepEqual(ok.body.acceptance.points.map((p) => [p.text, p.from]), [['One page that shows the tip', 'agent'], ['Left out, as agreed: An accounting tool', 'agent'], ['Left out, as agreed: A phone app', 'you']], 'checked against the proof, not all of it');
+  assert.match(told.at(-1), /^Memo agreed\.[\s\S]*- A phone app[\s\S]*A3: Left out, as agreed: A phone app[\s\S]*Build only the prototype now/);
+  assert.ok(!fs.readFileSync(path.join(dir, 'MEMO.md'), 'utf8').includes('Questions'));
+
+  // No pull request and no merge while it is a prototype.
+  await waitFor(async () => (await agentNow(a.id)).workdir, 20000, 'workdir');
+  const pr = await call('POST', `/agents/${a.id}/changes/pr`, { title: 'x' });
+  assert.equal(pr.status, 409);
+  assert.match(pr.body.error, /decide on its page whether to continue, change or stop/);
+  assert.equal(manager.preReview.can(manager.store.get(a.id)), false, 'no review rounds for a prototype');
+
+  // Out of time: marked once, the agent told; more time clears it.
+  manager.patch(a.id, { prototype: { ...manager.store.get(a.id).prototype, dueAt: new Date(Date.now() - 1000).toISOString() } });
+  manager.memos.ticked = 0;
+  await waitFor(async () => (await agentNow(a.id)).prototype.timeUpAt, 5000, 'time up');
+  const ups = () => told.filter((t) => t.startsWith('The time for the prototype is up')).length;
+  assert.equal(ups(), 1);
+  manager.memos.ticked = 0;
+  manager.memos.tick();
+  assert.equal(ups(), 1, 'told once');
+  const more = await call('POST', `/agents/${a.id}/prototype/extend`, { time: '30m' });
+  assert.equal(more.body.prototype.timeUpAt, null);
+  assert.ok(Date.parse(more.body.prototype.dueAt) > Date.now() + 29 * 60_000);
+
+  // Built: its report waits. A change is another round, checked against the same proof.
+  const report = (n) => fs.writeFileSync(path.join(dir, 'PROTOTYPE.md'), `# Prototype: tips\n## What works\nRound ${n}\n## Recommendation\nContinue. It is quick.\n`);
+  const built = (n) => waitFor(async () => ((await agentNow(a.id)).prototype.report?.works === `Round ${n}` ? agentNow(a.id) : null), 8000, `report ${n}`);
+  report(1);
+  assert.deepEqual([(await built(1)).prototype.status, (await agentNow(a.id)).prototype.report.recommend], ['review', 'continue']);
+  assert.match(manager.launchOptions(manager.store.get(a.id)).instructions, /The prototype is built and .*PROTOTYPE\.md is written\. Until the user decides, do not edit/);
+  assert.equal((await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'maybe' })).status, 400);
+  assert.equal((await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'change' })).status, 400, 'a change says what');
+  const ch = (await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'change', note: 'Bigger buttons', time: '30m' })).body;
+  assert.deepEqual([ch.prototype.status, ch.prototype.rounds, ch.prototype.report], ['building', 2, null]);
+  assert.match(told.at(-1), /^Prototype: change it[\s\S]*Bigger buttons[\s\S]*30 minutes/);
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal((await agentNow(a.id)).prototype.status, 'building', 'the report of the last round does not count');
+  report(2);
+  await built(2);
+
+  // Stop closes it and keeps everything; you can still continue: then all of the memo counts and the holds are lifted.
+  const st = (await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'stop', note: 'Not now' })).body;
+  assert.equal(st.prototype.status, 'stop');
+  await waitFor(async () => !(await agentNow(a.id)).runtime.running, 8000, 'closed');
+  assert.match((await call('POST', `/agents/${a.id}/changes/pr`, {})).body.error, /decided to stop/);
+  const go = (await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'continue' })).body;
+  assert.equal(go.prototype.status, 'continue');
+  assert.deepEqual(go.acceptance.points.map((p) => p.text), ['20% of 50 shows 10', 'It splits by people', 'Left out, as agreed: An accounting tool', 'Left out, as agreed: A phone app']);
+  assert.match(told.at(-1), /^Prototype accepted: continue\.[\s\S]*A1: 20% of 50 shows 10[\s\S]*write a design doc to/);
+  assert.doesNotMatch((await call('POST', `/agents/${a.id}/changes/pr`, {})).body.error ?? '', /prototype/i);
+  assert.equal((await call('POST', `/agents/${a.id}/prototype/decide`, { choice: 'stop' })).status, 409);
+  const kinds = (await call('GET', '/decisions')).body.items.filter((d) => d.agentId === a.id).map((d) => [d.kind, d.decision]);
+  assert.ok(kinds.some(([k, d]) => k === 'memo' && d === 'Agreed: A tip calculator.') && kinds.some(([k, d]) => k === 'prototype' && d === 'Continue'), JSON.stringify(kinds));
+  assert.ok(!kinds.some(([k]) => k === 'acceptance'), 'not logged twice');
+
+  // Skipped: as if it had not been asked for. In the backlog it is kept for when it starts.
+  const [b] = (await call('POST', '/agents', { intent: 'Skip the memo', memoFirst: true })).body;
+  assert.equal(b.prototype, null);
+  assert.equal((await call('POST', `/agents/${b.id}/memo/skip`, {})).body.memo, null);
+  const { Backlog } = await import('../src/backlog.js');
+  const items = { x: { agentId: 'p', status: 'review', reviewAt: 't' }, y: { agentId: 'q', status: 'review', reviewAt: 't' } };
+  Backlog.prototype.goesOn.call({ data: { items }, changed() {} }, 'p');
+  assert.deepEqual([items.x.status, items.x.reviewAt, items.y.status], ['active', null, 'review'], 'what was shown is not shipped');
+  const [it] = (await call('POST', '/backlog', { items: ['Later #memo'], dir: path.join(home, 'memo-seed'), prototype: '2h' })).body;
+  assert.deepEqual([it.prototype, it.memoFirst], [120, false]);
+  await call('DELETE', `/backlog/${it.id}`);
+  restore();
+  for (const x of [plain, a, b]) await call('DELETE', `/agents/${x.id}`);
+});
+
 test('acceptance: the agent writes what done means and waits; you change the points and agree; the scorecard checks each one', async () => {
   const { told, restore } = recordTold();
   const { acceptanceAgreedPrompt, SKIPPED_MESSAGE } = await import('../src/acceptance.js');

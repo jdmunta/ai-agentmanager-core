@@ -122,6 +122,8 @@ const DEFAULTS = {
   news: { enabled: true },
   // Adapt: once a week, what is new in working with agents compared with what is here; at most 3 suggestions (adapt.js).
   adapt: { enabled: false },
+  // A one-page memo to agree on before anything is built, for the agents you start (memo.js). Per agent: memoFirst, prototype.
+  memoFirst: false,
   demoPage: false,
   benchmarks: false,
   // The AI judge (stuck, idle screens, reviews); see JUDGE_DEFAULTS in judge.js for every field.

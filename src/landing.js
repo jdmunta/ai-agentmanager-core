@@ -14,6 +14,7 @@ import { parseBaseRef } from './review.js';
 import { sureToMerge as sureOf } from '../public/sure.js';
 import { failedAs } from './health.js';
 import { held } from './hold.js';
+import { mustBeDecided } from './memo.js';
 import { backFixes } from './proof.js';
 
 export const MERGE_METHODS = ['squash', 'merge', 'rebase'];
@@ -399,6 +400,8 @@ export class Landing {
     const { agent, pr } = this.agentPr(ref, url);
     // Built from a suggestion that came from the web (adapt.js): merged only by a person.
     if (agent.personMerges && !person) throw err(409, PERSON_MERGES);
+    // A prototype is merged only after you decide to continue it (memo.js).
+    mustBeDecided(agent);
     // Its intent file (intentspec.js): no merge without a person when it says so, and none before every required id is shown or accepted.
     if (agent.intentSpec) {
       this.manager.reloadIntent(agent.id);

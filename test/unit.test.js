@@ -8159,6 +8159,101 @@ test('claims check: the particulars of a text, the quotes and statements the app
   assert.match(claimsNote(fine, 'update', 't', esc), /^<p class="cl-note ">Checked against the work: .*2 backed/);
 });
 
+const MEMO_MD = `# Memo: tips
+## What and why
+A tip calculator for the table.
+## Who it is for
+Sam, a waiter (a guess)
+## What it is not
+- An accounting tool
+- none
+- An app store
+  release
+## Done looks like
+1. 20% of 50 shows 10
+- [ ] It splits by people
+## Smallest proof
+- One page that shows the tip
+## Core features
+Tip by percent
+## Is custom code needed?
+Yes, one page.
+## Questions for you
+- Is Sam the user?
+`;
+
+test('memo: read, cleaned and turned into the points the work is checked against; the prototype timed, reported and held', async () => {
+  const m = await import('../src/memo.js');
+  const memo = m.parseMemo(MEMO_MD);
+  assert.deepEqual(memo, {
+    what: 'A tip calculator for the table.',
+    who: 'Sam, a waiter (a guess)',
+    not: ['An accounting tool', 'An app store release'],
+    done: ['20% of 50 shows 10', 'It splits by people'],
+    proof: ['One page that shows the tip'],
+    features: ['Tip by percent'],
+    custom: 'Yes, one page.',
+    questions: ['Is Sam the user?'],
+  });
+  assert.equal(m.parseMemo('# Memo\nnothing yet'), null);
+  assert.deepEqual(m.parseMemo(m.memoText(memo, 'tips')), memo, 'written and read back the same');
+  assert.ok(!m.memoText(memo, 'tips', { questions: false }).includes('Is Sam'));
+
+  // Yours over the agent's; repeats dropped; too much refused.
+  const mine = m.cleanMemo({ who: ' Ana ', not: ['A game', 'a game.', ''], questions: [] }, memo);
+  assert.deepEqual([mine.who, mine.not, mine.done, mine.questions], ['Ana', ['A game'], memo.done, []]);
+  assert.throws(() => m.cleanMemo({ done: Array.from({ length: 7 }, (_, i) => `p${i}`) }, memo), /at most 6 lines/);
+  assert.throws(() => m.cleanMemo({ done: ['x'.repeat(281)] }, memo), /at most 280 characters/);
+  assert.throws(() => m.cleanMemo([], memo), /must be an object/);
+  assert.deepEqual(m.missingParts({ ...memo, who: '', proof: [] }), ['Who it is for']);
+  assert.deepEqual(m.missingParts({ ...memo, who: '', proof: [] }, { prototype: true }), ['Who it is for', 'Smallest proof']);
+
+  // The proof while it is a prototype, else what done looks like; what it is not either way.
+  assert.deepEqual(m.memoPoints(mine, memo, { proof: true }).map((p) => [p.id, p.text, p.from]), [['A1', 'One page that shows the tip', 'agent'], ['A2', 'Left out, as agreed: A game', 'you']]);
+  assert.deepEqual(m.memoPoints(memo, memo).map((p) => p.text), [...memo.done, 'Left out, as agreed: An accounting tool', 'Left out, as agreed: An app store release']);
+  assert.equal(m.memoPoints({ ...memo, not: ['Not a payment tool'] }, memo).at(-1).text, 'Left out, as agreed: payment tool');
+  assert.equal(m.withoutLeftOut('- keep\n- A2: Left out, as agreed: payments\n- this'), '- keep\n- this');
+  const most = m.cleanMemo({ done: Array.from({ length: 6 }, (_, i) => `d${i}`), not: Array.from({ length: 6 }, (_, i) => `n${i}`) }, memo);
+  assert.ok(m.memoPoints(most).length <= (await import('../src/acceptance.js')).MAX_POINTS);
+  assert.ok(!m.memoScope(memo).includes('accounting'), 'what it rules out is not in scope for the fence');
+
+  assert.deepEqual(['30m', '4h', '2d', 90, true].map(m.parseTime), [30, 240, 2880, 90, 240]);
+  for (const bad of ['5m', '15d', 'soon', '-1h']) assert.throws(() => m.parseTime(bad), /15 minutes to 14 days/, bad);
+  assert.deepEqual([30, 60, 240, 1440, 2880].map(m.timeText), ['30 minutes', '1 hour', '4 hours', '1 day', '2 days']);
+
+  const r = m.parseReport('# Prototype: x\n## What works\nThe tip\n## Try it\n```sh\nopen tip.html\n```\n## Cut\nSplitting\n## Recommendation\n**Continue.** It is quick to use.\n');
+  assert.deepEqual([r.works, r.cut, r.recommend, r.why], ['The tip', 'Splitting', 'continue', 'It is quick to use.']);
+  assert.equal(m.parseReport('## Recommendation\nNot sure\n').recommend, null);
+  assert.equal(m.parseReport('# Prototype'), null);
+
+  // Off unless asked for; a prototype brings its memo.
+  assert.equal(m.newMemo({}), null);
+  assert.equal(m.newMemo({ memo: true }).prototype, null);
+  assert.equal(m.newMemo({ prototype: '1h' }).prototype.minutes, 60);
+
+  // The instructions follow where it stands, and nothing is opened or merged before the decision.
+  const at = (memoStatus, status, more = {}) => ({ name: 'tips', memo: { status: memoStatus, memo }, prototype: status ? { minutes: 60, dueAt: '2027-01-01T10:00:00Z', status } : null, ...more });
+  assert.deepEqual(m.memoInstructions({}, '/b'), []);
+  assert.match(m.memoInstructions(at('review', 'memo'), '/b')[0], /then write \/b\/MEMO\.md[\s\S]*buildable in 1 hour[\s\S]*Until a message starting with "Memo agreed"/);
+  assert.match(m.memoInstructions(at('agreed', 'building'), '/b')[1], /Build only the prototype now[\s\S]*ends at 2027-01-01T10:00:00Z[\s\S]*write \/b\/PROTOTYPE\.md/);
+  assert.match(m.memoInstructions(at('agreed', 'building', { planReview: { status: 'review' } }), '/b')[1], /^The plan is for a prototype only/);
+  assert.match(m.memoInstructions(at('agreed', 'stop'), '/b')[1], /decided to stop/);
+  assert.deepEqual([at('writing'), at('agreed'), at('agreed', 'building'), at('agreed', 'review'), at('agreed', 'stop'), at('agreed', 'continue'), {}].map((a) => Boolean(m.prototypeHold(a))), [true, false, true, true, true, false, false]);
+  assert.throws(() => m.mustBeDecided(at('agreed', 'review')), (e) => e.status === 409);
+
+  // On the page.
+  const page = await import('../public/memo.js');
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const t = Date.parse('2027-01-01T00:00:00Z');
+  assert.deepEqual([page.timeLeft({ dueAt: '2027-01-01T10:00:00Z' }, t), page.timeLeft({ dueAt: '2027-01-01T00:40:00Z' }, t), page.timeLeft({ dueAt: '2026-12-31T00:00:00Z' }, t)], ['10 h left', '40 min left', 'time is up']);
+  assert.equal(page.memoRow({}, esc), '');
+  assert.deepEqual(page.memoNeeds({ id: 'a', ...at('review', 'memo') }).map((n) => n.key), ['memo:a']);
+  assert.deepEqual(page.memoNeeds({ id: 'a', ...at('agreed', 'review') }).map((n) => n.key), ['prototype:a']);
+  assert.deepEqual(page.memoNeeds({ id: 'a', ...at('agreed', 'building') }), []);
+  assert.ok(!page.memoNeedHtml({ kind: 'memo', a: at('review', 'memo') }, { esc, ago: () => 'now' }).includes('memo-agree'), 'not agreed in one click while it asks something');
+  assert.match(page.memoNeedHtml({ kind: 'memo', a: { memo: { memo: { ...memo, what: '<img src=x>', questions: [] } } } }, { esc, ago: () => 'now' }), /&lt;img src=x>[\s\S]*data-ib="memo-agree"/);
+});
+
 test('acceptance: points read from a spec, cleaned and numbered, the messages to the agent, and the scorecard held to the agreed points', async () => {
   const acc = await import('../src/acceptance.js');
   const { acceptanceRow, acceptanceSummary, acceptanceWaits } = await import('../public/acceptance.js');

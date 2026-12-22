@@ -170,6 +170,7 @@ import { findBrowser } from './livebrowser.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
+import { Memos, memoInstructions, memoScope, memoWaits, newMemo, prototypeHold, withoutLeftOut } from './memo.js';
 import { lockPrint, makeReady, readyPrompt, readySummary, runSetup, samePrint } from './ready.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
 import { changeImpact, impactMarkdown, logicalRequestPrompt, requestPart, requestSnapshot, snapshotCompared } from './impact.js';
@@ -442,6 +443,11 @@ export class AgentManager extends EventEmitter {
     this.plugins = plugins; // policies before actions, listeners after (src/plugins.js)
     // Your l2 on intent files before an agent builds them, when you turn it on (l2design.js).
     this.l2 = new L2Designer({ config, dir: path.join(paths.home, 'l2') });
+    // Memo first, and a prototype to decide on (memo.js). A design doc held for the prototype is asked for when it continues.
+    this.memos = new Memos({
+      manager: this,
+      designPrompt: (a) => (a.designDoc ? designDocPrompt(path.join(fs.realpathSync(briefDir(a.id)), path.basename(designPath(a.id))), {}) : ''),
+    });
     // Rattle, Anthropic's language with machine-checked proofs, when you turn it on (rattle.js).
     this.rattle = new Rattle({
       config,
@@ -857,6 +863,8 @@ export class AgentManager extends EventEmitter {
     plan = false,
     planReview,
     acceptance,
+    memoFirst,
+    prototype,
     outcome,
     autonomy,
     designDoc,
@@ -946,6 +954,10 @@ export class AgentManager extends EventEmitter {
     const asked = autonomy === undefined || autonomy === null || autonomy === '' ? null : parseLevel(autonomy);
     if (autonomy && !asked) throw Object.assign(new Error('autonomy is one of ask, run, pr, merge'), { status: 400 });
     const level = plainTask ? asked ?? autonomySettings(this.config).level : 'ask';
+    // A memo first, and a prototype when asked for (memo.js); by default (config) only for agents you start.
+    const memo = plainTask ? newMemo({ memo: memoFirst ?? (!startedBy && !trigger && !imported && this.config.memoFirst), prototype }) : null;
+    // The agreed memo says what done means.
+    if (memo) acceptance = false;
     const agent = {
       id,
       kind: general ? kind : 'task',
@@ -982,13 +994,14 @@ export class AgentManager extends EventEmitter {
       planReview: !general && !team && !builds && !reviewing && !hunting && (planReview ?? this.config.planReview ?? false) ? { status: 'writing' } : null,
       // Agree on what done means first (acceptance.js): the agent drafts the points and waits. null = not asked.
       acceptance: !general && !team && !builds && !reviewing && !hunting && (acceptance ?? (level !== 'ask' ? true : this.config.acceptance) ?? false) ? { status: 'writing', wait: true, points: [] } : null,
+      ...(memo ? { memo: memo.memo, prototype: memo.prototype } : {}),
       // Measure the outcome after it ships (outcome.js): the agent proposes the number and how to read it. null = not asked.
       outcome: !general && !team && !builds && !reviewing && !hunting && outcome ? { status: 'asked' } : null,
       // Runs without you past that point: { level, log, seen } (autonomy.js). null = asks, as before.
       autonomy: level !== 'ask' ? { level, log: [], seen: {} } : null,
       // Write and publish a design doc (Google Doc + Artifact) after the plan, updated at the end.
       designDoc: !general && !team && !builds && !reviewing && !hunting && Boolean(designDoc ?? this.config.designDoc ?? true),
-      demoPage: !general && !team && !builds && !reviewing && !hunting && Boolean(demoPage ?? this.config.demoPage ?? false),
+      demoPage: !general && !team && !builds && !reviewing && !hunting && Boolean(demoPage || memo?.prototype || (demoPage ?? this.config.demoPage ?? false)),
       benchmarks: !general && !team && !builds && !reviewing && !hunting && Boolean(benchmarks ?? this.config.benchmarks ?? false),
       status: 'preparing',
       desired: start ? 'running' : 'stopped',
@@ -2352,7 +2365,13 @@ export class AgentManager extends EventEmitter {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
       const dir = fs.realpathSync(briefDir(agent.id));
       writableDir ??= dir;
-      prompts.push(specPrompt(path.join(dir, path.basename(specPath(agent.id))), path.join(dir, path.basename(planPath(agent.id))), { withPlan: !agent.planReview, wait: this.acceptanceWaits(agent) }));
+      prompts.push(specPrompt(path.join(dir, path.basename(specPath(agent.id))), path.join(dir, path.basename(planPath(agent.id))), { withPlan: !agent.planReview, wait: this.acceptanceWaits(agent) || memoWaits(agent) }));
+    }
+    // Its memo, to write or as agreed, and the prototype (memo.js).
+    if (agent.memo && task) {
+      const dir = this.memos.dir(agent.id);
+      writableDir ??= dir;
+      prompts.push(...memoInstructions(agent, dir));
     }
     // What done means: drafted and waiting for the person, or agreed (then the points are the app's, as written).
     if (agent.acceptance && task) {
@@ -2403,7 +2422,8 @@ export class AgentManager extends EventEmitter {
       // Flow before code (planflow.js): the shape of the change, in the project's components.
       if (agent.planReview.status !== 'approved' && this.config.planFlow !== false && !NO_REPO.has(agent.kind)) prompts.push(flowPrompt(path.join(path.dirname(file), path.basename(flowPath(agent.id))), this.componentNames(agent)));
     }
-    if (agent.designDoc && task && !planning) {
+    // Not for a prototype: asked for when it continues.
+    if (agent.designDoc && task && !planning && !prototypeHold(agent)) {
       fs.mkdirSync(briefDir(agent.id), { recursive: true });
       const file = path.join(fs.realpathSync(briefDir(agent.id)), path.basename(designPath(agent.id)));
       writableDir ??= path.dirname(file);
@@ -3667,7 +3687,7 @@ export class AgentManager extends EventEmitter {
         return 0;
       }
     };
-    const key = `${cs.at}|${agent.brief?.updatedAt}|${allowed.join(',')}|${mtime(intentPath)}|${mtime(specPath)}|${mtime(planPath)}|${agent.acceptance?.points?.length ?? 0}|${agent.intent?.length}`;
+    const key = `${cs.at}|${agent.brief?.updatedAt}|${allowed.join(',')}|${mtime(intentPath)}|${mtime(specPath)}|${mtime(planPath)}|${agent.acceptance?.points?.length ?? 0}|${agent.intent?.length}|${agent.memo?.agreedAt ?? ''}`;
     const hit = this.fences.get(agent.id);
     if (hit?.key === key) return hit.value;
     const read = (f) => {
@@ -3678,8 +3698,8 @@ export class AgentManager extends EventEmitter {
       }
     };
     const b = agent.brief ?? {};
-    const text = [agent.intent, read(intentPath), read(specPath), read(planPath), b.problem, b.solution, ...(agent.acceptance?.points ?? []).map((p) => p.text ?? p)].join('\n');
-    const f = fenceOf({ files: cs.files, text, allowed });
+    const text = [agent.intent, read(intentPath), read(specPath), read(planPath), b.problem, b.solution, memoScope(agent.memo?.memo), ...(agent.acceptance?.points ?? []).map((p) => p.text ?? p)].join('\n');
+    const f = fenceOf({ files: cs.files, text: withoutLeftOut(text), allowed });
     const value = f.drift.length || allowed.length || f.judged ? { drift: f.drift.map(({ area, files, lines }) => ({ area, files: files.slice(0, 8), lines })), allowed, judged: f.judged } : null;
     this.fences.set(agent.id, { key, value });
     return value;
@@ -3948,6 +3968,8 @@ export class AgentManager extends EventEmitter {
       // protecting is noticed without anyone asking ("insights": { "auto": false } in config.json turns this off).
       if (finished && this.config.insights?.auto !== false && !NO_REPO.has(agent.kind)) this.summarize(id, 'insights').catch(() => {});
     }
+    // Its memo or its prototype's report, written or revised: it waits for the person (memo.js).
+    if (agent.memo) this.memos.reload(id);
     // Its points for what done means, written or revised in the spec: they wait for the person.
     if (this.acceptanceWaits(agent)) {
       let at = null;
@@ -4052,7 +4074,7 @@ export class AgentManager extends EventEmitter {
     const agent = this.mustGet(ref);
     if (!agent.planReview || agent.planReview.status === 'approved' || (!force && agent.planReview.status !== 'review')) throw Object.assign(new Error('There is no plan waiting for review'), { status: 409 });
     this.patch(agent.id, { planReview: { ...agent.planReview, status: 'approved', decidedAt: now(), note: note?.trim() || null } });
-    return this.tell(agent.id, `Plan approved. Go ahead and implement it, ticking each step in the plan file ("- [x]") as you finish it.${note?.trim() ? `\n\nNotes from the review:\n${note.trim()}` : ''}`);
+    return this.tell(agent.id, `Plan approved. Go ahead and implement it, ticking each step in the plan file ("- [x]") as you finish it.${note?.trim() ? `\n\nNotes from the review:\n${note.trim()}` : ''}${this.memos.planApproved(agent.id)}`);
   }
 
   /** Send the plan back with what to change; the agent revises PLAN.md and waits again. */
@@ -5974,6 +5996,7 @@ export class AgentManager extends EventEmitter {
     if (this.tickCount % 30 === 0) this.reconnectRemote(t);
     this.deliverOutbox(t);
     this.remindBrief(t);
+    this.memos.tick(t);
     this.scanSignIns();
     if (this.judge.enabled) {
       const idleMs = this.judge.settings.idleSec * 1000;

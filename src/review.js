@@ -5,6 +5,7 @@ import { hash } from './judge.js';
 import { prSections, walkthroughMarkdown } from './brief.js';
 import { NO_REPO } from './manager.js';
 import { ghBin } from './tracker.js';
+import { mustBeDecided } from './memo.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const MAX_COMMENTS = 100;
@@ -278,6 +279,7 @@ export class Review {
     const agent = this.agentWithRepo(ref);
     const dir = agent.workdir;
     if (agent.stack?.state === 'opened') throw err(409, 'Its change is open as a stack of pull requests: push to those, not one of the whole');
+    mustBeDecided(agent); // a prototype, until you decide on it (memo.js)
     this.manager.plugins.check('agent.pr', { agent: this.manager.auditView(agent), title: String(title), draft: Boolean(draft) });
     const opts = { cwd: dir, timeout: 120_000 };
     if (!(await git.hasRemote(dir))) throw err(409, 'The repository has no "origin" remote to push to');

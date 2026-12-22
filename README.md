@@ -615,6 +615,34 @@ Work out the design with an AI design partner before any code is written. Tick *
 
 Each round is one model call on your plan, read-only in the agent's folder. Only a person can settle a design or say Build it.
 
+## Memo first: a one-page memo, then a prototype
+
+For a new idea, agree on what it is before anything is built, then see the smallest version that proves it. Off unless you ask for it: tick **Memo first** in New agents (or the backlog), or:
+
+```bash
+agentmgr add "A tip calculator for waiters" --memo              # the memo, then it builds
+agentmgr add "A tip calculator for waiters" --prototype 4h      # the memo, then a prototype within 4 hours
+```
+
+1. **The memo.** The agent looks into it and writes one page: what it is and why, who it is for (a real person or role, or it asks), what it is **not**, what done looks like, the smallest proof, the core features, and whether custom code is needed at all. It changes nothing until you agree.
+2. **You agree.** The memo waits in your inbox. Change any part and agree, **Send back** with what to change, or **Skip**. From then on it is kept by the app and the agent can't change it. What done looks like and what it is not become the points the [review scorecard](#review-changes) checks, so something the memo ruled out shows as **Not met**.
+3. **The prototype** (if you asked for one). The agent builds only the smallest proof, makes a demo page (published as a private claude.ai Artifact, like **Demo page**), and writes what works, how to try it, what it cut, what it learned and whether it recommends going on. When the time is up a running agent is told to stop and show what it has; you can give it more time.
+4. **You decide.** **Continue**: it is built properly, checked against all of what done looks like. **Change**: another round, with your note. **Stop**: its session closes, and the branch and files are kept. Until you continue, the app opens no pull request for it and merges none.
+
+```bash
+agentmgr memo tip-calculator                                      # read it
+agentmgr memo tip-calculator --agree --set who="Sam, a waiter" --set not="Accounting|A phone app"
+agentmgr memo tip-calculator --changes "It is for the kitchen"
+agentmgr prototype tip-calculator                                 # what it shows
+agentmgr prototype tip-calculator change --note "Bigger buttons" --time 1h
+agentmgr prototype tip-calculator continue
+agentmgr prototype tip-calculator --extend 1h
+```
+
+With plan review on, the plan comes after the memo, and the prototype's time starts when you approve it. `"memoFirst": true` in config.json asks for a memo on every agent you start. Memos and decisions are in the decision log (Plan, Decisions). Not for races, teams or specialists.
+
+**Limits.** Waiting for you, the time limit and not opening a pull request from its own terminal are instructions the agent follows, not locks. What the app itself does (opening and merging) is held. Whether something ruled out was built is a model's reading of the changes.
+
 ## Acceptance: agree on what done means
 
 An agent can finish a correct change to the wrong target. Acceptance settles the target first: a short list of points you would check when the work is done, agreed between you and the agent, and then checked one by one.
