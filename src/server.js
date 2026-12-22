@@ -122,7 +122,7 @@ import { Stalls, cpuProfile } from './stalls.js';
 import { SideChat } from './sidechat.js';
 import { aikidoServerFor, scanAgent } from './aikido.js';
 import { scanModels } from './modelscan.js';
-import { PriceBook, modelsReport } from './modeladvice.js';
+import { PriceBook, modelsReport, claudeModelChoices } from './modeladvice.js';
 import { BugBoard } from './bugboard.js';
 import { TOOLS as MCP_TOOLS, answer as mcpAnswer, apiCaller, mcpHandler } from './mcpserver.js';
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
@@ -2853,6 +2853,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     return { ...v, harness: LOCAL_ENGINES.find((e) => e.id === localEngineId(config)).harness, harnesses: LOCAL_ENGINES.map((e) => ({ id: e.harness, engine: e.id, label: e.label.replace(/^Local · /, ''), installed: installed(e, config), offered: Boolean(engines.find((x) => x.id === e.id)?.installed) })) };
   };
   api.get('/local-models', wrap((req) => localView({ fresh: req.query.fresh === '1' })));
+  api.get('/claude-models', wrap(() => claudeModelChoices()));
   api.put('/local-models/settings', wrap((req) => {
     localModels.change(req.body ?? {});
     return localView({ fresh: true });

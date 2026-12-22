@@ -136,6 +136,22 @@ test('Intent files with your l2: turned on beside the file, its decision shown, 
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('Model boxes: the Claude models with their prices to pick from, for Claude Code only; any name can still be typed', { skip }, async () => {
+  await js(`document.querySelector('#new-btn').click()`);
+  const form = `document.querySelector('#new-form')`;
+  await until(`document.querySelectorAll('#claude-models-list option').length >= 7`, 'the list');
+  assert.equal(await js(`${form}.model.getAttribute('list')`), 'claude-models-list');
+  assert.equal(await js(`document.querySelector('#claude-models-list option[value="claude-opus-5-6"]').label`), 'Opus 5.6, $4 in / $20 out per 1M tokens');
+  // Codex has its own model names: no Claude list beside it, and back with Claude Code.
+  await js(`{ const e = ${form}.engine; e.value = 'codex'; e.dispatchEvent(new Event('change')); }`);
+  await until(`!${form}.model.hasAttribute('list')`, 'no list for Codex');
+  await js(`{ const e = ${form}.engine; e.value = ''; e.dispatchEvent(new Event('change')); }`);
+  await until(`${form}.model.getAttribute('list') === 'claude-models-list'`, 'back for Claude Code');
+  assert.equal(await js(`document.querySelector('#pb-form').model.getAttribute('list')`), 'claude-models-list', 'playbooks too');
+  await js(`document.querySelector('#new-dialog').close()`);
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 before(async () => {
   if (skip) return;
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-browser-'));

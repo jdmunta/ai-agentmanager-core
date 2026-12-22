@@ -573,6 +573,10 @@ How it runs:
   In the agent's session, the agent is then told to use its own Aikido tools. A remote (URL) Aikido server can't be started here, so a background scan uses Aikido's own server instead and says so. Opening the **Aikido scan** menu shows which server the scan will use.
 - `"aikido": { "command": [...] }` in config.json runs a different command for the server when the agent has none of its own.
 
+### Picking a Claude model
+
+The **Model** box in New agents, an agent's Edit and Playbooks offers the current Claude models with their prices: Opus 5.6, Sonnet 5.6, Fable 5.2 and Haiku 5.5, then `opus`, `sonnet` and `haiku` (the latest of each in your Claude Code). Any other name can still be typed. The list shows only for Claude Code; Codex and local engines keep their own names.
+
 ### Models scan: what the repo's AI costs, and what would cost less
 
 **Models scan** in the side panel (or `agentmgr models-scan <agent>`) lists the AI models the agent's repository uses, with their prices, and suggests what would cost less for the same job.

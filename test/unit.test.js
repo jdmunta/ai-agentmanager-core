@@ -14285,6 +14285,14 @@ test('models scan: model names recognized in string values (not lookalikes), the
   book.put([{ model: 'gpt-4o', provider: 'openai', input: 2.5, output: 10, url: 'u' }, { model: 'bad', input: 'x' }]);
   assert.deepEqual([book.get('gpt-4o').input, book.needsLookup('gpt-4o'), book.get('bad')], [2.5, false, null]);
   assert.equal(new PriceBook({ home, now: () => t }).get('gpt-4o').output, 10, 'kept on disk');
+  // Opus 5.6 and Sonnet 5.6 are priced, and offered under the Model boxes with their prices, then the aliases.
+  assert.deepEqual([book.get('claude-opus-5-6').input, book.get('claude-opus-5-6').output, book.get('claude-sonnet-5-6').input], [4, 20, 2]);
+  const { claudeModelChoices } = await import('../src/modeladvice.js');
+  const choices = claudeModelChoices();
+  assert.deepEqual(choices.models.map((m) => m.id), ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-5-5', 'opus', 'sonnet', 'haiku']);
+  assert.equal(choices.models[0].label, 'Opus 5.6, $4 in / $20 out per 1M tokens');
+  assert.equal(choices.models[3].label, 'Haiku 5.5, $0.10 in / $0.50 out per 1M tokens');
+  for (const m of choices.models.slice(0, 4)) assert.ok(CLAUDE_PRICES[m.id], `${m.id} has a price`);
   t += 8 * 86400_000;
   assert.equal(book.needsLookup('gpt-4o'), true, 'a week later it is checked again');
 });
