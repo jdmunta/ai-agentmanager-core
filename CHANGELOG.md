@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.146.0 (2026-12-22)
+
+### Pick a Claude model from a list, Opus 5.6 included
+
+- The **Model** box in New agents, an agent's Edit and Playbooks suggests the current Claude models with their list prices: Opus 5.6, Sonnet 5.6, Fable 5.2 and Haiku 5.5, then `opus`, `sonnet` and `haiku` (the latest of each in your Claude Code). Any other name can still be typed.
+- The list shows for Claude Code only; Codex and local engines keep their own names. An empty box still means "as configured", and existing agents keep their model.
+- The Models scan knows the prices of Opus 5.6, Sonnet 5.6 and Opus 4.5 (as of 2026-12-22).
+
 ## 1.145.0 (2026-12-21)
 
 ### Run your l2 on intent files first (optional, off by default)
