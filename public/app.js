@@ -6295,6 +6295,8 @@ async function openEdit(a, focus) {
   f.tell.checked = false;
   f.priority.value = String(a.priority ?? 2);
   f.model.value = a.model ?? '';
+  if ((a.engine ?? 'claude') === 'claude') f.model.setAttribute('list', 'claude-models-list');
+  else f.model.removeAttribute('list');
   f.budgetUsd.value = a.budgetUsd ?? '';
   $('#edit-project-row').hidden = noRepo(a);
   $('#edit-tell-row').hidden = !a.intent;
@@ -6604,6 +6606,12 @@ async function loadIsolation() {
 }
 $('#new-form').engine?.addEventListener('change', syncContainerField);
 
+/** The Claude models offered under the Model boxes (Opus 5.6, Sonnet 5.6 and so on, with prices); typing any other name still works. */
+async function loadClaudeModels() {
+  const v = await api('GET', '/claude-models').catch(() => null);
+  $('#claude-models-list').replaceChildren(...(v?.models ?? []).map((m) => Object.assign(document.createElement('option'), { value: m.id, label: m.label })));
+}
+
 async function loadEngines() {
   try {
     const all = await api('GET', '/engines');
@@ -6639,7 +6647,9 @@ async function syncLocalModel(form) {
   if (field) field.hidden = !local;
   if (!local) {
     if (input.dataset.placeholder !== undefined) input.placeholder = input.dataset.placeholder;
-    input.removeAttribute('list');
+    // Claude Code takes the Claude models; another engine has its own names.
+    if (form.engine.value) input.removeAttribute('list');
+    else input.setAttribute('list', 'claude-models-list');
     if (input.dataset.local === input.value) input.value = '';
     return;
   }
@@ -6678,6 +6688,7 @@ async function boot() {
   }
   connectEvents();
   loadEngines();
+  loadClaudeModels();
 }
 
 groupsUi = initGroups({

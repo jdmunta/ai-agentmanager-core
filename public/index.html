@@ -356,7 +356,7 @@
           </label>
           <label>
             Model <span class="hint">optional</span>
-            <input name="model" placeholder="e.g. opus" />
+            <input name="model" placeholder="e.g. opus" list="claude-models-list" />
           </label>
           <label id="engine-field" hidden>
             Engine
@@ -630,6 +630,7 @@
       <div id="standup-body"></div>
     </dialog>
     <datalist id="local-models-list"></datalist>
+    <datalist id="claude-models-list"></datalist>
     <dialog id="ask-dialog">
       <form id="ask-form" method="dialog">
         <h2>Ask an agent</h2>
@@ -854,7 +855,7 @@
             <select name="priority"><option value="0">P0 urgent</option><option value="1">P1 high</option><option value="2">P2 normal</option><option value="3">P3 low</option></select>
           </label>
           <label>Permission mode <select name="permissionMode"></select></label>
-          <label>Model <input name="model" placeholder="as configured" /></label>
+          <label>Model <input name="model" placeholder="as configured" list="claude-models-list" /></label>
         </div>
         <label>Budget <span class="hint">US dollars; empty for the default limit</span><input name="budgetUsd" type="number" min="0.01" step="0.01" placeholder="default" /></label>
         <p class="hint" id="edit-hint">Moving changes only where the agent is listed; its code stays in its own repo and branch. Permission mode and model apply from its next launch.</p>
@@ -1025,7 +1026,7 @@
           <label>Run in these projects <span class="hint">shortcuts, comma or space separated; one agent each</span><input name="projects" placeholder="web api" list="project-options" /></label>
           <div id="pb-defaults"></div>
           <div class="row three">
-            <label>Model <input name="model" placeholder="as configured" /></label>
+            <label>Model <input name="model" placeholder="as configured" list="claude-models-list" /></label>
             <label>Permission mode <select name="permissionMode"><option value="">As configured</option><option value="acceptEdits">Accept edits</option><option value="plan">Plan</option><option value="auto">Auto</option><option value="bypassPermissions">Bypass permissions</option></select></label>
             <label>Priority <select name="priority"><option value="0">P0</option><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select></label>
           </div>

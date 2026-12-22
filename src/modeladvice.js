@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const PRICES_AS_OF = '2026-11-03';
+export const PRICES_AS_OF = '2026-12-22';
 const WEEK = 7 * 86400_000;
 const err = (status, message) => Object.assign(new Error(message), { status });
 
@@ -21,11 +21,14 @@ export const CLAUDE_PRICES = {
   'claude-fable-5-2': [8, 40],
   'claude-fable-5-1': [10, 50],
   'claude-fable-5': [10, 50],
+  'claude-opus-5-6': [4, 20],
   'claude-opus-5-5': [4, 20],
   'claude-opus-5': [5, 25],
   'claude-opus-4-8': [5, 25],
   'claude-opus-4-7': [5, 25],
   'claude-opus-4-6': [5, 25],
+  'claude-opus-4-5': [5, 25],
+  'claude-sonnet-5-6': [2, 10],
   'claude-sonnet-5-5': [2, 10],
   'claude-sonnet-5': [2, 10],
   'claude-sonnet-4-6': [3, 15],
@@ -33,6 +36,32 @@ export const CLAUDE_PRICES = {
   'claude-haiku-4-5': [1, 5],
 };
 const CLAUDE_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
+
+/** The Claude models offered under the Model boxes, newest of each family; Claude Code takes the id or the alias. */
+export const CLAUDE_PICKS = [
+  { id: 'claude-opus-5-6', name: 'Opus 5.6' },
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6' },
+  { id: 'claude-fable-5-2', name: 'Fable 5.2' },
+  { id: 'claude-haiku-5-5', name: 'Haiku 5.5' },
+];
+const ALIASES = [
+  { id: 'opus', name: 'Latest Opus in your Claude Code' },
+  { id: 'sonnet', name: 'Latest Sonnet in your Claude Code' },
+  { id: 'haiku', name: 'Latest Haiku in your Claude Code' },
+];
+
+/** The list for the Model boxes: each pick with its price per 1M tokens, then the aliases. */
+export function claudeModelChoices() {
+  const money = (n) => `$${n < 1 ? n.toFixed(2) : n}`;
+  return {
+    asOf: PRICES_AS_OF,
+    source: CLAUDE_SOURCE,
+    models: [
+      ...CLAUDE_PICKS.map(({ id, name }) => ({ id, label: `${name}, ${money(CLAUDE_PRICES[id][0])} in / ${money(CLAUDE_PRICES[id][1])} out per 1M tokens` })),
+      ...ALIASES.map(({ id, name }) => ({ id, label: name })),
+    ],
+  };
+}
 
 /** A model's name without a provider prefix or date, to match prices: "us.anthropic.claude-opus-4-8-v1:0" -> "claude-opus-4-8". */
 export function baseName(model) {
