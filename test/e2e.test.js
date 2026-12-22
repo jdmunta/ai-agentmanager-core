@@ -9451,7 +9451,7 @@ test('Rattle (off by default): refused while off; on, the agent is told how to w
     assert.deepEqual([v.on, v.ready], [true, { ok: true }]);
     const [a] = (await call('POST', '/agents', { intents: ['Add two numbers'], dir, language: 'rattle' })).body;
     await runningAgent(a.id);
-    const launch = await waitFor(() => launches().find((l) => l.args.includes(a.sessionId)), 20000, 'its launch');
+    const launch = await waitFor(() => launches().find((l) => l.args?.includes(a.sessionId)), 20000, 'its launch');
     const sys = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
     assert.match(sys, /write it in Rattle \(asked for\)[\s\S]*is not Rust, and its proofs are in AnTT[\s\S]*rattle bazel build \/\/\.\.\./);
     assert.ok(sys.includes(path.join(src, 'skills', 'rattle', 'SKILL.md')));
