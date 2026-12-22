@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { ensureHome, expandHome, HOST, loadConfig, paths, PORT, saveConfig } from './config.js';
+import { changeL2 } from './l2design.js';
 import { AgentManager, MACHINE, NO_REPO, projectOf, repoCacheDir, shellNumber } from './manager.js';
 import { Backlog } from './backlog.js';
 import { Races } from './races.js';
@@ -1140,9 +1141,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.post(
     '/agents',
-    wrap((req) => {
+    wrap(async (req) => {
       const { intents, intent, startedBy, ...opts } = req.body ?? {};
       if (opts.kind === 'assistant') throw fail(400, 'Start the assistant with POST /assistant/start');
+      // With your l2 on: it runs on an attached intent file first, and the agent is not started when it cannot (l2design.js).
+      if (manager.l2.settings().on && opts.attachments && !NO_REPO.has(opts.kind) && !opts.builds && !opts.reviewing && !opts.hunting) await manager.designIntent(manager.intentIn(opts.attachments));
       if (opts.autonomy) yourLevel(req);
       if (opts.skills || opts.mcp) yourAttach(req);
       const list = (Array.isArray(intents) ? intents : [intent]).map((i) => String(i ?? '').trim()).filter(Boolean);
@@ -1952,8 +1955,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/races', wrap(() => races.list()));
   // Attachments: copied once to a shared folder and listed in the request every attempt gets.
   // One intent file (intentspec.js) read once for all the agents a team or race starts.
-  const withFiles = ({ attachments, ...body } = {}) => ({ ...body, intentSpec: manager.intentIn(attachments) ?? undefined, intent: manager.withSharedAttachments(body.intent, attachments) });
-  api.post('/races', wrap((req) => races.create(withFiles(req.body ?? {}))));
+  // With your l2 on, it runs on the file first, and one it cannot run on is refused (l2design.js).
+  const withFiles = async ({ attachments, ...body } = {}) => ({ ...body, intentSpec: (await manager.designIntent(manager.intentIn(attachments))) ?? undefined, intent: manager.withSharedAttachments(body.intent, attachments) });
+  api.post('/races', wrap(async (req) => races.create(await withFiles(req.body ?? {}))));
   // Try the other path: the path it weighed and did not take, raced against the one it took (races.js).
   api.post('/agents/:id/try-path', wrap((req) => {
     if (req.headers['x-agentmgr-agent']) throw fail(403, 'Another path is tried when the person asks, not an agent');
@@ -3032,14 +3036,28 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Merged by the person unless an agent asks (an intent file can allow only that, intentspec.js).
   api.post('/agents/:id/land/merge', wrap((req) => landing.merge(req.params.id, { ...(req.body ?? {}), person: !req.headers['x-agentmgr-agent'] })));
   // Intent files (intentspec.js): check one before starting, see where an agent's ids stand, accept the rest as they are.
-  api.post('/intent/check', wrap((req) => {
+  api.post('/intent/check', wrap(async (req) => {
+    const l2Setting = manager.l2.settings();
+    let found;
     try {
-      return manager.intentIn(req.body?.attachments) ?? { none: true };
+      found = manager.intentIn(req.body?.attachments);
     } catch (e) {
       // A file that breaks the schema: its problems, all of them, to show beside it.
-      if (e.problems) return { error: e.message, problems: e.problems };
+      if (e.problems) return { error: e.message, problems: e.problems, l2Setting };
       throw e;
     }
+    if (!found) return { none: true, l2Setting };
+    const { source, ...spec } = found;
+    // With your l2 on: what it decides for this file, or why it could not run (l2design.js).
+    return { ...spec, l2Setting, ...(l2Setting.on ? { l2: await manager.l2.design(source, spec.file) } : {}) };
+  }));
+  // Your l2 on intent files before an agent builds them: off unless you turn it on (l2design.js).
+  api.get('/intent/l2', wrap(() => manager.l2.settings()));
+  api.put('/intent/l2', wrap((req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Whether l2 runs, and which program, is the person\'s setting, not an agent\'s');
+    config.intentDesign = changeL2(config, req.body ?? {});
+    saveConfig({ intentDesign: config.intentDesign });
+    return manager.l2.settings();
   }));
   api.get('/agents/:id/intent', wrap((req) => manager.intentOf(req.params.id)));
   api.post('/agents/:id/intent/accept', wrap((req) => {
@@ -3088,7 +3106,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   }));
   api.get('/teams', wrap(() => teams.list()));
   // Roles you wrote are kept for next time; one an agent made up for its own team is not.
-  api.post('/teams', wrap((req) => teams.create({ ...withFiles(req.body ?? {}), remember: !req.headers['x-agentmgr-agent'] })));
+  api.post('/teams', wrap(async (req) => teams.create({ ...(await withFiles(req.body ?? {})), remember: !req.headers['x-agentmgr-agent'] })));
   api.get('/team-roles', wrap(() => teams.roles()));
   api.delete('/team-roles/:key', wrap((req) => teams.forgetRole(req.params.key)));
   api.post('/teams/:id/plan', wrap((req) => {

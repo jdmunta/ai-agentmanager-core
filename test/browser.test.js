@@ -98,6 +98,44 @@ async function startDaemon(port) {
   }
 }
 
+test('Intent files with your l2: turned on beside the file, its decision shown, and no start while it cannot run', { skip }, async () => {
+  const yaml = (goal) => `id: conv\ngoal: ${goal}\ncapabilities:\n  - id: cap_convert\n    description: Convert\nscale:\n  sustained_rps: 10\n`;
+  const attach = (name, text) => js(`{ const i = document.querySelector('#new-attach input[type=file]'); const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)})); i.files = dt.files; i.dispatchEvent(new Event('change')); }`);
+  const box = () => js(`document.querySelector('#new-intent').textContent.replace(/\\s+/g, ' ').trim()`);
+  const form = `document.querySelector('#new-form')`;
+  await js(`document.querySelector('#new-btn').click()`);
+  await attach('conv.yaml', yaml('Convert temperatures'));
+  await until(`document.querySelector('#new-intent [data-l2-on]')`, 'the switch');
+  assert.equal(await js(`document.querySelector('#new-intent [data-l2-on]').checked`), false, 'off by default');
+  assert.doesNotMatch(await box(), /Promote|could not run/);
+  try {
+    // On, with no program set: l2 is looked for on the PATH (where the tests have none).
+    await js(`{ const c = document.querySelector('#new-intent [data-l2-on]'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); }`);
+    await until(`(await (await fetch('/api/intent/l2')).json()).on`, 'saved');
+    await until(`/l2 could not run on it: l2 was not found/.test(document.querySelector('#new-intent').textContent)`, 'not found', 20_000);
+    await js(`{ const i = document.querySelector('#new-intent [data-l2-command]'); i.value = ${JSON.stringify(path.join(here, 'fake-l2.js'))}; i.dispatchEvent(new Event('change', { bubbles: true })); }`);
+    await until(`/l2 Promote, with your approval: d1 Latency-optimised request path; 2 on the frontier, 1 rejected/.test(document.querySelector('#new-intent').textContent)`, 'its decision', 20_000);
+    assert.match(await box(), /Also kept: d3 Cost-floor plane \(best on cost\)[\s\S]*Rejected: d2 breaks slo_p99/);
+    await width(390);
+    assert.ok(await js(`document.querySelector('#new-dialog').scrollWidth <= document.querySelector('#new-dialog').clientWidth + 1`), 'fits a phone');
+    await width(1600);
+
+    // A file it cannot run on: said beside it, and the agent is not started.
+    await js(`document.querySelector('#new-attach [data-drop]').click()`);
+    await until(`document.querySelector('#new-intent').hidden`, 'gone with the file');
+    await attach('conv.yaml', yaml('L2_FAILS here'));
+    await until(`/l2 could not run on it: .*ValidationError/.test(document.querySelector('#new-intent').textContent)`, 'its reason', 20_000);
+    const before = (await api('GET', '/agents')).length;
+    await js(`${form}.intents.value = 'Build the converter'; ${form}.dir.value = ${JSON.stringify(path.join(home, 'l2-ui'))}; ${form}.requestSubmit()`);
+    assert.match(await js(`document.querySelector('#new-error').textContent`), /l2 could not run on the intent file/);
+    assert.equal((await api('GET', '/agents')).length, before);
+  } finally {
+    await api('PUT', '/intent/l2', { on: false, command: null });
+    await js(`document.querySelector('#new-attach [data-drop]')?.click(); document.querySelector('#new-dialog').open && document.querySelector('#new-dialog').close()`);
+  }
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 before(async () => {
   if (skip) return;
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-browser-'));
