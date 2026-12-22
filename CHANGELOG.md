@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.145.0 (2026-12-21)
+
+### Run your l2 on intent files first (optional, off by default)
+
+With it on (tick **Run l2 on it first** beside an attached intent file in New agents, or `agentmgr intent l2 on --command <path>`), `l2 run` from Software Design Plane L2 searches architectures for the file before the agent starts:
+
+- New agents shows its decision: the design it picked, the others it kept and what each is best at, and the ones rejected for breaking a hard constraint.
+- If l2 cannot run on the file (rejected, not found, or over two minutes), its reason is shown and no agent, team or race is started from it.
+- The agent that builds starts from the picked design and says why where it departs from it; l2's full record is `L2-DESIGN.md` next to its brief. The ids and the language are unchanged, and l2's simulated numbers are not evidence.
+- l2 runs once per file and program.
+
 ## 1.144.0 (2026-12-21)
 
 **Ask agents to back each fix with a check (optional, off by default).**
