@@ -24,6 +24,7 @@ import { parseJsonReply, readSpecDoc, walkthroughHunks } from './brief.js';
 import { DEFAULT_ENGINE, ENGINES, installed } from './engines/index.js';
 import { testCommandOf } from './eval.js';
 import { backFixes } from './proof.js';
+import { prototypeHold } from './memo.js';
 import { pickLine, pickSettings, templateFor, testsFor } from './testpick.js';
 
 export const PREREVIEW_DEFAULTS = { enabled: true, rounds: 4, critics: 2, openPr: true };
@@ -302,7 +303,7 @@ export class PreReview {
 
   /** Could its changes be reviewed here, whether or not rounds are on? */
   can(agent) {
-    return Boolean(agent.kind === 'task' && agent.workdir && !agent.hunting && !agent.fixing && !agent.reviewing && !agent.team && !agent.builds && !agent.raceId && !this.skip(agent) && this.candidates(agent).length);
+    return Boolean(agent.kind === 'task' && agent.workdir && !agent.hunting && !agent.fixing && !agent.reviewing && !agent.team && !agent.builds && !agent.raceId && !prototypeHold(agent) && !this.skip(agent) && this.candidates(agent).length);
   }
 
   /** Is its pull request opened on approval? The setting, or its own autonomy level saying so (autonomy.js). */

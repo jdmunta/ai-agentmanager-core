@@ -293,6 +293,21 @@ export class Notifier {
         this.send('question', a, `wrote what done means (${a.acceptance.points.length} point${a.acceptance.points.length === 1 ? '' : 's'}); agree on it before it starts`);
       }
     }
+    // Its memo, or its prototype, waits for the person (memo.js).
+    if (a.memo?.status === 'review') {
+      const k = `memo:${a.memo.updatedAt}`;
+      if (!s.sent.has(k)) {
+        s.sent.add(k);
+        this.send('question', a, 'wrote its memo; agree on it before anything is built');
+      }
+    }
+    if (a.prototype?.status === 'review' || (a.prototype?.status === 'building' && a.prototype.timeUpAt)) {
+      const k = `prototype:${a.prototype.rounds}`;
+      if (!s.sent.has(k)) {
+        s.sent.add(k);
+        this.send('question', a, a.prototype.status === 'review' ? 'has its prototype to show; continue, change or stop' : 'is out of time on its prototype; look at what it has');
+      }
+    }
     if (a.planReview?.status === 'review') {
       const k = `plan:${a.planReview.updatedAt}`;
       if (!s.sent.has(k)) {

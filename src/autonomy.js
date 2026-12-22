@@ -27,6 +27,7 @@ import { keptPrivate } from './private.js';
 import { memoryKey, memoryText } from './memory.js';
 import { landState } from './tracker.js';
 import { held } from './hold.js';
+import { memoWaits, prototypeHold } from './memo.js';
 
 export const LEVELS = ['ask', 'run', 'pr', 'merge'];
 export const LEVEL_LABEL = { ask: 'Ask me', run: 'Agree, then run', pr: 'Run to pull request', merge: 'Run to merge' };
@@ -421,7 +422,7 @@ export class Autonomy {
     const count = (k) => st.log.filter((e) => e.kind === k).length;
     // While what done means or the plan waits for the person, the agent is asking for exactly that:
     // nothing is answered or nudged for them.
-    const theirs = this.manager.acceptanceWaits(agent) || Boolean(agent.planReview && agent.planReview.status !== 'approved');
+    const theirs = memoWaits(agent) || agent.prototype?.status === 'review' || this.manager.acceptanceWaits(agent) || Boolean(agent.planReview && agent.planReview.status !== 'approved');
 
     if (s.answers && !theirs) {
       // Questions in QUESTIONS.md and plans are Decide's (advisor.js); the one it stopped on in its terminal is ours.
@@ -650,6 +651,8 @@ export class Autonomy {
       const pre = agent.preReview;
       if (['reviewing', 'fixing'].includes(pre?.status)) return;
       if (pre && pre.status !== 'approved') return this.hold(id, key, pre.status === 'stalled' ? `The review rounds did not approve its changes (${pre.round} ${pre.round === 1 ? 'round' : 'rounds'}).` : 'Its changes were not approved by the review rounds.');
+      const undecided = prototypeHold(agent);
+      if (undecided) return this.hold(id, key, `${undecided}.`);
       if (this.manager.acceptanceWaits(agent)) return this.hold(id, key, 'What done means is not agreed yet.');
       const own = v.results?.confidence;
       if (own && own.percent < s.minBuildConfidence) return this.hold(id, key, `The agent's own confidence in this is ${own.percent}%${own.why ? `: ${own.why}` : ''}.`);

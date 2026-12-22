@@ -9,6 +9,7 @@
 // a branch of its own and opened as a pull request whose base is the part below (the first on the
 // branch the work came from). A part is never merged before the one below it, by Land, the train,
 // autopilot or Eval; once the part below has merged, the next is moved onto the base branch.
+import { mustBeDecided } from './memo.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -279,6 +280,7 @@ export class Stacks {
     if (whole && !replace) throw err(409, `It has a pull request open for the whole change (${whole.url}): tick Replace it to close that one, with links to the stack`);
     if (!(await git.hasRemote(c.dir))) throw err(409, 'The repository has no "origin" remote to push to');
     if (this.busy.has(c.agent.id)) throw err(409, 'Already checking or opening this stack');
+    mustBeDecided(c.agent); // a prototype, until you decide on it (memo.js)
     this.manager.plugins?.check?.('agent.pr', { agent: this.manager.auditView(c.agent), title: s.parts[0].title, draft: false });
     this.busy.add(c.agent.id);
     try {

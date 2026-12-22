@@ -3059,3 +3059,15 @@ body.held .toast { bottom: 76px; }
 .adapt-note { width: 100%; margin: 6px 0; }
 .adapt-list { margin: 0; padding: 0; list-style: none; }
 .adapt-list li { padding: 5px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+
+/* Memo first and the prototype (memo.js) */
+.memo-part { display: block; margin: 10px 0; }
+.memo-part textarea { display: block; field-sizing: content; max-height: 40vh; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; font-size: 14px; padding: 6px 8px; resize: vertical; }
+.memo-head { margin: 10px 0 2px; }
+.memo-text { overflow-wrap: anywhere; font-size: 13px; }
+.memo-text pre { overflow-x: auto; }
+.memo-asks { border-left: 3px solid var(--accent); padding-left: 10px; margin: 10px 0; }
+.memo-proto h3 { margin: 0 0 4px; font-size: 15px; }
+.memo-agreed { margin-top: 12px; }
+.tag.memo-review { color: var(--accent); }
+@media (max-width: 800px) { .memo-part textarea { font-size: 16px; } }

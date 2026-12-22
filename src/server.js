@@ -403,6 +403,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     managed: (id) => manager.store.get(id)?.startedBy === 'big-task' || backlog.items().some((it) => it.agentId === id && (String(it.owner ?? '').startsWith('big:') || (['active', 'review'].includes(it.status) && backlog.levelFor(it) !== 'off'))),
     log: (m) => console.log(`[agentmgr] ${m}`),
   });
+  manager.on('prototype-goes-on', (agent) => backlog.goesOn(agent.id));
   // Backlog work the scorecard calls ready goes on to a pull request (and merged) by itself.
   const autopilot = new Autopilot({ manager, store, backlog, review, landing, config });
   manager.inboxSources.push(() => autopilot.inbox());
@@ -660,7 +661,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       return {
         working: views.filter((v) => ['planning', 'working', 'blocked'].includes(v.brief?.status) || (v.runtime.running && v.brief?.status !== 'done')),
         backlog: backlog.view().items.filter((it) => it.projectKey === p.key && ['queued', 'active', 'review', 'blocked'].includes(it.status)),
-        waiting: views.filter((v) => v.runtime.attention || v.runtime.waiting || v.planReview?.status === 'review' || (v.acceptance?.status === 'review' && v.acceptance.wait) || (v.questions ?? []).some((q) => !q.answer)),
+        waiting: views.filter((v) => v.runtime.attention || v.runtime.waiting || v.planReview?.status === 'review' || v.memo?.status === 'review' || v.prototype?.status === 'review' || (v.acceptance?.status === 'review' && v.acceptance.wait) || (v.questions ?? []).some((q) => !q.answer)),
         prs,
         failing: prs.filter((x) => x.checks?.state === 'failed'),
         bugs: openFindings(p).filter((f) => ['critical', 'high'].includes(f.severity)),
@@ -1295,6 +1296,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   };
   api.post('/agents/:id/acceptance/agree', wrap((req) => (person(req), manager.agreeAcceptance(req.params.id, req.body?.points))));
   api.post('/agents/:id/acceptance/skip', wrap((req) => (person(req), manager.skipAcceptance(req.params.id))));
+  // Memo first and the prototype (memo.js): read by anyone, decided by the person.
+  const decides = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'The memo and the prototype are decided by the person, not by an agent');
+  };
+  api.get('/agents/:id/memo', wrap((req) => manager.memos.view(req.params.id)));
+  api.post('/agents/:id/memo/agree', wrap((req) => (decides(req), manager.memos.agree(req.params.id, req.body?.memo))));
+  api.post('/agents/:id/memo/changes', wrap((req) => (decides(req), manager.memos.changes(req.params.id, req.body?.note))));
+  api.post('/agents/:id/memo/skip', wrap((req) => (decides(req), manager.memos.skip(req.params.id))));
+  api.post('/agents/:id/prototype/decide', wrap((req) => (decides(req), manager.memos.decide(req.params.id, req.body ?? {}))));
+  api.post('/agents/:id/prototype/extend', wrap((req) => (decides(req), manager.memos.extend(req.params.id, req.body?.time))));
   // Outcome proof (outcome.js): what is measured, read before and after it ships. Yours to agree on.
   api.get('/agents/:id/outcome', wrap((req) => outcomes.view(req.params.id)));
   api.put('/agents/:id/outcome', wrap((req) => (person(req), outcomes.agree(req.params.id, req.body ?? {}))));

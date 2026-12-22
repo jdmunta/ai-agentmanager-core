@@ -2978,6 +2978,56 @@ test('Production readiness: a project checked, the agent\'s evidence shown and t
   await api('PUT', '/readiness/template', { reset: true });
 });
 
+test('Memo first: asked for in New agent, agreed on from the inbox, then the prototype decided on', { skip }, async () => {
+  const f = `document.querySelector('#new-form')`;
+  await js(`document.querySelector('#new-btn')?.click()`);
+  assert.deepEqual(await js(`[${f}.memoFirst.checked, document.querySelector('#new-prototype').hidden]`), [false, true], 'off unless asked for');
+  await js(`${f}.memoFirst.click()`);
+  assert.deepEqual(await js(`[document.querySelector('#new-prototype').hidden, ${f}.prototype.value, ${f}.acceptance.disabled]`), [false, '4h', true]);
+  await js(`${f}.memoFirst.click(); document.querySelector('#new-dialog').close()`);
+
+  const [a] = await api('POST', '/agents', { intents: ['Make a tip calculator'], prototype: '1h' });
+  const briefs = path.join(home, 'briefs', a.id);
+  fs.mkdirSync(briefs, { recursive: true });
+  fs.writeFileSync(path.join(briefs, 'MEMO.md'), '## What and why\nTips <b>fast</b>\n## Who it is for\nSam\n## What it is not\n- Accounting\n## Done looks like\n- 20% of 50 shows 10\n## Smallest proof\n- One page\n## Questions for you\n- Is it Sam?\n');
+  const card = (k) => `document.querySelector('#inbox-view [data-need="${k}:${a.id}"]')`;
+  await js(`document.querySelector('[data-tab="inbox"]').click()`);
+  await until(card('memo'), 'its memo in the inbox', 30_000);
+  assert.match(await js(`${card('memo')}.textContent.replace(/\\s+/g, ' ')`), /Tips <b>fast<\/b>.*For Sam.*It is not\s*Accounting.*It asks you\s*Is it Sam\?.*builds nothing until you agree/);
+  await js(`${card('memo')}.querySelector('[data-ib="memo-open"]').click()`);
+  const dlg = `document.querySelector('#memo-dialog')`;
+  const part = (k) => `${dlg}.querySelector('[data-part="${k}"]')`;
+  await until(`${dlg}.open && ${part('who')}`, 'the memo, to edit');
+  // What is typed survives the page's updates.
+  await js(`(() => { const t = ${part('not')}; t.value += '\\nA phone app'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await api('PATCH', `/agents/${a.id}`, { priority: 'P1' });
+  await sleep(400);
+  assert.equal(await js(`${part('not')}.value`), 'Accounting\nA phone app');
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().width <= 390 && ${dlg}.scrollWidth <= ${dlg}.clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`${dlg}.querySelector('[data-memo="agree"]').click()`);
+  await until(`!${dlg}.open && !${card('memo')}`, 'agreed, and out of the inbox');
+  assert.deepEqual((await api('GET', `/agents/${a.id}`)).memo.memo.not, ['Accounting', 'A phone app']);
+
+  // The prototype: its report, a change that needs a note, then continue.
+  fs.writeFileSync(path.join(briefs, 'PROTOTYPE.md'), '## What works\nThe tip shows <img src=x onerror="window.hurt=1">\n## Cut\nSplitting\n## Recommendation\nContinue. It is quick.\n');
+  await until(card('prototype'), 'its prototype in the inbox', 30_000);
+  assert.match(await js(`${card('prototype')}.textContent.replace(/\\s+/g, ' ')`), /ready to see.*recommends: Continue\. It is quick\./);
+  await js(`${card('prototype')}.querySelector('[data-ib="memo-open"]').click()`);
+  await until(`${dlg}.open && /What works/.test(${dlg}.textContent)`, 'the prototype');
+  assert.equal(await js(`window.hurt ?? null`), null);
+  await js(`${dlg}.querySelector('[data-memo="change"]').click()`);
+  assert.equal(await js(`document.activeElement === ${dlg}.querySelector('[data-note]')`), true, 'a change needs a note');
+  await js(`${dlg}.querySelector('[data-memo="continue"]').click()`);
+  await until(`!${dlg}.open && !${card('prototype')}`, 'decided');
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`/Memo agreed.*Prototype continued/.test(document.querySelector('.memo-row')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'on its page');
+  await api('DELETE', `/agents/${a.id}`);
+});
+
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {
   const repo = path.join(home, 'accept-repo');
   fs.mkdirSync(repo, { recursive: true });

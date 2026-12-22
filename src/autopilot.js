@@ -15,6 +15,7 @@ import { autonomySettings, leftOut } from './autonomy.js';
 import { landState, unstable } from './tracker.js';
 import { jobFailed } from './health.js';
 import { held } from './hold.js';
+import { prototypeHold } from './memo.js';
 
 export const AUTOPILOT_LEVELS = ['off', 'pr', 'merge'];
 export const AUTOPILOT_LABEL = { off: 'Off', pr: 'Open pull requests', merge: 'Merge' };
@@ -100,6 +101,7 @@ export class Autopilot {
     if (level === 'off' && !ap.ship) return;
     if (ap.state === 'held' && ap.round === it.reviewAt) return;
     if (this.manager.view(agent).runtime.busy) return;
+    if (prototypeHold(agent)) return; // yours to decide on first (memo.js); its page and the inbox say so
     // Its changes are being reviewed in rounds (prereview.js): what comes out of that is scored and shipped.
     if (['reviewing', 'fixing'].includes(agent.preReview?.status)) return;
     if (agent.preReview?.status === 'stalled') return this.hold(it, `The review rounds did not approve its changes (${agent.preReview.round} ${agent.preReview.round === 1 ? 'round' : 'rounds'}): see what is still open on the agent.`);

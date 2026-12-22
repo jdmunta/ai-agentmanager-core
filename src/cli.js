@@ -341,6 +341,8 @@ export async function main(argv) {
     .option('--plan', 'while a repo URL clones, plan the task with Claude (moves into the repo when ready)')
     .option('--no-design-doc', 'no design doc for this agent (on by default: "designDoc" in config.json)')
     .option('--acceptance', 'agree on what done means first: the agent writes its points and waits for "agentmgr acceptance <agent> --agree"')
+    .option('--memo', 'memo first: the agent writes a one-page memo (what and why, who for, what it is not, the smallest proof) and builds nothing until "agentmgr memo <agent> --agree"')
+    .option('--prototype [time]', 'after the memo, only the smallest proof, by a time limit (30m, 4h, 2d; 4h without one); then you decide: "agentmgr prototype <agent> continue", change or stop')
     .option('--outcome', 'measure the outcome after it ships: the agent proposes the number and its command; agree with "agentmgr outcome <agent> --agree"')
     .option('--autonomy <level>', 'how far it goes without you: ask (the default), run (you agree on what done means, then routine questions are answered and nudges sent for you), pr (and its pull request is opened), merge (and merged when everything says ready)')
     .option('--demo-page', 'make a sample demo page of the change, published as an Artifact')
@@ -379,6 +381,8 @@ export async function main(argv) {
         plan: opts.plan,
         designDoc: cmd.getOptionValueSource('designDoc') === 'cli' ? opts.designDoc : undefined,
         acceptance: opts.acceptance || undefined,
+        memoFirst: opts.memo || undefined,
+        prototype: opts.prototype || undefined,
         outcome: opts.outcome || undefined,
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
@@ -892,6 +896,66 @@ export async function main(argv) {
       const v = o.keep || o.allow || o.reset ? await api('POST', `/agents/${a.id}/private`, { private: o.keep ? true : o.allow ? false : null, note: o.note ?? '' }) : a;
       if (v.keptPrivate) console.log(`${bold('Kept private.')} ${v.keptPrivate.why}\n${dim(`Nothing of it is published or sent by the app. Allow sharing: agentmgr private ${a.id} --allow`)}`);
       else console.log(v.idea?.allowed ? `${green('✓')} Sharing is allowed (you said so).` : `Not kept private: nothing in it was read as new. ${dim(`Keep it private anyway: agentmgr private ${a.id} --keep`)}`);
+    });
+
+  program
+    .command('memo')
+    .description('Memo first: the one-page memo an agent wrote before building (agentmgr add --memo). Edit it, agree on it or send it back; its work is then checked against it')
+    .argument('<agent>')
+    .option('--agree', 'agree on the memo (as the agent wrote it, or as changed by --set)')
+    .option('--set <part=text>', 'replace a part: what, who, not, done, proof, features or custom; separate the lines of a list with |; repeat for more. Agrees on the result', collect)
+    .option('--changes <note>', 'send it back with what to change')
+    .option('--skip', 'stop waiting: the agent goes ahead without a memo or a prototype')
+    .option('--json', 'print it as JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { SECTIONS, memoMarkdown } = await import('./memo.js');
+      if (opts.skip) {
+        await api('POST', `/agents/${a.id}/memo/skip`);
+        return console.log(`${green('✓')} ${bold(a.name)} goes ahead without a memo`);
+      }
+      if (opts.changes) {
+        await api('POST', `/agents/${a.id}/memo/changes`, { note: opts.changes });
+        return console.log(`${green('✓')} Sent back to ${bold(a.name)}`);
+      }
+      if (opts.agree || opts.set?.length) {
+        const memo = {};
+        for (const s of opts.set ?? []) {
+          const m = /^(\w+)=([\s\S]*)$/.exec(s);
+          const part = SECTIONS.find((x) => x.key === m?.[1]?.toLowerCase());
+          if (!part) throw new Error(`--set takes part=text, with part one of ${SECTIONS.map((x) => x.key).join(', ')}`);
+          memo[part.key] = part.max ? m[2].split('|').map((l) => l.trim()).filter(Boolean) : m[2];
+        }
+        await api('POST', `/agents/${a.id}/memo/agree`, { memo });
+        console.error(`${green('✓')} Agreed on the memo for ${bold(a.name)}`);
+      }
+      const v = await api('GET', `/agents/${a.id}/memo`);
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      process.stdout.write(memoMarkdown(v));
+      if (v.status === 'review') console.log(dim(`\nAgree: agentmgr memo ${a.slug ?? a.id} --agree   (change parts with --set who="…", or send it back with --changes "…")`));
+    });
+
+  program
+    .command('prototype')
+    .description("An agent's prototype: what it shows, and your decision. continue: build it properly; change: another round (with --note); stop: go no further. No pull request is opened or merged by the app before you continue")
+    .argument('<agent>')
+    .argument('[decision]', 'continue, change or stop')
+    .option('--note <text>', 'what to change, or why')
+    .option('--time <time>', 'for change: the time limit of the next round (30m, 4h, 2d)')
+    .option('--extend <time>', 'give the one being built more time')
+    .option('--json', 'print it as JSON')
+    .action(async (ref, choice, opts) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { memoMarkdown } = await import('./memo.js');
+      if (opts.extend) await api('POST', `/agents/${a.id}/prototype/extend`, { time: opts.extend });
+      if (choice) await api('POST', `/agents/${a.id}/prototype/decide`, { choice, note: opts.note, time: opts.time });
+      const v = await api('GET', `/agents/${a.id}/memo`);
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      if (!v.prototype) throw new Error('This agent has no prototype (agentmgr add --prototype 4h)');
+      process.stdout.write(memoMarkdown(v));
+      if (v.prototype.status === 'review') console.log(dim(`\nDecide: agentmgr prototype ${a.slug ?? a.id} continue | change --note "…" | stop`));
     });
 
   program
