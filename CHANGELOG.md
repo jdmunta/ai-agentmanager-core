@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.150.1 (2026-12-23)
+
+**Two fixes: live browser tabs and scans in the side panel.**
+
+- A live browser tab no longer fails now and then with "browser closed": the clean-up of idle browsers could close Chrome while it was still starting.
+- An Aikido or Models scan in the side panel no longer stays on "Scanning…" after one lost connection: the panel looks again until the result is there.
+
 ## 1.150.0 (2026-12-23)
 
 **Memos, docs reviews and design docs you can share, with drawn diagrams.**
