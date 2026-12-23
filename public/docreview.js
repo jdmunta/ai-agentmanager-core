@@ -17,7 +17,7 @@ const VERDICT_CLASS = { ready: 'rec-ok', revise: 'rec-warn', rethink: 'rec-bad' 
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const ACCEPT = '.pdf,.docx,.doc,.rtf,.odt,.md,.markdown,.txt,.html,.htm,text/*';
 
-export function initDocReview({ api, $, esc, ago, toast }) {
+export function initDocReview({ docShare, api, $, esc, ago, toast }) {
   const dialog = $('#docreview-dialog');
   const body = $('#docreview-body');
   let data = null;
@@ -25,6 +25,7 @@ export function initDocReview({ api, $, esc, ago, toast }) {
   let shown = 'findings';
   let sure = null; // a review whose Delete was pressed once
   let draft = { text: '', name: '', from: '' }; // the doc of the form, kept while it is open
+  let sharedRun = null; // the result whose PDF and Google Doc were asked about
   let again = null; // a review whose doc is being replaced before Review again
 
   async function load() {
@@ -77,7 +78,8 @@ export function initDocReview({ api, $, esc, ago, toast }) {
     const last = lastResult(r);
     const run = r.runs[0];
     const head = `<p class="hint">${r.source?.from ? `<a href="${esc(r.source.from)}" target="_blank" rel="noopener">${esc(r.source.from)}</a> · ` : r.source?.name ? `${esc(r.source.name)} · ` : ''}${plural(Math.round(r.chars / 6), 'word')}${r.lenses?.length ? ` · ${r.lenses.map((k) => esc(data.lenses[k])).join(', ')}` : ''}${last ? ` · reviewed ${ago(last.doneAt)}` : ''}${r.running && last ? ' · <b>reviewing again now</b>' : ''}</p>`;
-    const acts = `<div class="prd-bar"><button class="small" data-doc-act="back">← All reviews</button>${r.running ? '' : '<button class="small" data-doc-act="run">Review again</button><button class="small" data-doc-act="newer" title="Paste, attach or read the changed doc, then review it">Changed doc…</button>'}${last ? '<button class="small" data-doc-act="copy">Copy</button><button class="small" data-doc-act="download">Download .md</button>' : ''}</div>`;
+    const acts = `<div class="prd-bar"><button class="small" data-doc-act="back">← All reviews</button>${r.running ? '' : '<button class="small" data-doc-act="run">Review again</button><button class="small" data-doc-act="newer" title="Paste, attach or read the changed doc, then review it">Changed doc…</button>'}${last ? '<button class="small" data-doc-act="copy">Copy</button><button class="small" data-doc-act="download">Download .md</button>' : ''}${last ? docShare.html('review', r.id, { fresh: sharedRun !== last.doneAt }) : ''}</div>`;
+    sharedRun = last?.doneAt;
     if (!last) return `${acts}<h3>${esc(r.title)}</h3>${head}<p class="hint">${r.running ? 'Reading the doc. The review comes here when it is done, in a minute or two.' : run?.error ? esc(run.error) : 'Not reviewed yet.'}</p>`;
     const res = last.result;
     const since = res.since;

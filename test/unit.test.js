@@ -2071,6 +2071,7 @@ test('design doc instructions: short, three diagrams at most, published as an Ar
   assert.match(designDocPrompt('/b/DESIGN.md', { afterApproval: true }), /settled and approved/);
   assert.match(p, /Always write and publish it, even for a small or one-line change/, 'small tasks do not skip the Artifact');
   assert.match(p, /never because the change is small/);
+  assert.match(p, /never Mermaid code: run `agentmgr design-page`[^\n]*\/b\/DESIGN\.html/);
 });
 
 test('google drive: HTML for conversion, the publish instructions, and only sane ids from the reply', async () => {
@@ -2080,6 +2081,14 @@ test('google drive: HTML for conversion, the publish instructions, and only sane
   assert.match(html, /<h1>Design: x<\/h1>/);
   assert.match(html, /drawn in AI Agent Manager or on the <a href="https:\/\/claude.ai\/artifact\/1">design page<\/a>/);
   assert.doesNotMatch(driveHtml('Spec', '# Spec\n- a\n'), /Diagrams are/);
+  // Drawn: the picture is in, no Mermaid left; one that could not be drawn stays code.
+  const two = '# D\n```mermaid\nflowchart LR\n  A-->B\n```\ntext\n```mermaid\nnope\n```\n';
+  const pic = { png: Buffer.from('x'), width: 1240, height: 100 };
+  assert.match(driveHtml('D', two, { pictures: [pic, pic] }), /<img alt="Diagram" src="data:image\/png;base64,eA==" width="620" height="50">/);
+  assert.doesNotMatch(driveHtml('D', two, { pictures: [pic, pic] }), /flowchart|Diagrams are/);
+  assert.match(driveHtml('D', two, { pictures: [pic, { error: 'x' }] }), /Diagrams are[\s\S]*<img[\s\S]*nope/);
+  const asFile = drivePrompt({ folderTitle: 'x', folderId: null, docs: [{ key: 'doc', title: 'D', html: '<p>s</p>', file: 'sha256:ab:/tmp/doc.html' }], trash: [] });
+  assert.match(asFile, /base64Content = its file attribute[\s\S]*Only if create_file does not take file references[\s\S]*file="sha256:ab:\/tmp\/doc\.html"/);
   const first = drivePrompt({ folderTitle: 'x (AI Agent Manager)', folderId: null, docs: [{ key: 'spec', title: 'Spec: x', html: '<p>s</p>' }], trash: [] });
   assert.match(first, /create one with create_file: no content, mime type application\/vnd.google-apps.folder/);
   assert.match(first, /<document key="spec" title="Spec: x">\n<p>s<\/p>\n<\/document>/);
@@ -13745,6 +13754,115 @@ test('google drive: the file id in a link, and the text from the read tool, not 
   assert.deepEqual(driveReadFrom('My doc\n---\nIts text'), { title: 'My doc', text: 'Its text' }, 'a plain reply');
   assert.throws(() => driveReadFrom(ev({ type: 'result', result: 'ERROR: no access' })), /Google Drive: no access/);
   assert.throws(() => driveReadFrom(ev({ type: 'result', result: '' })), /returned no text/);
+});
+
+test('share a memo or a docs review: what is in the document, text kept as text, one Google Doc at a time and private work held', async () => {
+  const { DocShares, docHtml, docReviewDoc, fileName, memoDoc, readable } = await import('../src/docshare.js');
+  const { memoTitle, parseMemo, parseReport } = await import('../src/memo.js');
+  const { docReviewFrom } = await import('../src/docreview.js');
+  assert.deepEqual([readable('tip-calculator'), readable('Tips, fast'), readable('api')], ['Tip calculator', 'Tips, fast', 'Api']);
+  assert.deepEqual([memoTitle('# Memo: Tip helper\n## What'), memoTitle('# Tip helper'), memoTitle('# Memo\n## What'), memoTitle('## What')], ['Tip helper', 'Tip helper', null, null]);
+  const memo = parseMemo('## What and why\nTips **fast** <img src=x onerror=alert(1)> ![p](https://x.test/p.png) [bad](javascript:alert(1)) [ok](https://ok.test)\n## Who it is for\nSam\n## What it is not\n- Accounting\n## Done looks like\n- 20% of 50 shows 10\n## Questions for you\n- Is it Sam?\n');
+  const agent = { id: 'a1', name: 'tip-calculator', memo: { status: 'review', memo } };
+  const draft = memoDoc(agent);
+  assert.deepEqual([draft.title, draft.facts, fileName(draft)], ['Tip calculator', ['Draft, not agreed yet'], 'memo-tip-calculator.pdf']);
+  for (const google of [false, true]) {
+    const html = docHtml(draft, { google });
+    assert.match(html, /Tips <strong>fast<\/strong> &lt;img src=x onerror=alert\(1\)&gt; p bad <a href="https:\/\/ok\.test">ok<\/a>/, 'no HTML, pictures or script links of its own');
+    assert.match(html, /Open questions[\s\S]*Is it Sam\?/);
+    assert.equal(/ class="(?!data)/.test(html), !google, 'Google Docs gets the styles on the elements');
+  }
+  const report = parseReport('## What works\nIt adds\n## Recommendation\ncontinue. Quick.');
+  const agreed = { ...agent, memo: { status: 'agreed', memo, title: 'Tip helper', agreedAt: '2026-12-22T12:00:00Z' }, prototype: { status: 'review', minutes: 60, report } };
+  const html = docHtml(memoDoc(agreed));
+  assert.match(html, /<h1>Tip helper<\/h1>[\s\S]*Agreed December 22, 2026[\s\S]*What the prototype showed[\s\S]*Recommendation: Continue/);
+  assert.doesNotMatch(html, /Open questions/);
+  assert.match(docHtml(memoDoc({ ...agreed, prototype: { ...agreed.prototype, status: 'stop', decision: { choice: 'stop', note: 'Too slow' } } })), /Decision: Stop[\s\S]*Too slow/);
+  assert.throws(() => memoDoc({ name: 'x', memo: { status: 'writing', memo: null } }), /not written its memo/);
+
+  const text = 'It must be fast.\nIt may be slow.';
+  const result = docReviewFrom({ kind: 'design', verdict: 'revise', summary: 'Close.', findings: [{ severity: 'high', area: 'clarity', quote: 'It must be fast.', issue: 'How fast?', suggestion: 'Under 1 s' }, { severity: 'low', area: 'clarity', quote: 'Never <b>said</b>', issue: 'x' }], contradictions: [{ what: 'Two speeds', quotes: ['It must be fast.', 'It may be slow.'] }], missing: [{ what: 'Rollback', why: 'No way back', severity: 'high' }], questions: ['Who owns it?'], strengths: ['Short'] }, text);
+  const review = { id: 'r1', title: 'Speed <1>', source: { from: 'https://docs.google.com/document/d/abc' }, runs: [{ error: 'x' }, { result, doneAt: '2026-12-22T12:00:00Z' }] };
+  const page = docHtml(docReviewDoc(review));
+  assert.match(page, /<h1>Speed &lt;1&gt;<\/h1>[\s\S]*Reviewed December 22, 2026[\s\S]*Revise first[\s\S]*Two speeds[\s\S]*F1[\s\S]*Write instead:<\/b> Under 1 s[\s\S]*Never &lt;b&gt;said&lt;\/b&gt;”[^\n]*not found in the document as quoted[\s\S]*Rollback[\s\S]*Who owns it\?[\s\S]*Short/);
+  assert.throws(() => docReviewDoc({ title: 'x', runs: [] }), /not been reviewed/);
+
+  // The Google Doc: one at a time, its link kept, old once the memo changes, the earlier one left; a failure said.
+  const sent = [];
+  let reply = async (d) => (sent.push(d), { folderId: 'F1', id: 'D', url: `https://docs.google.com/document/d/D${sent.length}/edit` });
+  const told = [];
+  const agents = { a1: agreed };
+  const shares = new DocShares({ manager: { mustGet: (id) => agents[id] }, store: { data: {}, save() {} }, reviewOf: () => review, publish: (d) => reply(d), pdf: async () => Buffer.from('%PDF-'), onChange: (d) => told.push(d) });
+  assert.deepEqual([shares.view('memo', 'a1').url, shares.view('memo', 'a1').current], [null, false]);
+  assert.equal(shares.google('memo', 'a1').busy, true);
+  assert.equal(shares.google('memo', 'a1').busy, true);
+  await shares.done;
+  assert.equal(sent.length, 1, 'pressed twice, made once');
+  assert.deepEqual([sent[0].title, sent[0].folderId, told], ['Memo: Tip helper', null, [{ kind: 'memo', ref: 'a1' }]]);
+  assert.equal(shares.view('memo', 'a1').current, true);
+  agents.a1 = { ...agreed, memo: { ...agreed.memo, memo: { ...memo, who: 'Ada' } } };
+  assert.deepEqual([shares.view('memo', 'a1').url, shares.view('memo', 'a1').current], ['https://docs.google.com/document/d/D1/edit', false]);
+  reply = async () => { throw new Error('not linked'); };
+  shares.google('memo', 'a1');
+  await shares.done;
+  assert.deepEqual([shares.view('memo', 'a1').error, shares.view('memo', 'a1').url, sent.length], ['not linked', 'https://docs.google.com/document/d/D1/edit', 1]);
+  agents.a1 = { ...agreed, idea: { private: true } };
+  assert.throws(() => shares.google('memo', 'a1'), /held: this work is kept private/);
+  assert.equal((await shares.file('memo', 'a1')).pdf.toString(), '%PDF-', 'a PDF stays on this computer');
+  shares.pdf = async () => { throw new Error('No Chrome'); };
+  const f = await shares.file('review', 'r1');
+  assert.deepEqual([f.pdf, /No Chrome[^<]*Save as PDF/.test(f.html)], [undefined, true], 'without Chrome: the page, to print');
+  assert.throws(() => shares.view('poem', 'x'), /No document of kind/);
+});
+
+test('design doc: its Mermaid drawn into the page to publish, invalid ones named, and code only when nothing can draw', async () => {
+  const { DocShares, designDoc, docHtml, markdownBlocks, withPictures } = await import('../src/docshare.js');
+  const { mermaidBlocks, upright } = await import('../src/drawn.js');
+  const md = '# Design: Tip `calc`\n## Summary\nOne page.\n## Architecture\n```mermaid\nflowchart LR\n  A --> B\n```\n- a <script>x</script>\n### Small\n```js\n## not a heading\n```\n## Data flow\n```mermaid\nnope\n```\n';
+  assert.deepEqual(mermaidBlocks(md), ['flowchart LR\n  A --> B', 'nope']);
+  assert.deepEqual(markdownBlocks(md).map((b) => Object.keys(b)[0]), ['h', 'h', 'md', 'h', 'diagram', 'md', 'h', 'diagram']);
+  assert.deepEqual([upright('flowchart LR\n A-->B'), upright('graph RL;A-->B'), upright('flowchart TD\nA'), upright('sequenceDiagram')], ['flowchart TB\n A-->B', 'graph TB;A-->B', null, null]);
+  const doc = designDoc({ id: 'x', name: 'tip-calc' }, () => ({ markdown: md, updatedAt: '2026-12-22T12:00:00Z' }));
+  assert.deepEqual([doc.kind, doc.title, doc.facts], ['Technical design', 'Tip `calc`', ['Updated December 22, 2026']]);
+  assert.throws(() => designDoc({ id: 'x', name: 'n' }, () => null), /not written its design doc/);
+  const draw = async (src) => src.map((s) => (s === 'nope' ? { error: 'No diagram type' } : { png: Buffer.from('x'), width: 1240, height: 100 }));
+  const got = await withPictures(doc, { draw });
+  assert.deepEqual(got.errors, ['Diagram 2: No diagram type']);
+  const html = docHtml(got.doc);
+  assert.match(html, /<h2>Architecture<\/h2>\n<p class="diagram"><img alt="Diagram" src="data:image\/png;base64,eA=="/);
+  assert.doesNotMatch(html, /flowchart|<script>/);
+  assert.match(html, /<pre><code>nope<\/code><\/pre>/);
+  assert.match(docHtml(got.doc, { google: true }), /width="620" height="50"[\s\S]*see the PDF of this document/);
+  // The page written beside the doc, for the agent to publish.
+  const id = 'dp1';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-design-'));
+  try {
+    const shares = new DocShares({ manager: { mustGet: () => ({ id, name: 'tip-calc' }) }, store: { data: {}, save() {} }, draw, dirOf: () => dir, design: () => ({ markdown: md, updatedAt: '2026-12-22T12:00:00Z' }) });
+    const r = await shares.designPage(id);
+    assert.deepEqual([path.basename(r.path), r.diagrams, r.errors.length], ['DESIGN.html', 2, 1]);
+    assert.match(fs.readFileSync(r.path, 'utf8'), /data:image\/png/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('design doc: Mermaid really drawn by this computer\'s Chrome', { skip: !(await import('../src/livebrowser.js')).findBrowser() && 'no Chrome here' }, async () => {
+  const { drawMermaid } = await import('../src/drawn.js');
+  const long = `flowchart LR\n${Array.from({ length: 9 }, (_, i) => `  N${i}[A fairly long step ${i}] --> N${i + 1}[A fairly long step ${i + 1}]`).join('\n')}`;
+  const [ok, loose, bad, tall] = await drawMermaid(['sequenceDiagram\n  A->>B: hi', 'flowchart LR\n  A[Get(x)] --> B', 'not mermaid', long]);
+  assert.equal(ok.png.subarray(1, 4).toString(), 'PNG');
+  assert.ok(ok.width > 50 && ok.height > 50);
+  assert.equal(loose.error, undefined, 'a label Mermaid refuses is quoted');
+  assert.match(bad.error, /No diagram type/);
+  assert.ok(tall.height > tall.width, 'a long row is stood up to be readable');
+});
+
+test('share: a real PDF from this computer\'s Chrome', { skip: !(await import('../src/livebrowser.js')).findBrowser() && 'no Chrome here' }, async () => {
+  const { docHtml, docPdf } = await import('../src/docshare.js');
+  const html = docHtml({ kind: 'Memo', title: 'Tips', facts: ['Draft'], blocks: [{ lead: 'Fast.' }, { list: Array.from({ length: 90 }, (_, i) => `Line ${i}`) }] });
+  const pdf = await docPdf(html, { foot: 'Memo: Tips' });
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(Number(/\/Type\s*\/Pages[\s\S]*?\/Count (\d+)/.exec(pdf.toString('latin1'))?.[1] ?? 2) >= 2, 'more than a page');
 });
 
 test('docs review: one run at a time, not deleted while it runs, and a run cut off by a restart says so', async () => {

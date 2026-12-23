@@ -91,6 +91,7 @@ import { initUpdateView, updateHtml, updateWaits } from '/announce.js';
 import { morph } from '/morph.js';
 import { acceptanceRow, acceptanceWaits, initAcceptance } from '/acceptance.js';
 import { behaviorNeedHtml, behaviorNeeds, behaviorRow, initBehavior } from '/behavior.js';
+import { initDocShare } from '/docshare.js';
 import { initMemo, memoNeedHtml, memoNeeds, memoRow } from '/memo.js';
 import { initOutcome, initTraceability, outcomeRow } from '/outcomeui.js';
 import { autoNeedHtml, autonomyNeeds, autonomyRow, initAutonomy, needsPermissionHint } from '/autonomy.js';
@@ -250,7 +251,8 @@ async function act(fn, okMsg) {
 }
 
 const reviewUi = initReview({ api, esc, toast, agents, $ });
-const memoUi = initMemo({ dialog: $('#memo-dialog'), api, esc, md: (t) => md(t), toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
+const docShare = initDocShare({ api, esc, toast: (m, ms) => toast(m, ms), ago: (t) => ago(t) });
+const memoUi = initMemo({ dialog: $('#memo-dialog'), docShare, api, esc, md: (t) => md(t), toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const behaviorUi = initBehavior({ dialog: $('#behavior-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const acceptUi = initAcceptance({ dialog: $('#accept-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const outcomeUi = initOutcome({ dialog: $('#outcome-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
@@ -454,7 +456,7 @@ const bugsUi = initBugHunt({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms,
 $('#bugs-btn').onclick = () => bugsUi.open();
 const prdUi = initPrdReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a), openAgent: (id) => (showTab('agents'), select(id)) });
 $('#prd-btn').onclick = () => prdUi.open();
-const docUi = initDocReview({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
+const docUi = initDocReview({ docShare, api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
 $('#docs-btn').onclick = () => docUi.open();
 // Production readiness: each project against your organization's list.
 const readinessUi = initReadiness({ api, $, esc, ago, toast: (m, ms, a) => toast(m, ms, a) });
@@ -1023,6 +1025,12 @@ function renderDocDialog() {
   $('#doc-openapi').hidden = docView.kind !== 'documentation' || !openApiOf(d?.markdown);
   $('#doc-listen').innerHTML = d?.markdown && docView.kind !== 'diagrams' ? listenHtml(docView.kind === 'scorecard' ? `score:${docView.agentId}` : `doc:${docView.agentId}:${docView.kind}`, { title: 'Read the document aloud' }) : '';
   $('#doc-print').hidden = plan || specKind;
+  // The design doc to hand to others, its diagrams drawn.
+  const shares = docView.kind === 'designdoc' && d?.markdown ? `${docView.agentId}|${d.at}` : '';
+  if ($('#doc-share').dataset.of !== shares) {
+    $('#doc-share').dataset.of = shares;
+    $('#doc-share').innerHTML = shares ? docShare.html('design', docView.agentId, { fresh: true }) : '';
+  }
   $('#doc-regen').hidden = plan || specKind;
   $('#doc-regen').disabled = Boolean(d?.pending);
   $('#doc-bg').hidden = !d?.pending;
@@ -5861,6 +5869,8 @@ function handleEvent(msg) {
     teams.set(msg.team.id, msg.team);
   } else if (msg.t === 'team-removed') {
     teams.delete(msg.id);
+  } else if (msg.t === 'docshare') {
+    docShare.changed(msg);
   } else if (msg.t === 'docreview') {
     docUi.changed();
   } else if (msg.t === 'readiness') {

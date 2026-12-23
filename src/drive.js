@@ -1,9 +1,12 @@
 // Publishing an agent's documents to Google Drive: one folder per agent, one Google Doc per document.
 // It goes through the Google Drive connector of the person's Claude account (a headless Claude call
 // that may use only the two Drive tools below), so AI Agent Manager holds no Google credentials.
-// The connector can create files but not change their content: publishing again creates new
+// Each document is given as a file the tool uploads itself (Claude Code's file references), so it
+// arrives exactly as written, with its diagrams as pictures; the text is in the prompt as well, for
+// a Claude Code that can't. The connector can create files but not change their content: publishing again creates new
 // versions and moves the earlier ones to the trash.
 import { marked } from 'marked';
+import { FENCE } from './drawn.js';
 
 export const DRIVE_TOOLS = ['mcp__claude_ai_Google_Drive__create_file', 'mcp__claude_ai_Google_Drive__trash_file'];
 export const DRIVE_PROMPT_START = 'Publish documents to Google Drive';
@@ -33,10 +36,18 @@ export const DRIVE_DOCS = [
 
 const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-/** A document as HTML that Google Drive converts to a Google Doc (Mermaid stays as code, with a pointer to where it's drawn). */
-export function driveHtml(title, markdown, { designPage } = {}) {
-  const body = marked.parse(String(markdown ?? ''), { async: false });
-  const drawn = /```\s*mermaid/i.test(markdown)
+/** A document as HTML that Google Drive converts to a Google Doc: Mermaid as its `pictures` (drawn.js), else as code, with a pointer to where it's drawn. */
+export function driveHtml(title, markdown, { designPage, pictures = [] } = {}) {
+  let n = 0;
+  let left = 0;
+  const text = String(markdown ?? '').replace(FENCE, (all) => {
+    const p = pictures[n++];
+    if (!p?.png) return left++, all;
+    const k = Math.min(1, 620 / p.width);
+    return `\n<p><img alt="Diagram" src="data:image/png;base64,${p.png.toString('base64')}" width="${Math.round(p.width * k)}" height="${Math.round(p.height * k)}"></p>\n\n`;
+  });
+  const body = marked.parse(text, { async: false });
+  const drawn = left
     ? `<p><i>Diagrams are in Mermaid below; see them drawn in AI Agent Manager${designPage ? ` or on the <a href="${escHtml(designPage)}">design page</a>` : ''}.</i></p>`
     : '';
   return `<html><head><meta charset="utf-8"><title>${escHtml(title)}</title></head><body>${drawn}${body}</body></html>`;
@@ -51,14 +62,19 @@ export function drivePrompt({ folderTitle, folderId, docs, trash }) {
       : '1. Folder: create one with create_file: no content, mime type application/vnd.google-apps.folder,',
     `   title "${folderTitle}".`,
     '2. For each <document> below, call create_file once: parentId = the folder id, title = its title attribute,',
-    '   contentMimeType "text/html", textContent = the HTML inside the tag exactly as given. Do not edit, shorten or reformat it.',
+    ...(docs.some((d) => d.file)
+      ? [
+          '   contentMimeType "text/html", base64Content = its file attribute exactly as given (a file reference: the tool uploads that file itself).',
+          '   Only if create_file does not take file references or refuses it: textContent = the HTML inside the tag, exactly as given, instead.',
+        ]
+      : ['   contentMimeType "text/html", textContent = the HTML inside the tag exactly as given. Do not edit, shorten or reformat it.']),
     trash.length
       ? `3. Then, for each earlier version below whose document you created again in step 2, move it to the trash with trash_file:\n${trash.map((t) => `   - ${t.key}: ${t.id}`).join('\n')}`
       : '3. There are no earlier versions to trash.',
     '4. Reply with only this JSON, no prose and no code fence:',
     '   {"folderId": "<folder id>", "files": [{"key": "<key attribute>", "id": "<new file id>"}], "trashed": ["<id>"], "errors": ["<what failed and why>"]}',
     '',
-    ...docs.map((d) => `<document key="${d.key}" title="${escHtml(d.title)}">\n${d.html}\n</document>`),
+    ...docs.map((d) => `<document key="${d.key}" title="${escHtml(d.title)}"${d.file ? ` file="${escHtml(d.file)}"` : ''}>\n${d.html}\n</document>`),
   ].join('\n');
 }
 

@@ -142,6 +142,7 @@ import { ghBin, leadingJiraKey } from './tracker.js';
 import { BugHunts, failingTests } from './bughunt.js';
 import { PrdReviews, textOf } from './prdreview.js';
 import { DocReviews } from './docreview.js';
+import { DocShares, DOC_CSP } from './docshare.js';
 import { Readiness } from './readiness.js';
 import { failureLine, installLogRedaction } from './redact.js';
 import { driveFileId } from './drive.js';
@@ -329,6 +330,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Docs review (docreview.js): a document reviewed on its own, its quotes checked against it.
   const docReviews = new DocReviews({ manager, store, log: (m) => console.log(`[agentmgr] ${m}`) });
   docReviews.onChange = (id) => broadcast({ t: 'docreview', id });
+  // A memo or a docs review as a PDF or a Google Doc (docshare.js).
+  const docShares = new DocShares({ manager, store, config, reviewOf: (id) => docReviews.get(id), onChange: (d) => broadcast({ t: 'docshare', ...d }), log: (m) => console.log(`[agentmgr] ${m}`) });
   const hunts = new BugHunts({ manager, store, judge: manager.judge, git: huntGit, log: (m) => console.log(`[agentmgr] ${m}`) });
   hunts.startTimer();
   // Micro benchmarks of the modules where speed matters, for the Jira issues that change them.
@@ -3034,6 +3037,23 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/doc-reviews', wrap((req) => (prdOnly(req, 'Starting a docs review'), docReviews.start(req.body ?? {}))));
   api.post('/doc-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a docs review'), docReviews.start({ ...(req.body ?? {}), id: req.params.id }))));
   api.delete('/doc-reviews/:id', wrap((req) => (prdOnly(req, 'Deleting a docs review'), docReviews.remove(req.params.id))));
+  // To hand to a team: the PDF is made here; the Google Doc is the person's to ask for.
+  api.post('/agents/:id/design-page', wrap((req) => docShares.designPage(req.params.id)));
+  api.get('/doc-share/:kind/:id', wrap((req) => docShares.view(req.params.kind, req.params.id)));
+  api.post('/doc-share/:kind/:id/google', wrap((req) => (prdOnly(req, 'Making a Google Doc'), docShares.google(req.params.kind, req.params.id))));
+  api.get('/doc-share/:kind/:id/pdf', async (req, res) => {
+    try {
+      const f = await docShares.file(req.params.kind, req.params.id);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cache-Control', 'no-store');
+      if (f.pdf) return res.set('Content-Disposition', `inline; filename="${f.name}"`).type('application/pdf').send(f.pdf);
+      res.set('Content-Security-Policy', DOC_CSP);
+      res.set('X-Agentmgr-No-Pdf', encodeURIComponent(f.why).slice(0, 500));
+      res.type('html').send(f.html);
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  });
   api.post('/prd-reviews/:id/fix', wrap((req) => (prdOnly(req, 'Starting an agent on the gaps'), prdReviews.fixGaps(req.params.id))));
   api.post('/findings/set', wrap((req) => hunts.set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [], req.body?.status, { until: req.body?.until ?? null })));
   api.post('/findings/:id/fix', wrap((req) => hunts.fix(req.params.id)));

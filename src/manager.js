@@ -208,6 +208,7 @@ import { breakMessage, cleanRules, ruleBreaks, rulesPrompt } from './archrules.j
 import { featureTests } from './untested.js';
 import { cleanLenses, lensesPrompt, lensMessage, thinkPrompt } from './lenses.js';
 import { flowMarks, flowPath, flowPrompt, loadFlowFile } from './planflow.js';
+import { drawMermaid, mermaidBlocks } from './drawn.js';
 import { DRIVE_DOCS, DRIVE_READ_TOOLS, DRIVE_TOOLS, docUrl, driveFileId, driveHtml, drivePrompt, driveReadFrom, driveReadPrompt, folderUrl, parseDrive } from './drive.js';
 import {
   bugFromRef,
@@ -4743,10 +4744,13 @@ export class AgentManager extends EventEmitter {
     (async () => {
       const prev = this.store.get(agent.id)?.drive ?? {};
       const designPage = agent.brief?.references?.find((r) => /design page/i.test(r.label))?.url ?? null;
-      const sent = docs.map((d) => ({ key: d.key, title: `${d.label}: ${agent.name}`, html: driveHtml(`${d.label}: ${agent.name}`, d.markdown, { designPage }) }));
+      const sent = [];
+      for (const d of docs) {
+        const title = `${d.label}: ${agent.name}`;
+        sent.push({ key: d.key, title, light: driveHtml(title, d.markdown, { designPage }), html: driveHtml(title, d.markdown, { designPage, pictures: await this.pictures(d.markdown) }) });
+      }
       const trash = sent.filter((d) => prev.files?.[d.key]?.id).map((d) => ({ key: d.key, id: prev.files[d.key].id }));
-      const prompt = drivePrompt({ folderTitle: `${agent.name} (AI Agent Manager)`, folderId: prev.folderId ?? null, docs: sent, trash });
-      const reply = await this.oneShot(agent, prompt, { engine: engineOf('claude'), tools: DRIVE_TOOLS, timeoutMs: 600_000 });
+      const reply = await this.driveSend(agent, { folderTitle: `${agent.name} (AI Agent Manager)`, folderId: prev.folderId ?? null, docs: sent, trash });
       const r = parseDrive(reply, sent.map((d) => d.key));
       if (!r.folderId || !Object.keys(r.files).length) throw new Error(r.errors[0] ?? 'Google Drive returned no documents (is the Google Drive connector linked to your Claude account?)');
       const at = now();
@@ -4761,13 +4765,34 @@ export class AgentManager extends EventEmitter {
     return this.view(this.store.get(agent.id));
   }
 
+  /** A document's Mermaid diagrams as pictures; none when they can't be drawn here (they stay as code). */
+  async pictures(markdown) {
+    const blocks = mermaidBlocks(markdown);
+    return blocks.length ? drawMermaid(blocks, { config: this.config }).catch((e) => (console.error(`[agentmgr] diagrams not drawn: ${e.message}`), [])) : [];
+  }
+
+  /** The Drive call, with each document (`html`) as a file the tool uploads as it is, and its text without pictures (`light`) in the prompt for when it can't. */
+  async driveSend(agent, { docs, ...rest }) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-drive-')));
+    try {
+      const sent = docs.map((d) => {
+        const file = path.join(dir, `${d.key}.html`);
+        fs.writeFileSync(file, d.html, { mode: 0o600 });
+        return { key: d.key, title: d.title, html: d.light, file: `sha256:${crypto.createHash('sha256').update(d.html).digest('hex')}:${file}` };
+      });
+      return await this.oneShot(agent, drivePrompt({ ...rest, docs: sent }), { engine: engineOf('claude'), tools: DRIVE_TOOLS, timeoutMs: 600_000, cwd: dir });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   /**
    * One Google Doc in a Drive folder (created the first time, `folderId` after that), through the
    * Google Drive connector of the Claude account: { folderId, id, url }.
    */
-  async publishDriveDoc({ folderTitle, folderId = null, title, markdown }) {
-    const sent = [{ key: 'doc', title, html: driveHtml(title, markdown) }];
-    const reply = await this.oneShot({ id: 'drive' }, drivePrompt({ folderTitle, folderId, docs: sent, trash: [] }), { engine: engineOf('claude'), tools: DRIVE_TOOLS, timeoutMs: 600_000 });
+  async publishDriveDoc({ folderTitle, folderId = null, title, markdown, html = null, light = html }) {
+    const sent = html ? { key: 'doc', title, html, light } : { key: 'doc', title, light: driveHtml(title, markdown), html: driveHtml(title, markdown, { pictures: await this.pictures(markdown) }) };
+    const reply = await this.driveSend({ id: 'drive' }, { folderTitle, folderId, docs: [sent], trash: [] });
     const r = parseDrive(reply, ['doc']);
     if (!r.files.doc) throw new Error(r.errors[0] ?? 'Google Drive returned no document (is the Google Drive connector linked to your Claude account?)');
     return { folderId: r.folderId, id: r.files.doc, url: docUrl(r.files.doc) };

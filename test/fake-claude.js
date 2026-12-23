@@ -2,6 +2,7 @@
 // Stand-in for the claude CLI: records its argv, writes a transcript where
 // Claude Code would, echoes input, and exits on "exit" or SIGHUP.
 import { claimsReply } from './fake-claims.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -309,10 +310,14 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
     }
     if (input.startsWith('Publish documents to Google Drive')) {
       // Only the two Drive tools, none of Claude Code's own; reuse the folder it was given.
-      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, publish: true }) + '\n');
+      const files = [...input.matchAll(/<document key="(\w+)" title="[^"]*" file="sha256:(\w+):([^"]+)">/g)].map(([, key, sum, file]) => {
+        const html = fs.readFileSync(file, 'utf8');
+        return { key, matches: crypto.createHash('sha256').update(html).digest('hex') === sum, picture: html.includes('data:image/png;base64,'), mermaid: html.includes('mermaid') };
+      });
+      fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), args, publish: true, files }) + '\n');
       const tools = args[args.indexOf('--allowedTools') + 1] ?? '';
       if (args[args.indexOf('--tools') + 1] !== '' || args.includes('--strict-mcp-config') || !/create_file/.test(tools) || !/trash_file/.test(tools)) return json({ errors: ['wrong tools'] });
-      const keys = [...input.matchAll(/<document key="(\w+)" title="[^"]*">/g)].map((m) => m[1]);
+      const keys = [...input.matchAll(/<document key="(\w+)" title="[^"]*"(?: file="[^"]*")?>/g)].map((m) => m[1]);
       const n = (input.match(/^   - \w+: (\S+)$/gm) ?? []).length;
       return json({
         folderId: input.match(/existing folder with id "([^"]+)"/)?.[1] ?? 'folder-fake-1',
