@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.150.0 (2026-12-23)
+
+**Memos, docs reviews and design docs you can share, with drawn diagrams.**
+
+- **PDF** and **Google Doc** on an agent's memo, on a docs review and on an agent's design doc. The PDF is made on your computer, by its Chrome, and opens in its own tab to save or share. The Google Doc goes in your Drive, through the Google Drive connector of your Claude account, and is private until you press Share there. Nothing is made until you press one.
+- **Design docs show diagrams, not Mermaid code.** Every new task agent already writes a technical design doc by default. Agent Manager now draws its diagrams as pictures for the page the agent publishes, the PDF and the Google Doc, and names a diagram that isn't valid for the agent to fix. **Publish to Google Drive** gets the pictures as well.
+- From the command line: `agentmgr memo <agent> --pdf`, `agentmgr doc-review --show <id> --pdf` and `agentmgr design-page <agent> --pdf`; `--google` instead makes a Google Doc.
+
+Diagrams need Chrome, Chromium, Brave or Edge on the computer. A memo was tried as a real Google Doc; documents are now uploaded as files so that diagrams come through, and that has not been tried in a real Google Drive yet, so look a Google Doc over before you share it.
+
 ## 1.149.0 (2026-12-22)
 
 **Behavior checks: does an AI product behave, run after run.** Optional, off by default.
