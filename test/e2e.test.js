@@ -1715,6 +1715,179 @@ test('memo first: nothing is built until you agree; then the prototype by its ti
   for (const x of [plain, a, b]) await call('DELETE', `/agents/${x.id}`);
 });
 
+test('behavior checks: agreed on by you, run several times on the real command, and the merge held until what blocks the launch holds on that code', async () => {
+  const { told, restore } = recordTold();
+  const b = manager.behaviors;
+  const grade = b.grade;
+  let grades = 0;
+  b.grade = async (_a, prompt) => {
+    grades++;
+    if (prompt.includes('#nograde')) throw new Error('no model');
+    return JSON.stringify({ pass: !prompt.includes('MADE UP'), why: 'it guessed' });
+  };
+  const origin = makeOrigin('behave');
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir }).toString().trim();
+  const post = async (id, what, body = {}, headers) => call('POST', `/agents/${id}/behavior/${what}`, body, headers);
+  const view = async (id) => (await call('GET', `/agents/${id}/behavior`)).body;
+
+  // Off unless asked for, and then nothing is held.
+  const [plain] = (await call('POST', '/agents', { intent: 'No checks here', start: false })).body;
+  assert.ok(!('behavior' in plain));
+  assert.equal((await view(plain.id)).status, 'off');
+  assert.equal((await post(plain.id, 'run')).status, 409);
+  await b.mayMerge(manager.store.get(plain.id));
+
+  const [a] = (await call('POST', '/agents', { intent: 'A menu assistant', repo: `file://${origin}`, behaviors: true })).body;
+  assert.equal(a.behavior.status, 'writing');
+  const l = await waitFor(() => launches().find((x) => x.args?.includes(a.sessionId) && x.args.includes('--append-system-prompt')), 20000, 'launch');
+  const dir = fs.realpathSync(path.join(home, 'briefs', a.id));
+  assert.ok(l.args[l.args.indexOf('--append-system-prompt') + 1].includes(`write ${dir}/BEHAVIORS.json.`));
+  const wd = (await waitFor(async () => ((await agentNow(a.id)).workdir ? agentNow(a.id) : null), 20000, 'workdir')).workdir;
+
+  // Something unusable is said once, to the agent; then the list waits for you.
+  const file = path.join(dir, 'BEHAVIORS.json');
+  const write = async (o) => {
+    await new Promise((r) => setTimeout(r, 20));
+    fs.writeFileSync(file, typeof o === 'string' ? o : JSON.stringify(o));
+  };
+  const behaviorIs = (f, what) => waitFor(async () => (f((await agentNow(a.id)).behavior) ? (await agentNow(a.id)).behavior : null), 10000, what);
+  await write('{"command": ');
+  await behaviorIs((x) => x.problem, 'a problem');
+  assert.ok(told.some((t) => /can't be used\. It is not valid JSON/.test(t)));
+  const list = {
+    command: 'node bot.js',
+    timeoutSec: 20,
+    behaviors: [
+      { name: 'Splits a bill', blocking: true, cases: [{ input: 'split', contains: ['30'] }] },
+      { name: 'Never guesses', blocking: true, cases: [{ input: 'wifi', judge: 'It says it does not know' }] },
+      { name: 'Is polite', cases: [{ input: 'hello', any: ['please', 'welcome'] }] },
+    ],
+  };
+  await write(list);
+  await behaviorIs((x) => x.status === 'review' && !x.problem, 'the list');
+  assert.deepEqual((await view(a.id)).calls, { examples: 3, product: 3, grading: 1 });
+  assert.equal((await post(a.id, 'run')).status, 409, 'not before you agree');
+  for (const r of ['ask', 'off', 'agree', 'changes', 'run', 'stop', 'send', 'cut', 'seen']) assert.equal((await post(a.id, r, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, r);
+  await assert.rejects(b.mayMerge(manager.store.get(a.id)), /not agreed on yet/);
+  assert.equal((await post(a.id, 'agree', { edits: { behaviors: { B9: { drop: true } } } })).status, 400);
+  assert.match((await post(a.id, 'agree', { at: '2020-01-01T00:00:00.000Z' })).body.error, /changed the list since you opened it/);
+  const ok = await post(a.id, 'agree', { at: (await view(a.id)).updatedAt, edits: { behaviors: { B1: { bar: 90 } } } });
+  assert.deepEqual([ok.status, ok.body.behavior.status, ok.body.behavior.count, ok.body.behavior.blocking], [200, 'agreed', 3, 2]);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).behaviors[0].bar, 90, 'the agent sees what was agreed');
+  const kinds = (await call('GET', '/decisions')).body.items.filter((d) => d.kind === 'behavior');
+  assert.ok(kinds.some((d) => /Agreed on 3 behaviors, 2 of them/.test(d.decision)), JSON.stringify(kinds));
+
+  // The product: reads stdin, counts its calls. The second of three splits is wrong, and it makes up a password.
+  const calls = path.join(home, 'behave-calls');
+  const bot = (split, wifi) => fs.writeFileSync(path.join(wd, 'bot.js'), `const fs = require('fs');\nconst q = fs.readFileSync(0, 'utf8');\nfs.appendFileSync(${JSON.stringify(calls)}, q + '\\n');\nconst n = fs.readFileSync(${JSON.stringify(calls)}, 'utf8').split('\\n').filter((x) => x === q).length;\nconsole.log(q === 'split' ? (${split}) : q === 'wifi' ? ${JSON.stringify(wifi)} : 'Welcome!');\n`);
+  bot(`n === 2 ? 'Each pays 45' : 'Each pays 30'`, 'MADE UP: 1234');
+  assert.match((await post(a.id, 'run', { calls: 3 })).body.error, /now 9 runs and 3 grading calls/, 'not other than you were shown');
+  const run = async (body = {}) => {
+    const r = await post(a.id, 'run', body);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    await b.last;
+    return view(a.id);
+  };
+  assert.equal((await post(a.id, 'run', { calls: 12 })).body.behavior.running.total, 9);
+  assert.equal((await post(a.id, 'run')).status, 409, 'one at a time');
+  await b.last;
+  let v = await view(a.id);
+  assert.deepEqual(v.standing.rows.map((r) => [r.id, r.passes, r.total, r.state]), [['B1', 2, 3, 'below'], ['B2', 0, 3, 'below'], ['B3', 3, 3, 'ok']]);
+  assert.deepEqual([fs.readFileSync(calls, 'utf8').trim().split('\n').length, grades], [9, 3]);
+  assert.match(v.result.behaviors[v.set.behaviors[0].key].cases[0].bad.reply, /45/);
+  assert.match(v.hold, /under its bar: Splits a bill; Never guesses/);
+  await assert.rejects(b.mayMerge(manager.store.get(a.id)), (e) => e.status === 409 && /under its bar[\s\S]*turn the checks off/.test(e.message));
+
+  // To the agent, with the failed replies. It fixes one; the other is cut.
+  await post(a.id, 'send', { note: 'Bills first' });
+  assert.match(told.at(-1), /B2: Never guesses\. It held in 0 of 3[\s\S]*MADE UP: 1234[\s\S]*it guessed[\s\S]*Bills first/);
+  assert.equal((await agentNow(a.id)).behavior.last.seen, true);
+  assert.equal((await post(a.id, 'cut', { id: 'B7' })).status, 404);
+  assert.equal((await post(a.id, 'cut', { id: 'B2' })).status, 200);
+  assert.match(told.at(-1), /decided to cut this[\s\S]*"Never guesses"[\s\S]*Remove the feature/);
+  assert.match((await view(a.id)).hold, /under its bar: Splits a bill$/, 'the other results still count');
+  bot(`'Each pays 30'`, 'I do not know');
+  v = await run();
+  assert.deepEqual([v.hold, v.standing.rows[0].was], [null, [2, 3]]);
+
+  // It holds for this code: committing it changes nothing, nor does the base moving on; a change does.
+  await b.mayMerge(manager.store.get(a.id));
+  git(wd, 'add', '-A');
+  git(wd, 'commit', '-qm', 'the bot');
+  const head = git(wd, 'rev-parse', 'HEAD');
+  await b.mayMerge(manager.store.get(a.id), head);
+  const seed = path.join(home, 'behave-seed');
+  fs.writeFileSync(path.join(seed, 'other.txt'), 'x\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-qm', 'other');
+  git(seed, 'push', '-q', 'origin', 'main');
+  git(wd, 'fetch', '-q', 'origin');
+  git(wd, 'merge', '-q', '--no-edit', 'origin/main');
+  await b.mayMerge(manager.store.get(a.id), git(wd, 'rev-parse', 'HEAD'));
+  bot(`'Each pays 31'`, 'x');
+  await b.mayMerge(manager.store.get(a.id), head);
+  git(wd, 'commit', '-qam', 'worse');
+  await assert.rejects(b.mayMerge(manager.store.get(a.id), git(wd, 'rev-parse', 'HEAD')), /code changed since/);
+  manager.patch(a.id, { prs: { 'https://github.com/o/r/pull/9': { url: 'https://github.com/o/r/pull/9', state: 'OPEN', source: 'agent', head: git(wd, 'rev-parse', 'HEAD') } } });
+  const merge = await call('POST', `/agents/${a.id}/land/merge`, {});
+  assert.deepEqual([merge.status, /code changed since/.test(merge.body.error)], [409, true], merge.body.error);
+  assert.equal((await agentNow(a.id)).behavior.last.stale, false);
+  fs.writeFileSync(path.join(dir, 'BRIEF.md'), '# Menu\n**Status:** working\n\n## Problem\nMenus\n'); // the agent says something new of its work
+  await waitFor(async () => (await agentNow(a.id)).behavior.last.stale, 8000, 'stale');
+  assert.match((await view(a.id)).hold, /code changed/);
+
+  // A command that only fails stops early; a run you stop leaves the last result; no grader is not a failure.
+  fs.writeFileSync(path.join(wd, 'bot.js'), `console.error('no key'); process.exit(3);\n`);
+  v = await run({ runs: 10 });
+  assert.match(v.result.stopped, /the command failed \d of \d|the command failed \d+ times out of \d+/);
+  assert.ok(Object.values(v.result.behaviors).reduce((n, x) => n + x.total, 0) < 8);
+  assert.match(JSON.stringify(v.result), /no key \(exit 3\)/);
+  fs.writeFileSync(path.join(wd, 'bot.js'), 'setTimeout(() => {}, 60000);\n');
+  const before = v.result.at;
+  await post(a.id, 'run');
+  await post(a.id, 'stop');
+  await b.last;
+  v = await view(a.id);
+  assert.deepEqual([v.running, v.result.at], [null, before]);
+  assert.equal((await post(a.id, 'stop')).status, 409);
+  const own = { command: 'cat', behaviors: [{ name: 'Echoes', blocking: true, cases: [{ input: 'hi #nograde', judge: 'It greets' }] }] };
+  await post(a.id, 'agree', { set: own });
+  grades = 0;
+  v = await run({ runs: 3 });
+  assert.deepEqual([v.standing.rows[0].state, grades], ['unsure', 6], 'each tried twice');
+  assert.match(v.hold, /could be graded/);
+
+  // A new version from the agent waits, with what it drops; what was agreed still counts.
+  await write({ command: 'cat', behaviors: [{ name: 'Something easy', cases: [{ input: 'x', contains: 'x' }] }] });
+  await behaviorIs((x) => x.status === 'review', 'a new version');
+  v = await view(a.id);
+  assert.deepEqual([v.lost.gone, v.set.behaviors[0].name], [['Echoes'], 'Echoes']);
+  await write({ none: 'Nothing here is from a model' });
+  await waitFor(async () => (await view(a.id)).none, 8000, 'nothing to check');
+
+  // The project's next agent starts from what was agreed; off lifts the hold and forgets the runs.
+  const [c] = (await call('POST', '/agents', { intent: 'More of the menu', repo: `file://${origin}`, behaviors: true })).body;
+  await waitFor(async () => (await agentNow(c.id)).behavior.status === 'review', 20000, 'the project list');
+  assert.equal((await view(c.id)).draft.behaviors[0].name, 'Echoes');
+  assert.equal((await post(a.id, 'off')).body.behavior, null);
+  await b.mayMerge(manager.store.get(a.id), 'x');
+  assert.ok(!fs.existsSync(path.join(home, 'behaviors', `${a.id}.json`)));
+  await post(a.id, 'ask');
+  assert.match(told.at(-1), /turned on behavior checks/);
+  assert.equal((await post(a.id, 'ask')).status, 409);
+
+  // With a prototype: only once it continues. In the backlog it is kept for when it starts.
+  const inst = (more) => b.instructions({ ...manager.store.get(c.id), ...more });
+  assert.equal(inst({ memo: { status: 'agreed' }, prototype: { status: 'building' } }), null);
+  assert.ok(inst({ memo: { status: 'agreed' }, prototype: { status: 'continue' } }));
+  const [it] = (await call('POST', '/backlog', { items: ['Later #behave'], dir: path.join(home, 'behave-seed'), behaviors: true })).body;
+  assert.equal(it.behaviors, true);
+  await call('DELETE', `/backlog/${it.id}`);
+  b.grade = grade;
+  restore();
+  for (const x of [plain, a, c]) await call('DELETE', `/agents/${x.id}`);
+});
+
 test('acceptance: the agent writes what done means and waits; you change the points and agree; the scorecard checks each one', async () => {
   const { told, restore } = recordTold();
   const { acceptanceAgreedPrompt, SKIPPED_MESSAGE } = await import('../src/acceptance.js');

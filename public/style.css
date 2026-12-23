@@ -3071,3 +3071,29 @@ body.held .toast { bottom: 76px; }
 .memo-agreed { margin-top: 12px; }
 .tag.memo-review { color: var(--accent); }
 @media (max-width: 800px) { .memo-part textarea { font-size: 16px; } }
+
+/* Behavior checks (behavior.js) */
+.beh-item { border-top: 1px solid var(--border); padding: 10px 0; overflow-wrap: anywhere; }
+.beh-item h3 { margin: 0 0 4px; font-size: 14px; }
+.beh-item p { margin: 4px 0; }
+.beh-set { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.beh-cases summary { cursor: pointer; font-size: 13px; }
+.beh-cases ul { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--border); }
+.beh-cases li { padding: 5px 0; }
+.beh-input { white-space: pre-wrap; font-size: 13px; }
+.beh-fail { margin-top: 4px; font-size: 13px; }
+.beh-fail pre { white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 4px 0 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+.beh-bar { position: relative; height: 6px; margin: 6px 0; background: var(--border); border-radius: 3px; }
+.beh-bar i { display: block; height: 100%; background: var(--green); border-radius: 3px; }
+.beh-below .beh-bar i { background: var(--red); }
+.beh-unsure .beh-bar i { background: var(--yellow); }
+.beh-bar u { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; background: var(--text); }
+.beh-ok .beh-state { color: var(--green); }
+.beh-below .beh-state, .tag.beh-bad { color: var(--red); }
+.beh-note, .beh-launch { border-left: 3px solid var(--accent); padding-left: 10px; }
+.beh-launch.beh-held { border-color: var(--red); }
+.tag.beh-review { color: var(--accent); }
+.behavior-dialog progress { width: 100%; }
+.behavior-dialog [data-command] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.behavior-dialog select { display: inline-block; width: auto; }
+.beh-item > [data-beh="cut"] { margin-top: 8px; }

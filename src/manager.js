@@ -170,6 +170,7 @@ import { findBrowser } from './livebrowser.js';
 import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFolder, describePrompt, designFiles, folderEntries, layerView, notesFrom, partContext, requestPrompt, resolveChanges } from './layers.js';
 import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
+import { Behaviors, changePrint } from './behavior.js';
 import { Memos, memoInstructions, memoScope, memoWaits, newMemo, prototypeHold, withoutLeftOut } from './memo.js';
 import { lockPrint, makeReady, readyPrompt, readySummary, runSetup, samePrint } from './ready.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
@@ -446,7 +447,15 @@ export class AgentManager extends EventEmitter {
     // Memo first, and a prototype to decide on (memo.js). A design doc held for the prototype is asked for when it continues.
     this.memos = new Memos({
       manager: this,
-      designPrompt: (a) => (a.designDoc ? designDocPrompt(path.join(fs.realpathSync(briefDir(a.id)), path.basename(designPath(a.id))), {}) : ''),
+      designPrompt: (a) => [a.designDoc ? designDocPrompt(path.join(fs.realpathSync(briefDir(a.id)), path.basename(designPath(a.id))), {}) : '', this.behaviors.instructions(a)?.text ?? ''].filter(Boolean).join('\n'),
+    });
+    // How an AI product should behave, checked over several runs, when asked for (behavior.js).
+    this.behaviors = new Behaviors({
+      manager: this,
+      product: (a, command, input, opts) => this.runProduct(a, command, input, opts),
+      grade: (a, prompt) => this.oneShot(a, prompt, { ...this.judgeModel(a), timeoutMs: 120_000 }),
+      print: (a, head) => this.changePrint(a, head),
+      log: (m) => console.log(`[agentmgr] ${m}`),
     });
     // Rattle, Anthropic's language with machine-checked proofs, when you turn it on (rattle.js).
     this.rattle = new Rattle({
@@ -865,6 +874,7 @@ export class AgentManager extends EventEmitter {
     acceptance,
     memoFirst,
     prototype,
+    behaviors,
     outcome,
     autonomy,
     designDoc,
@@ -995,6 +1005,8 @@ export class AgentManager extends EventEmitter {
       // Agree on what done means first (acceptance.js): the agent drafts the points and waits. null = not asked.
       acceptance: !general && !team && !builds && !reviewing && !hunting && (acceptance ?? (level !== 'ask' ? true : this.config.acceptance) ?? false) ? { status: 'writing', wait: true, points: [] } : null,
       ...(memo ? { memo: memo.memo, prototype: memo.prototype } : {}),
+      // How its product should behave, checked over several runs (behavior.js).
+      ...(plainTask && (behaviors ?? (!startedBy && !trigger && !imported && this.config.behaviorChecks)) ? { behavior: { status: 'writing', runs: 3 } } : {}),
       // Measure the outcome after it ships (outcome.js): the agent proposes the number and how to read it. null = not asked.
       outcome: !general && !team && !builds && !reviewing && !hunting && outcome ? { status: 'asked' } : null,
       // Runs without you past that point: { level, log, seen } (autonomy.js). null = asks, as before.
@@ -2372,6 +2384,12 @@ export class AgentManager extends EventEmitter {
       const dir = this.memos.dir(agent.id);
       writableDir ??= dir;
       prompts.push(...memoInstructions(agent, dir));
+    }
+    // How its product should behave: the list to write, or as agreed (behavior.js).
+    const behaving = task ? this.behaviors.instructions(agent) : null;
+    if (behaving) {
+      writableDir ??= behaving.dir;
+      prompts.push(behaving.text);
     }
     // What done means: drafted and waiting for the person, or agreed (then the points are the app's, as written).
     if (agent.acceptance && task) {
@@ -3970,6 +3988,7 @@ export class AgentManager extends EventEmitter {
     }
     // Its memo or its prototype's report, written or revised: it waits for the person (memo.js).
     if (agent.memo) this.memos.reload(id);
+    if (agent.behavior) this.behaviors.reload(id);
     // Its points for what done means, written or revised in the spec: they wait for the person.
     if (this.acceptanceWaits(agent)) {
       let at = null;
@@ -4386,6 +4405,46 @@ export class AgentManager extends EventEmitter {
         ),
       );
     });
+  }
+
+  /** The agent's product, once: `command` in its folder with `input` on stdin; { ok, reply (its stdout), error }. */
+  runProduct(agent, command, input, { timeoutMs = 60_000, signal } = {}) {
+    return new Promise((resolve) => {
+      const child = spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd: agent.workdir, env: this.childEnv(agent), detached: true });
+      let out = '';
+      let err = '';
+      let why = null;
+      const kill = (reason) => {
+        why ??= reason;
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {}
+      };
+      const stop = () => kill('stopped');
+      const timer = setTimeout(() => kill(`no reply within ${Math.round(timeoutMs / 1000)} seconds`), timeoutMs);
+      signal?.addEventListener('abort', stop);
+      child.stdout.on('data', (d) => out.length < 100_000 && (out += d));
+      child.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
+      child.stdin.on('error', () => {}); // it doesn't read its input
+      const end = (r) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
+        resolve(r);
+      };
+      child.on('error', (e) => end({ ok: false, reply: '', error: e.message }));
+      child.on('close', (code) => end({ ok: code === 0 && !why, reply: out, error: why ?? (code === 0 ? null : `${err.trim() || out.trim().slice(-400)} (exit ${code})`) }));
+      child.stdin.end(input);
+    });
+  }
+
+  /** What the agent changed, as a hash: in its folder as it is, or in a commit (null when it isn't in the folder). See behavior.js. */
+  async changePrint(agent, head) {
+    const dir = agent.workdir;
+    if (!dir || !fs.existsSync(dir) || !(await git.isGitRepo(dir))) return null;
+    const tree = head ? await git.run('git', ['rev-parse', '--verify', '-q', `${head}^{commit}`], { cwd: dir, timeout: 30_000 }).catch(() => null) : (await git.snapshot(dir, 'agentmgr behavior checks'))?.tree;
+    if (!tree) return null;
+    const base = await this.baseSource?.(agent, head ?? 'HEAD'); // set by the server, as changesSource is
+    return base ? changePrint(git.run, dir, base.sha, tree) : null;
   }
 
   /** One tool-less, read-only call to an engine; resolves to its text output. */

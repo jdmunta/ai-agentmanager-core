@@ -88,18 +88,18 @@ export class Review {
   }
 
   /** Where the diff starts: the merge base with the branch it came from, else the recorded commit. */
-  async base(agent) {
+  async base(agent, at = 'HEAD') {
     const b = parseBaseRef(agent.baseRef);
     const opts = { cwd: agent.workdir, timeout: 30_000 };
     if (b?.ref && b.ref !== 'HEAD') {
-      const mb = await git.run('git', ['merge-base', 'HEAD', b.ref], opts).catch(() => null);
+      const mb = await git.run('git', ['merge-base', at, b.ref], opts).catch(() => null);
       if (mb) return { ref: b.ref, sha: mb };
     }
     if (b?.sha) return { ref: b.ref, sha: b.sha };
     // No record (imported folders): the remote default branch, if there is one.
     const r = await git.resolveBase(agent.workdir).catch(() => null);
     if (r && r.ref !== 'HEAD') {
-      const mb = await git.run('git', ['merge-base', 'HEAD', r.ref], opts).catch(() => null);
+      const mb = await git.run('git', ['merge-base', at, r.ref], opts).catch(() => null);
       if (mb) return { ref: r.ref, sha: mb };
     }
     return null;

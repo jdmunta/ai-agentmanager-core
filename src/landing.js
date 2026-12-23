@@ -402,6 +402,8 @@ export class Landing {
     if (agent.personMerges && !person) throw err(409, PERSON_MERGES);
     // A prototype is merged only after you decide to continue it (memo.js).
     mustBeDecided(agent);
+    // Its behavior checks (behavior.js): every launch-blocking one holds, on the code that would be merged.
+    await this.manager.behaviors?.mayMerge(agent, pr.head);
     // Its intent file (intentspec.js): no merge without a person when it says so, and none before every required id is shown or accepted.
     if (agent.intentSpec) {
       this.manager.reloadIntent(agent.id);

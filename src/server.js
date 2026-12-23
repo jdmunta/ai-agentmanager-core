@@ -367,6 +367,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   const review = new Review({ manager });
   // The walkthrough explains the same diff the review screen shows.
   manager.changesSource = (id) => review.get(id);
+  manager.baseSource = (agent, at) => review.base(agent, at);
   const mcp = new Mcp({ manager });
   const studio = new Studio({ manager, review });
   const teams = new Teams({ manager, store, config });
@@ -661,7 +662,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       return {
         working: views.filter((v) => ['planning', 'working', 'blocked'].includes(v.brief?.status) || (v.runtime.running && v.brief?.status !== 'done')),
         backlog: backlog.view().items.filter((it) => it.projectKey === p.key && ['queued', 'active', 'review', 'blocked'].includes(it.status)),
-        waiting: views.filter((v) => v.runtime.attention || v.runtime.waiting || v.planReview?.status === 'review' || v.memo?.status === 'review' || v.prototype?.status === 'review' || (v.acceptance?.status === 'review' && v.acceptance.wait) || (v.questions ?? []).some((q) => !q.answer)),
+        waiting: views.filter((v) => v.runtime.attention || v.runtime.waiting || v.planReview?.status === 'review' || v.memo?.status === 'review' || v.prototype?.status === 'review' || v.behavior?.status === 'review' || (v.acceptance?.status === 'review' && v.acceptance.wait) || (v.questions ?? []).some((q) => !q.answer)),
         prs,
         failing: prs.filter((x) => x.checks?.state === 'failed'),
         bugs: openFindings(p).filter((f) => ['critical', 'high'].includes(f.severity)),
@@ -1306,6 +1307,20 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/memo/skip', wrap((req) => (decides(req), manager.memos.skip(req.params.id))));
   api.post('/agents/:id/prototype/decide', wrap((req) => (decides(req), manager.memos.decide(req.params.id, req.body ?? {}))));
   api.post('/agents/:id/prototype/extend', wrap((req) => (decides(req), manager.memos.extend(req.params.id, req.body?.time))));
+  // Behavior checks (behavior.js): read by anyone; the list, the runs (they cost model calls) and what is cut are the person's.
+  const yourChecks = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Behavior checks are agreed on and run by the person, not by an agent');
+  };
+  api.get('/agents/:id/behavior', wrap((req) => manager.behaviors.fresh(req.params.id)));
+  api.post('/agents/:id/behavior/ask', wrap((req) => (yourChecks(req), manager.behaviors.ask(req.params.id))));
+  api.post('/agents/:id/behavior/off', wrap((req) => (yourChecks(req), manager.behaviors.off(req.params.id))));
+  api.post('/agents/:id/behavior/agree', wrap((req) => (yourChecks(req), manager.behaviors.agree(req.params.id, req.body ?? {}))));
+  api.post('/agents/:id/behavior/changes', wrap((req) => (yourChecks(req), manager.behaviors.changes(req.params.id, req.body?.note))));
+  api.post('/agents/:id/behavior/run', wrap((req) => (yourChecks(req), manager.behaviors.start(req.params.id, req.body ?? {}))));
+  api.post('/agents/:id/behavior/stop', wrap((req) => (yourChecks(req), manager.behaviors.stop(req.params.id))));
+  api.post('/agents/:id/behavior/send', wrap((req) => (yourChecks(req), manager.behaviors.sendToAgent(req.params.id, req.body?.note))));
+  api.post('/agents/:id/behavior/cut', wrap((req) => (yourChecks(req), manager.behaviors.cut(req.params.id, req.body ?? {}))));
+  api.post('/agents/:id/behavior/seen', wrap((req) => (yourChecks(req), manager.behaviors.seen(req.params.id))));
   // Outcome proof (outcome.js): what is measured, read before and after it ships. Yours to agree on.
   api.get('/agents/:id/outcome', wrap((req) => outcomes.view(req.params.id)));
   api.put('/agents/:id/outcome', wrap((req) => (person(req), outcomes.agree(req.params.id, req.body ?? {}))));
@@ -3703,6 +3718,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     prdReviews.close();
     benches.close();
     evals.close();
+    manager.behaviors.close();
     autopilot.close();
     autonomy.close();
     goals.close();

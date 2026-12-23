@@ -22,6 +22,7 @@ export function needOf(a) {
   if (a.planReview?.status === 'review') return 'a plan to approve';
   if (a.memo?.status === 'review') return 'a memo to agree on';
   if (a.prototype?.status === 'review') return 'a prototype to decide on';
+  if (a.behavior?.status === 'review') return 'its behaviors to agree on';
   if (a.acceptance?.status === 'review' && a.acceptance.wait) return 'what done means, to agree';
   const q = (a.questions ?? []).filter((x) => !x.answer).length;
   if (q) return q === 1 ? 'a question' : `${q} questions`;
