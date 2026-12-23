@@ -9372,6 +9372,22 @@ test('docs review: a Google Drive link read through the connector, the doc revie
   assert.deepEqual(res.contradictions.map((c) => c.what), ['Two settle times']);
   const md = (await call('GET', `/doc-reviews/${r.body.id}/markdown`)).body.markdown;
   assert.match(md, /^# Docs review: Drive doc 1DocFake_abc\n\nRead from https:\/\/docs\.google\.com[\s\S]*### F1 · High · Measurable and testable · Systems thinking/);
+  // To share: a PDF (or the page to print), and a Google Doc only the person can ask for.
+  const share = `/doc-share/review/${r.body.id}`;
+  const pdf = await fetch(`${base}/api${share}/pdf`);
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers.get('content-type'), /application\/pdf|text\/html/);
+  if (/pdf/.test(pdf.headers.get('content-type'))) assert.equal(pdf.headers.get('content-disposition'), 'inline; filename="document-review-drive-doc-1docfake-abc.pdf"');
+  await pdf.arrayBuffer();
+  assert.equal((await call('GET', share)).body.url, null);
+  assert.equal((await call('POST', `${share}/google`, {}, asAgent)).status, 403);
+  assert.equal((await call('POST', `${share}/google`, {})).body.busy, true);
+  const shared = await waitFor(async () => {
+    const x = (await call('GET', share)).body;
+    return x.busy ? null : x;
+  }, 15000, 'the Google Doc is made');
+  assert.deepEqual([shared.url, shared.current, shared.error], ['https://docs.google.com/document/d/doc-doc-0/edit', true, null]);
+  assert.equal((await call('GET', '/doc-share/memo/nobody')).status, 404);
   // Again, with the changed doc: how the findings moved.
   const again = await call('POST', `/doc-reviews/${r.body.id}/run`, { text: '# Checkout redesign\n\nPayments settle within 2 seconds at p95 over a day.\nRefunds are out of scope.' });
   assert.equal(again.status, 200, JSON.stringify(again.body));

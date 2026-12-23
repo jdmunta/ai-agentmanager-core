@@ -63,6 +63,31 @@ async function daemon() {
   await ensureDaemon();
 }
 
+/** A memo or a docs review as a PDF file, or as a Google Doc (waits for its link). */
+async function shareDoc(kind, id, { pdf, google }) {
+  const at = `/doc-share/${kind}/${encodeURIComponent(id)}`;
+  if (pdf) {
+    const res = await fetch(`${BASE}/api${at}/pdf`, { headers: { 'x-agentmgr': '1' } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    const why = res.headers.get('x-agentmgr-no-pdf');
+    if (why) throw new Error(`The PDF could not be made: ${decodeURIComponent(why)}`);
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${kind}.pdf`;
+    const file = path.resolve(pdf === true ? name : pdf);
+    fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+    console.log(`${green('✓')} Saved ${file}`);
+  }
+  if (google) {
+    let v = await api('POST', `${at}/google`);
+    console.log(dim('Making the Google Doc, a minute or two…'));
+    while (v.busy) {
+      await new Promise((r) => setTimeout(r, 1000));
+      v = await api('GET', at);
+    }
+    if (v.error) throw new Error(`No Google Doc: ${v.error}`);
+    console.log(`${green('✓')} ${v.url}\n${dim('Private to you until you press Share in Google Docs.')}`);
+  }
+}
+
 async function resolveAgent(ref) {
   return api('GET', `/agents/${encodeURIComponent(ref)}`);
 }
@@ -812,8 +837,12 @@ export async function main(argv) {
     .option('--title <text>', 'a name for it (default: its title)')
     .option('--show <id>', 'print a review as Markdown')
     .option('--again <id>', 'review it again (with [file]: the doc as it is now)')
+    .option('--pdf [file]', 'with --show: save it as a formatted PDF')
+    .option('--google', 'with --show: make a Google Doc of it, through the Google Drive connector of your Claude account')
     .action(async (file, o) => {
       await daemon();
+      if ((o.pdf || o.google) && !o.show) throw new Error('Say which review: --show <id> with --pdf or --google');
+      if (o.show && (o.pdf || o.google)) return shareDoc('review', o.show, o);
       if (o.show) return process.stdout.write((await api('GET', `/doc-reviews/${o.show}/markdown`)).markdown);
       if (!file && !o.again) {
         const { reviews, verdicts } = await api('GET', '/doc-reviews');
@@ -908,6 +937,8 @@ export async function main(argv) {
     .option('--set <part=text>', 'replace a part: what, who, not, done, proof, features or custom; separate the lines of a list with |; repeat for more. Agrees on the result', collect)
     .option('--changes <note>', 'send it back with what to change')
     .option('--skip', 'stop waiting: the agent goes ahead without a memo or a prototype')
+    .option('--pdf [file]', 'save it as a formatted PDF, with what the prototype showed')
+    .option('--google', 'make a Google Doc of it, through the Google Drive connector of your Claude account')
     .option('--json', 'print it as JSON')
     .action(async (ref, opts) => {
       await daemon();
@@ -932,6 +963,7 @@ export async function main(argv) {
         await api('POST', `/agents/${a.id}/memo/agree`, { memo });
         console.error(`${green('✓')} Agreed on the memo for ${bold(a.name)}`);
       }
+      if (opts.pdf || opts.google) return shareDoc('memo', a.id, opts);
       const v = await api('GET', `/agents/${a.id}/memo`);
       if (opts.json) return console.log(JSON.stringify(v, null, 2));
       process.stdout.write(memoMarkdown(v));

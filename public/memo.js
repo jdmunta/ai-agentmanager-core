@@ -61,7 +61,7 @@ export function memoNeedHtml({ a, kind }, { esc, ago }) {
     <div class="need-actions"><button class="small primary" data-ib="memo-open">See it and decide</button></div>`;
 }
 
-export function initMemo({ dialog, api, esc, md, toast, ago, agentOf, upsert }) {
+export function initMemo({ dialog, docShare, api, esc, md, toast, ago, agentOf, upsert }) {
   // v: what the server says; edit: the memo's fields are open; dirty: something is typed.
   let st = null;
   const $ = (s) => dialog.querySelector(s);
@@ -112,11 +112,15 @@ export function initMemo({ dialog, api, esc, md, toast, ago, agentOf, upsert }) 
       return;
     }
     const waiting = v.wait;
+    // To hand to others: what is saved, not what is being typed.
+    const share = v.memo ? `<p class="memo-share"><span class="hint">Share it:</span> ${docShare.html('memo', st.id, { fresh: st.shared !== v })}</p>` : '';
+    st.shared = v;
     if (st.edit && v.memo) {
       const q = v.memo.questions;
       $('#memo-body').innerHTML = `<p class="hint">${waiting ? 'The agent wrote this and builds nothing until you agree. Change what is not right.' : 'Change the memo. The agent is told, and its work is checked against the new one.'}</p>
         ${waiting && q.length ? `<div class="memo-asks"><b>It asks you</b>${list(q, esc)}<p class="hint">Put the answers in the parts below, or send it back with them.</p></div>` : ''}
         ${fields(v.memo)}
+        ${share}${share && waiting ? '<p class="hint">A draft, as the agent wrote it: your edits are in it once you agree.</p>' : ''}
         ${waiting ? '<label class="memo-part"><b>Or send it back</b> <span class="hint">what the agent should change</span><textarea data-note rows="2"></textarea></label>' : ''}`;
       $('#memo-actions').innerHTML = `${waiting ? btn('skip', 'Skip', 'ghost', 'No memo and no prototype: the agent goes ahead with the task as asked') : ''}
         ${waiting ? btn('changes', 'Send back') : btn('cancel', 'Cancel')}
@@ -130,7 +134,7 @@ export function initMemo({ dialog, api, esc, md, toast, ago, agentOf, upsert }) 
     }
     const p = v.prototype;
     const open = ['building', 'review', 'stop'].includes(p?.status);
-    $('#memo-body').innerHTML = `${prototypeHtml(p)}
+    $('#memo-body').innerHTML = `${share}${prototypeHtml(p)}
       ${open ? '<label class="memo-part"><b>Your note</b> <span class="hint">needed for Change; the agent gets it</span><textarea data-note rows="2"></textarea></label>' : ''}
       ${v.memo ? `<details class="memo-agreed" ${p && p.status !== 'memo' ? '' : 'open'}><summary>The memo, agreed ${ago(v.agreedAt)}</summary>${shown(v.memo)}</details>` : '<p class="hint">This agent has no memo.</p>'}`;
     $('#memo-actions').innerHTML = `${v.memo ? btn('edit', 'Change the memo', 'ghost') : ''}

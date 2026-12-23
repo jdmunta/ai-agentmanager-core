@@ -2944,8 +2944,15 @@ test('Docs review: a Google Docs link read in, reviewed with lenses; findings wi
   assert.match(await js(`document.querySelector('#docreview-body .prd-sev-low').textContent`), /not found in the doc as quoted/);
   await js(`document.querySelector('[data-doc-show="questions"]').click()`);
   assert.match(await js(`document.querySelector('#docreview-body ol').textContent`), /Who owns the alert\?/);
+  // To share: the PDF in its own tab, and a Google Doc when asked for.
+  const share = `document.querySelector('#docreview-body [data-docshare]')`;
+  assert.match(await js(`${share}.querySelector('a').getAttribute('href')`), /^\/api\/doc-share\/review\/\w+\/pdf$/);
+  await js(`${share}.querySelector('[data-docshare-google]').click()`);
+  await until(`/^https:\\/\\/docs\\.google\\.com\\/document/.test(${share}.querySelector('a.has')?.href ?? '')`, 'its Google Doc', 20_000);
+  assert.equal(await js(`Boolean(${share}.querySelector('[data-docshare-google]'))`), false, 'made, and nothing changed since');
   await width(390);
   assert.ok(await js(`document.querySelector('#docreview-body .prd-counts').getBoundingClientRect().right <= 390`), 'fits a phone');
+  assert.ok(await js(`${share}.getBoundingClientRect().right <= 390`), 'the share buttons too');
   await width(1600);
   await js(`document.querySelector('#docreview-dialog').close()`);
   for (const r of (await api('GET', '/doc-reviews')).reviews) await fetch(`${base}/api/doc-reviews/${r.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
@@ -3003,6 +3010,7 @@ test('Memo first: asked for in New agent, agreed on from the inbox, then the pro
   await api('PATCH', `/agents/${a.id}`, { priority: 'P1' });
   await sleep(400);
   assert.equal(await js(`${part('not')}.value`), 'Accounting\nA phone app');
+  assert.equal(await js(`${dlg}.querySelector('[data-docshare] a').getAttribute('href')`), `/api/doc-share/memo/${a.id}/pdf`);
   await width(390);
   assert.ok(await js(`${dlg}.getBoundingClientRect().width <= 390 && ${dlg}.scrollWidth <= ${dlg}.clientWidth + 1`), 'fits a phone');
   await width(1600);

@@ -4765,8 +4765,8 @@ export class AgentManager extends EventEmitter {
    * One Google Doc in a Drive folder (created the first time, `folderId` after that), through the
    * Google Drive connector of the Claude account: { folderId, id, url }.
    */
-  async publishDriveDoc({ folderTitle, folderId = null, title, markdown }) {
-    const sent = [{ key: 'doc', title, html: driveHtml(title, markdown) }];
+  async publishDriveDoc({ folderTitle, folderId = null, title, markdown, html = driveHtml(title, markdown) }) {
+    const sent = [{ key: 'doc', title, html }];
     const reply = await this.oneShot({ id: 'drive' }, drivePrompt({ folderTitle, folderId, docs: sent, trash: [] }), { engine: engineOf('claude'), tools: DRIVE_TOOLS, timeoutMs: 600_000 });
     const r = parseDrive(reply, ['doc']);
     if (!r.files.doc) throw new Error(r.errors[0] ?? 'Google Drive returned no document (is the Google Drive connector linked to your Claude account?)');

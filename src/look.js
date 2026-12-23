@@ -179,7 +179,7 @@ async function forceFlag(send, url, flag) {
 const KEYS = { Enter: [13, '\r'], Tab: [9, '\t'], Escape: [27, ''], Backspace: [8, ''], ArrowDown: [40, ''], ArrowUp: [38, ''], ArrowLeft: [37, ''], ArrowRight: [39, ''], Space: [32, ' '] };
 
 /** Start a headless Chrome of its own (a fresh profile, removed after) and give its CDP client. */
-async function launch(config) {
+export async function launch(config) {
   const bin = findBrowser(config);
   if (!bin) throw err(501, 'No Chrome, Chromium, Brave or Edge found on this computer (set "browserBin" in config.json)');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-look-'));

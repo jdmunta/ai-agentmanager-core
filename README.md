@@ -639,6 +639,13 @@ agentmgr prototype tip-calculator continue
 agentmgr prototype tip-calculator --extend 1h
 ```
 
+**Share it with your team.** The memo's page has **PDF** and **Google Doc**: a formatted document with the memo and, once there is one, what the prototype showed and what you decided. An unagreed memo is marked as a draft. See [PDF and Google Doc](#pdf-and-google-doc-a-memo-or-a-docs-review-to-share).
+
+```bash
+agentmgr memo tip-calculator --pdf                                # saved here; --pdf <file> to name it
+agentmgr memo tip-calculator --google
+```
+
 With plan review on, the plan comes after the memo, and the prototype's time starts when you approve it. `"memoFirst": true` in config.json asks for a memo on every agent you start. Memos and decisions are in the decision log (Plan, Decisions). Not for races, teams or specialists.
 
 **Limits.** Waiting for you, the time limit and not opening a pull request from its own terminal are instructions the agent follows, not locks. What the app itself does (opening and merging) is held. Whether something ruled out was built is a model's reading of the changes.
@@ -2636,7 +2643,7 @@ A gap in a PRD or a design doc is cheapest to fix while it is still a doc. **Doc
   - a finding whose quote isn't there is marked **not found in the doc as quoted**;
   - a contradiction is shown only when both statements are in the doc.
 - **After you change the doc:** **Changed doc…** takes it as it is now (pasted, attached or read again), and **Review again** reviews it anew. Either way the result says how many findings are gone, new or still there.
-- **Copy** and **Download .md** give the review as Markdown.
+- **Copy** and **Download .md** give the review as Markdown. **PDF** and **Google Doc** give it formatted, to share.
 
 **Google Docs and Drive links**, here and in PRD review, are read through the Google Drive connector of your Claude account, as [Publish to Google Drive](#review-changes) writes. The app holds no Google credentials. The call may use only the two Drive tools that read, file details and content, and the text is taken from what the read tool returned, not retyped by the model. It needs the Google Drive connector linked to your Claude account, and the file open to that account. For a PDF in Drive, the connector reads up to its first 80 pages; attach the file for a longer one.
 
@@ -2645,8 +2652,18 @@ agentmgr doc-review rfc.md --kind design --for "the platform team" --lens system
 agentmgr doc-review https://docs.google.com/document/d/…/edit
 agentmgr doc-review                    # the reviews
 agentmgr doc-review --show <id>        # one as Markdown
+agentmgr doc-review --show <id> --pdf  # one as a formatted PDF; --google for a Google Doc
 agentmgr doc-review --again <id> rfc.md
 ```
+
+### PDF and Google Doc: a memo or a docs review to share
+
+A memo ([Memo first](#memo-first-a-one-page-memo-then-a-prototype)) and a docs review each have two buttons:
+
+- **PDF** opens a formatted document in its own tab, to save, print or share from a phone. It is made on this computer by its Chrome (or Chromium, Brave or Edge), with scripts and network off. Without one, the same page opens for you to print and save as PDF.
+- **Google Doc** makes a formatted Google Doc in your Drive, in the folder *Memos and reviews (AI Agent Manager)*, through the Google Drive connector of your Claude account. It is private to you until you press **Share** in Google Docs. When the memo or review changes, **New Google Doc** makes another and leaves the earlier one as it is, since others may have its link. A memo of an agent whose work is [kept private](#kept-private-possibly-patentable-work-is-not-sent-out) is not published until you allow it.
+
+Nothing is made or sent until you press one. The Google Doc is written by a model that is told to copy the text exactly; read it over before you share it.
 
 ## Production readiness: checked, not assumed
 

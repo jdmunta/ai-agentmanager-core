@@ -160,6 +160,9 @@ export function parseReport(text) {
 
 const NO_CHANGES = 'do not edit, create or delete files in the repository, commit, or run commands that change anything';
 
+/** The short name the agent gave it ("# Memo: <short name>"), or null. */
+export const memoTitle = (text) => tidy(/^#[ \t]+(?:memo\b[ \t]*:?[ \t]*)?(.*)$/im.exec(String(text ?? ''))?.[1]).slice(0, 120) || null;
+
 export const memoPrompt = (file, { minutes = null } = {}) =>
   'The user agrees with you on a one-page memo before anything is built. First look into it as much as you need (reading code, docs and running read-only commands is fine), ' +
   `then write ${file} (Markdown), short and specific, with exactly these sections:\n` +
@@ -338,7 +341,7 @@ export class Memos {
     if (memoWaits(a)) {
       const f = this.read(memoPath(id));
       const memo = f && f.at !== a.memo.fileAt ? parseMemo(f.text) : null;
-      if (memo) this.manager.patch(id, { memo: { ...a.memo, status: 'review', memo, fileAt: f.at, updatedAt: now() } });
+      if (memo) this.manager.patch(id, { memo: { ...a.memo, status: 'review', memo, title: memoTitle(f.text), fileAt: f.at, updatedAt: now() } });
       return;
     }
     const p = a?.prototype;
@@ -373,7 +376,7 @@ export class Memos {
     const prototype = a.prototype?.status === 'memo' ? { ...this.clock(a.prototype), status: 'building', rounds: 1 } : a.prototype;
     const points = memoPoints(memo, draft, { proof: ['building', 'review'].includes(prototype?.status) });
     this.manager.patch(a.id, {
-      memo: { status: 'agreed', memo, draft, agreedAt: at, updatedAt: at, rounds: (a.memo.rounds ?? 0) + 1 },
+      memo: { status: 'agreed', memo, draft, title: a.memo.title ?? null, agreedAt: at, updatedAt: at, rounds: (a.memo.rounds ?? 0) + 1 },
       prototype: prototype ?? null,
       acceptance: this.points(points, at),
     });

@@ -443,6 +443,10 @@ body.term-max .term-agent, .term-wrap:fullscreen .term-agent { display: inline-b
 .share-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: -2px 0 12px; }
 .doc-buttons { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .doc-btn.has { border-color: var(--accent); color: var(--accent); }
+.docshare { align-items: center; }
+.docshare a { display: inline-flex; align-items: center; padding: 3px 8px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); text-decoration: none; }
+.docshare a.has { border-color: var(--accent); color: var(--accent); }
+.memo-share { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .doc-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; }
 .doc-dialog[open] { display: flex; flex-direction: column; }
 .doc-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 14px 18px 0; }
