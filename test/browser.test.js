@@ -3512,8 +3512,11 @@ test('Aikido scan from the side panel: in the background with the findings shown
   await js(`document.querySelector('#detail-body [data-act="side"]').click()`);
   const dlg = `document.querySelector('#side-dialog')`;
   await until(`${dlg}.open`, 'the panel');
+  // The first look for the findings doesn't reach the daemon: it looks again.
+  await js(`(() => { const real = window.fetch; window.__lost = 0; window.fetch = (u, o) => (/\\/side$/.test(String(u?.url ?? u)) && (o?.method ?? 'GET') === 'GET' && !window.__lost++ ? (window.fetch = real, Promise.reject(new TypeError('Failed to fetch'))) : real(u, o)); })()`);
   await js(`(() => { document.querySelector('.side-aikido').open = true; document.querySelector('[data-aikido="background"]').click(); })()`);
-  await until(`${dlg}.querySelector('.side-turn.aikido .side-findings') && !document.querySelector('#side-handoff').hidden`, 'the findings, and a message offered', 15_000);
+  await until(`${dlg}.querySelector('.side-turn.aikido .side-findings') && !document.querySelector('#side-handoff').hidden`, 'the findings, and a message offered', 30_000, `[document.querySelector('#side-thread').textContent, document.querySelector('#side-handoff').hidden, document.querySelector('#toast')?.textContent]`);
+  assert.equal(await js('window.__lost'), 1, 'one look was lost');
   assert.match(await js(`${dlg}.querySelector('.side-turn.aikido').textContent.replace(/\\s+/g, ' ')`), /Aikido scan · in the background ?1 issue \(1 high\) in 1 changed file\. ?high AWS access key in code config\.js:1 ?Move it to the vault and rotate the key/);
   assert.match(await js(`document.querySelector('#side-form').handoff.value`), /^An Aikido security scan of your changes found 1 issue:/);
   await js(`document.querySelector('#side-send').click()`);

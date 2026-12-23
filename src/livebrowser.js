@@ -234,6 +234,7 @@ export class LiveBrowser extends EventEmitter {
           await cdp.ready;
           this.proc = proc;
           this.cdp = cdp;
+          this.startedAt = Date.now();
           cdp.on('event', (msg) => this.onEvent(msg));
           cdp.on('close', () => this.stopped());
           const { userAgent, product } = await cdp.send('Browser.getVersion');
@@ -305,7 +306,8 @@ export class LiveBrowser extends EventEmitter {
 
   /** Nobody watching any tab for a while: let Chrome go (tabs reopen at their address). */
   reapIdle() {
-    if (!this.cdp) return;
+    // One that is starting, or has just started, has no tabs yet: whoever asked for it is about to open one.
+    if (!this.cdp || this.starting || Date.now() - (this.startedAt ?? 0) < IDLE_MS) return;
     const watched = [...this.tabs.values()].some((t) => t.clients.size || Date.now() - t.lastSeen < IDLE_MS);
     if (!watched) {
       this.stop();

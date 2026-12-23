@@ -86,7 +86,8 @@ export function initSideChat({ api, $, esc, md, toast }) {
     poll = setTimeout(async () => {
       if (id !== agentId || !dialog.open) return;
       const next = await api('GET', `/agents/${id}/side`).catch(() => null);
-      if (!next || id !== agentId) return;
+      if (id !== agentId) return;
+      if (!next) return watch(t); // not reached this time (a restart, a lost connection): tried again
       const was = t.turns.find((x) => (x.role === 'aikido' || x.role === 'models') && x.status === 'running');
       draw(next);
       const now = next.turns.find((x) => x.id === was?.id);
