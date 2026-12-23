@@ -3885,3 +3885,41 @@ test('Intent files: checked as they attach, the language picked beside them, and
   }
   assert.deepEqual(errors, [], 'no errors on the page');
 });
+
+test('This computer: named in its window with a color and a picture, then in the top bar, the tab and the menu; a phone too', { skip }, async () => {
+  const chip = `document.querySelector('#computer-chip')`;
+  const dlg = `document.querySelector('#computer-dialog')`;
+  assert.equal(await js(`${chip}.hidden && !/ · /.test(document.title)`), true, 'nothing until named');
+  await js(`document.querySelector('#computer-btn').click()`);
+  await until(`${dlg}.open`, 'the window');
+  await js(`document.querySelector('[data-computer-name="Office"]').click(); document.querySelector('[data-computer-color="green"]').click(); document.querySelector('[data-computer-icon="🏢"]').click()`);
+  assert.equal(await js(`document.querySelector('#computer-preview').textContent`), '🏢Office');
+  await js(`document.querySelector('#computer-form').requestSubmit()`);
+  await until(`!${dlg}.open && !${chip}.hidden && ${chip}.textContent === '🏢Office'`, 'in the top bar');
+  assert.match(await js('document.title'), /^(\(\d+\) )?Office · AI Agent Manager$/);
+  assert.equal(await js(`document.querySelector('#computer-btn').textContent`), 'This computer: Office…');
+  assert.equal(await js(`(await (await fetch('/manifest.webmanifest')).json()).short_name`), 'Office');
+  await reload();
+  await until(`${chip}.textContent === '🏢Office'`, 'kept after a reload');
+  // A picture instead of the icon, made small in the page.
+  await js(`${chip}.click()`);
+  await until(`${dlg}.open`, 'the window from the chip');
+  await js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 900, height: 600 }); c.getContext('2d').fillRect(0, 0, 900, 600); const blob = await new Promise((r) => c.toBlob(r)); const d = new DataTransfer(); d.items.add(new File([blob], 'me.png', { type: 'image/png' })); const i = document.querySelector('#computer-form').picture; i.files = d.files; i.dispatchEvent(new Event('change')); })()`);
+  await until(`document.querySelector('#computer-preview img')?.naturalWidth === 96`, 'the picture, small');
+  await js(`document.querySelector('#computer-form').requestSubmit()`);
+  await until(`${chip}.querySelector('img') && !${dlg}.open`, 'the picture in the top bar');
+  assert.deepEqual([(await api('GET', '/computer')).icon, /^data:image\/jpeg/.test((await api('GET', '/computer')).picture)], ['', true]);
+  // The longest name still leaves the phone's top bar on the screen.
+  await api('PUT', '/computer', { name: 'My office laptop upstair' });
+  await width(390, 844);
+  await reload();
+  await until(`!${chip}.hidden`, 'on a phone');
+  await js(`(() => { const u = document.querySelector('#update-btn'); u.hidden = false; u.textContent = 'Update to 1.150.1'; })()`);
+  assert.ok(await js(`document.documentElement.scrollWidth <= 391 && document.querySelector('#hold-btn').getBoundingClientRect().right <= 390 && ${chip}.getBoundingClientRect().width > 40`), 'fits a phone, with an update out and Hold in reach');
+  await width(1600);
+  await js(`${chip}.click()`);
+  await until(`${dlg}.open`, 'the window again');
+  await js(`(() => { const f = document.querySelector('#computer-form'); f.name.value = ''; f.requestSubmit(); })()`);
+  await until(`${chip}.hidden && !/ · /.test(document.title)`, 'nothing shown without a name');
+  assert.deepEqual(errors, [], 'no errors on the page');
+});

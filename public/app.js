@@ -48,6 +48,7 @@ import { initSlackbot } from '/slackui.js';
 import { initCloud } from '/cloudui.js';
 import { initDesign, initFocus, needClass } from '/thinking.js';
 import { initMenu } from '/menu.js';
+import { initComputer } from '/computer.js';
 import { initCompany } from '/company.js';
 import { initSideChat } from '/sidechat.js';
 import { initScreen } from '/screen.js';
@@ -304,6 +305,7 @@ initSetup({ api, esc, $ });
 const updateUi = initUpdate({ api, esc, toast, $ });
 const engineUi = initEngineUpdates({ api, esc, toast, $, restart: () => updateUi.restart() });
 initMenu({ api, esc, toast, $ });
+const computerUi = initComputer({ api, esc, toast, $ });
 // For a company, in Settings: its model gateway, the MCP server and outgoing webhooks (company.js).
 const companyUi = initCompany({ api, $, esc, toast: (m, ms) => toast(m, ms) });
 const sideChat = initSideChat({ api, $, esc, md: (t) => md(t), toast: (m, ms) => toast(m, ms) });
@@ -1654,7 +1656,7 @@ function renderProjectPicker(all) {
 function renderList() {
   if (dragging) return void (listStale = true);
   const waiting = [...agents.values()].filter((a) => a.runtime.attention).length;
-  document.title = waiting ? `(${waiting}) AI Agent Manager` : 'AI Agent Manager';
+  computerUi.title(waiting);
   syncNextWaiting();
   // "@cc" shows one project; any other text also matches shortcuts.
   const at = filterText.startsWith('@') ? filterText.slice(1) : null;
@@ -5688,7 +5690,9 @@ $('#about-check').onclick = async () => {
   try {
     // The daemon checks and can install it (from this computer or a signed-in phone); an older
     // daemon without /update gets the manual steps.
-    const local = await updateUi.check().catch(() => null);
+    const local = await updateUi.check().catch((e) => {
+      if (!/^HTTP 404$/.test(e.message)) throw e;
+    });
     if (local) return void (out.innerHTML = local);
     const r = await api('GET', '/about/latest');
     out.innerHTML = r.newer
@@ -5696,6 +5700,9 @@ $('#about-check').onclick = async () => {
       : `You have the latest version (${esc(r.current)}).`;
   } catch (err) {
     out.textContent = `Couldn't check: ${err.message}`;
+    // A release found by an earlier check can still be installed.
+    const known = updateUi.known();
+    if (known) out.append(` ${known.latest} was found earlier; Update and restart installs it.`);
   }
 };
 
