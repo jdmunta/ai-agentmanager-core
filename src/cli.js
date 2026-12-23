@@ -5295,6 +5295,18 @@ export async function main(argv) {
     });
 
   program
+    .command('computer')
+    .description("What you call this computer, shown in the app's top bar, the browser tab and alerts, to tell its Agent Manager from your others")
+    .argument('[name]', 'e.g. Office ("" to show nothing)')
+    .option('--color <color>', 'blue, green, orange, purple, red or gray')
+    .option('--icon <icon>', 'one emoji or one or two letters for the badge ("" for the initials); a picture is set in the app')
+    .action(async (name, opts) => {
+      const patch = { ...(name === undefined ? {} : { name }), ...(opts.color ? { color: opts.color } : {}), ...(opts.icon === undefined ? {} : { icon: opts.icon }) };
+      const c = await api(Object.keys(patch).length ? 'PUT' : 'GET', '/computer', Object.keys(patch).length ? patch : undefined);
+      console.log(c.name ? `${c.icon ? `${c.icon} ` : ''}${green(c.name)} ${dim(`${c.color}${c.picture ? ', with a picture' : ''} · ${c.host}`)}` : `Not named ${dim(`(${c.host}); name it: agentmgr computer Office --color green`)}`);
+    });
+
+  program
     .command('about')
     .description('Version, release date, author, license and links; the running daemon, if any')
     .option('--check', 'also ask the npm registry for the newest version')

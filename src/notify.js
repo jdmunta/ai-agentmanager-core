@@ -12,6 +12,11 @@ const FILE = path.join(paths.home, 'notify.json');
 // Your devices that take notifications (webpush.js), set by the daemon.
 let devices = null;
 export const useDevices = (push) => (devices = push);
+// What you call this computer (computer.js), set by the daemon: its alerts start with it.
+let computerName = () => '';
+export const useComputerName = (fn) => (computerName = fn);
+/** `text` with [the computer's name] at its start, after a leading :icon:. */
+export const fromComputer = (text, name = computerName()) => (name ? String(text).replace(/^(\s*:[\w+-]+:\s*)?/, (icon) => `${icon}[${name}] `) : text);
 const hasDevices = () => Boolean(devices?.count());
 
 export const EVENT_DEFAULTS = {
@@ -186,6 +191,11 @@ export function deviceMessage(m) {
  * read from `plain`.
  */
 export async function sendAlert(text, n = loadNotify(), plain = text, phone = {}) {
+  // In Slack's markup & < > are special; a name is only a name.
+  const slackName = computerName().replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  text = fromComputer(text, slackName);
+  plain = fromComputer(plain);
+  if (phone.title) phone = { ...phone, title: fromComputer(phone.title) };
   const sends = [];
   if (hasSlack(n)) sends.push(sendSlack(text, n, plain));
   if (hasPhone(n)) sends.push(sendPhone(phoneMessage(plain, phone), n));

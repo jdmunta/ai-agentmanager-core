@@ -15130,3 +15130,50 @@ test('Rattle: the commit is what is checked, not the folder; a failure or a way 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('about: the newest release, asked directly and then through npm when the network gives no answer', async () => {
+  const { latestRelease } = await import('../src/about.js');
+  const answers = (body, ok = true, status = 200) => async () => ({ ok, status, json: async () => body });
+  let asked = 0;
+  const view = async () => (asked++, '999.0.0');
+  assert.deepEqual([(await latestRelease({ fetchImpl: answers({ version: '998.0.0' }), view })).latest, asked], ['998.0.0', 0], 'npm is not run when the registry answers');
+  // A network that swallows the request: the signal ends it, then npm (with its proxy) is asked.
+  const swallowed = (_url, { signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)));
+  const hold = setTimeout(() => {}, 5000); // the signal's own timer does not keep the test alive
+  const r = await latestRelease({ fetchImpl: swallowed, timeoutMs: 20, view });
+  assert.deepEqual([r.latest, r.newer, asked], ['999.0.0', true, 1]);
+  const none = async () => Promise.reject(new Error('E'));
+  await assert.rejects(latestRelease({ fetchImpl: swallowed, timeoutMs: 20, view: none }), (e) => e.status === 502 && /did not answer in 0 seconds, and the npm command got no version either/.test(e.message));
+  clearTimeout(hold);
+  await assert.rejects(latestRelease({ fetchImpl: answers({}, false, 403), view: async () => 'not a version' }), /npm answered 403, and/);
+  await assert.rejects(latestRelease({ fetchImpl: async () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })), view: none }), /can't be reached \(ENOTFOUND\)/);
+});
+
+test("this computer's name: checked, kept, an icon or a picture; in the manifest and at the start of alerts", async () => {
+  const { Computer, changed } = await import('../src/computer.js');
+  const { fromComputer, phoneMessage } = await import('../src/notify.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-computer-'));
+  try {
+    const file = path.join(dir, 'computer.json');
+    const c = new Computer({ file });
+    const base = { name: 'AI Agent Manager', short_name: 'Agent Manager', id: '/' };
+    assert.deepEqual([c.name, c.manifest(base) === base, fs.existsSync(file)], ['', true, false], 'nothing until named');
+    assert.equal(c.change({ name: '  My \n office  ', color: 'green', icon: '🏢' }).name, 'My office');
+    const again = new Computer({ file });
+    assert.deepEqual([again.name, again.view().color, again.view().icon, again.view().hex], ['My office', 'green', '🏢', '#0a6f57']);
+    assert.deepEqual([again.manifest(base).name, again.manifest(base).short_name, again.manifest(base).id], ['My office · AI Agent Manager', 'My office', '/']);
+    const picture = 'data:image/jpeg;base64,/9j/4AAQ';
+    assert.deepEqual([changed(again.data, { picture }).icon, changed({ picture }, { icon: 'JM' }).picture], ['', null], 'one or the other');
+    for (const bad of [{ name: 'x'.repeat(25) }, { color: 'toString' }, { icon: 'abc' }, { picture: 'data:image/svg+xml;base64,PHN2Zz4=' }, { picture: 'https://example.com/a.png' }, { picture: 'data:image/png;base64,AA"onerror="x' }, { picture: `data:image/png;base64,${'A'.repeat(60_001)}` }]) assert.throws(() => changed({}, bad), JSON.stringify(bad).slice(0, 60));
+    assert.equal(changed({}, { name: '👨‍👩‍👧'.repeat(24) }).name.length > 24, true, 'counted as a person sees them');
+    fs.writeFileSync(file, '{broken');
+    assert.equal(new Computer({ file }).name, '');
+    // After the icon, so it still becomes the notification's tag; $& in a name is only text.
+    assert.equal(fromComputer(':x: api failed', 'Office'), ':x: [Office] api failed');
+    assert.equal(fromComputer('api failed', '$& Co'), '[$& Co] api failed');
+    assert.equal(fromComputer(':x: api failed', ''), ':x: api failed');
+    assert.equal(phoneMessage(fromComputer(':x: api failed\nwhy', 'Office')).title, '[Office] api failed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

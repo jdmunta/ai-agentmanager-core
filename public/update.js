@@ -258,6 +258,9 @@ export function initUpdate({ api, esc, toast, $ }) {
     return `Version ${esc(s.latest)} is out (you have ${esc(s.current)}). <b>Update and restart</b> installs it; running agents resume.`;
   }
 
+  /** The newer release an earlier check found, if it can be installed from here. */
+  const known = () => (state?.newer && !state.blocker && !state.updating ? state : null);
+
   $('#update-btn').onclick = install;
   $('#about-install').onclick = install;
   $('#about-restart').onclick = restart;
@@ -271,5 +274,5 @@ export function initUpdate({ api, esc, toast, $ }) {
   load();
   // The daemon checks twice a day; look at what it found now and then.
   setInterval(load, 30 * 60_000);
-  return { load, check, restart };
+  return { load, check, restart, known };
 }

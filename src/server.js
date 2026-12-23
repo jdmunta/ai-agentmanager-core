@@ -51,7 +51,8 @@ import { installed, listEngines, localEngineId, registerAcpEngines, registerEngi
 import { LOCAL_ENGINES } from './engines/local.js';
 import { Plugins, pluginSpecs } from './plugins.js';
 import { HubLink, linkUrls } from './hublink.js';
-import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack, useDevices } from './notify.js';
+import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack, useComputerName, useDevices } from './notify.js';
+import { Computer } from './computer.js';
 import { WebPush } from './webpush.js';
 import { Previews, parseUrl } from './preview.js';
 import { LiveBrowser } from './livebrowser.js';
@@ -493,6 +494,8 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // Your devices that take notifications (webpush.js); tests point it at a push service of their own.
   const devices = new WebPush(process.env.AGENTMGR_PUSH_ALLOW ? { allow: new RegExp(process.env.AGENTMGR_PUSH_ALLOW) } : {});
   useDevices(devices);
+  const computer = new Computer();
+  useComputerName(() => computer.name);
   // Alerts link to the phone address when remote access is on, else the local UI.
   const notifier = new Notifier({
     manager,
@@ -1109,6 +1112,10 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     res.type(path.extname(key.endsWith('/') ? 'index.html' : key) || 'html');
     res.set('Cache-Control', 'no-cache');
     return res.send(buf);
+  });
+  app.get('/manifest.webmanifest', (req, res, next) => {
+    if (!computer.name) return next();
+    res.set('Cache-Control', 'no-cache').type('application/manifest+json').send(JSON.stringify(computer.manifest(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public', 'manifest.webmanifest'), 'utf8')))));
   });
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
@@ -1905,6 +1912,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.get('/about', wrap(() => ({ ...about({ port, config: { home: paths.home, claudeBin: config.claudeBin } }), closing: closing ? closingStep : null })));
   api.get('/about/latest', wrap(() => latestRelease()));
   api.get('/history', wrap(() => historyView()));
+  // What you call this computer, to tell its Agent Manager from your others (computer.js).
+  api.get('/computer', wrap(() => computer.view()));
+  api.put('/computer', wrap((req) => (personOnly(req, 'Naming this computer'), computer.change(req.body ?? {}))));
   api.get('/me', wrap(async (req) => ({ ...(await identity()), remote: Boolean(req.remote) })));
   // The agents in the middle of a turn (not waiting or stopped): a restart would cut it off.
   const working = () => store.list().filter((a) => manager.runtimes.get(a.id)?.pty && manager.runtimes.get(a.id).busy).map((a) => ({ id: a.id, name: a.name }));
