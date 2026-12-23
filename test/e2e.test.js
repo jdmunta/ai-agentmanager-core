@@ -4133,7 +4133,9 @@ test('value: delivered work estimated by the model, corrected, totals by period,
     assert.match(r.markdown, /speed up checkout/);
     assert.equal((await call('GET', '/value/report?kind=decade')).status, 400);
     // Pull requests merged, counted when each merged: a second one on the same work adds one, an open one none.
-    assert.match(r.markdown, /\*\*Pull requests merged\*\*: 1/);
+    // Tests before this one can leave merged work of their own: counted against the week's own total.
+    const week = (await call('GET', '/value?period=week')).body.periods[0];
+    assert.ok(week.totals.prs >= 1 && r.markdown.includes(`**Pull requests merged**: ${week.totals.prs}\n`), r.markdown);
     const second = 'https://github.com/acme/web/pull/78';
     const open = 'https://github.com/acme/web/pull/79';
     manager.patch(a.id, { prs: { [url]: { url, number: 77, title: 'Cache prices', source: 'branch', state: 'MERGED', mergedAt: new Date().toISOString() }, [second]: { url: second, number: 78, title: 'Cache taxes', source: 'branch', state: 'MERGED', mergedAt: new Date().toISOString() }, [open]: { url: open, number: 79, title: 'Later', source: 'branch', state: 'OPEN' } } });
@@ -4310,7 +4312,7 @@ test('publish to Google Drive: all the documents, one Google Doc each in one fol
   const started = await call('POST', `/agents/${a.id}/drive`);
   assert.equal(started.status, 200);
   assert.equal(started.body.drive.pending, true);
-  const first = await waitFor(async () => ((await agentNow(a.id)).drive?.pending === false ? (await agentNow(a.id)).drive : null), 15000, 'published');
+  const first = await waitFor(async () => ((await agentNow(a.id)).drive?.pending === false ? (await agentNow(a.id)).drive : null), 60000, 'published'); // its diagram is drawn by a Chrome of its own, slow to start on a busy machine
   assert.equal(first.error, null);
   assert.equal(first.folderUrl, 'https://drive.google.com/drive/folders/folder-fake-1');
   assert.deepEqual(Object.keys(first.files), ['intent', 'spec', 'designdoc'], 'in folder order, only what exists');
@@ -4328,7 +4330,7 @@ test('publish to Google Drive: all the documents, one Google Doc each in one fol
   if (findBrowser()) assert.deepEqual([page.status, page.body.diagrams, page.body.errors], [200, 1, []]);
   // Again: the same folder, new versions, the earlier ones trashed.
   await call('POST', `/agents/${a.id}/drive`);
-  const again = await waitFor(async () => ((await agentNow(a.id)).drive?.pending === false && (await agentNow(a.id)).drive.at !== first.at ? (await agentNow(a.id)).drive : null), 15000, 'published again');
+  const again = await waitFor(async () => ((await agentNow(a.id)).drive?.pending === false && (await agentNow(a.id)).drive.at !== first.at ? (await agentNow(a.id)).drive : null), 60000, 'published again');
   assert.equal(again.folderUrl, first.folderUrl);
   assert.equal(again.files.spec.id, 'doc-spec-3');
   assert.equal(again.trashed, 3);
@@ -5392,7 +5394,15 @@ test('live browser tabs: a real browser on this machine, streamed; clicks and ty
   try {
     assert.equal((await call('GET', '/browser')).body.available, true);
     // Chrome first: a cold start on a busy runner can take most of the frame wait below.
-    await live.start();
+    // The clean-up of idle browsers, which runs each minute, leaves one alone that is starting or has no tab yet.
+    const starting = live.start();
+    while (live.starting) {
+      live.reapIdle();
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    await starting;
+    live.reapIdle();
+    assert.equal(live.status().running, true, 'still running for the tab about to open');
     // Clicks and typing reach the page; its title comes back; frames stream.
     const page = (await call('POST', `/agents/${a.id}/browsers`, { url: `http://127.0.0.1:${provider.address().port}/`, mode: 'live' })).body;
     assert.equal(page.mode, 'live');
