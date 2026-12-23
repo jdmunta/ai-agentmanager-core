@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.149.0 (2026-12-22)
+
+**Behavior checks: does an AI product behave, run after run.** Optional, off by default.
+
+A product that answers with a model can be right once and wrong the next time. Tick **Behavior checks** in New agents, or run `agentmgr add "your AI product" --behaviors`:
+
+- The agent writes how the product should behave, with example inputs and what a good reply has. You agree, say which behaviors block the launch, and set how often each must hold.
+- **Run** shows how many model calls it makes before anything starts. Each example runs 3 times by default (1 to 10).
+- You see how often each behavior held, weakest first, with a failed reply. **Send to the agent** has the cause fixed; **Cut this** has the feature removed.
+- The app does not merge the work while a launch-blocking behavior is under its bar, was not run, or was run on older code. **Turn off** lifts that.
+- For an agent that has started already: `agentmgr behavior <agent> --ask`.
+
+A pass rate over a few runs is an estimate, a model that grades replies can be wrong, and merging on GitHub yourself is not held. More in the README under "Behavior checks".
+
 ## 1.148.0 (2026-12-22)
 
 ### Memo first, then a prototype to decide on (off by default)
