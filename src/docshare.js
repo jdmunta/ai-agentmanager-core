@@ -9,8 +9,15 @@
 //
 // What agents and reviewed docs say is text here: HTML in it is shown, not run, pictures are left
 // out, and only web and mail links are links.
+//
+// An agent's design doc (DESIGN.md) is a third: its Mermaid diagrams are drawn here (drawn.js) and
+// go in as pictures. The same page, `designPage`, is what the agent publishes.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Marked } from 'marked';
+import { briefDir, readSpecDoc } from './brief.js';
+import { drawMermaid } from './drawn.js';
 import { launch } from './look.js';
 import { SECTIONS as MEMO_SECTIONS, memoWaits, timeText } from './memo.js';
 import { AREAS, KINDS, SEVERITIES, VERDICTS } from './docreview.js';
@@ -85,6 +92,41 @@ export function docReviewDoc(r) {
   return { kind: 'Document review', title: r.title, facts: [KINDS[res.kind]?.label ?? res.kind, `Reviewed ${day(run.doneAt)}`], link, blocks };
 }
 
+/** Markdown as blocks: its level 1 and 2 headings, its Mermaid diagrams, and the rest as it is. */
+export function markdownBlocks(markdown) {
+  const blocks = [];
+  let rest = '';
+  const flush = () => {
+    if (rest.trim()) blocks.push({ md: rest });
+    rest = '';
+  };
+  for (const t of text.lexer(String(markdown ?? ''))) {
+    if (t.type === 'heading' && t.depth <= 2) flush(), blocks.push({ h: t.text.replace(/[`*]/g, '') });
+    else if (t.type === 'code' && /^mermaid\b/i.test(t.lang ?? '')) flush(), blocks.push({ diagram: t.text.trim() });
+    else rest += t.raw;
+  }
+  flush();
+  return blocks;
+}
+
+/** An agent's design doc. */
+export function designDoc(agent, read = (id) => readSpecDoc(id, 'designdoc')) {
+  const d = read(agent.id);
+  if (!d?.markdown?.trim()) throw fail(409, 'The agent has not written its design doc yet');
+  const title = /^#[ \t]+(?:(?:technical )?design(?: doc)?[ \t]*:[ \t]*)?(.+)$/im.exec(d.markdown);
+  const body = title ? d.markdown.replace(title[0], '') : d.markdown;
+  return { kind: 'Technical design', title: readable(title?.[1] ?? agent.name), facts: [`Updated ${day(d.updatedAt)}`], blocks: markdownBlocks(body) };
+}
+
+/** The document with its diagrams drawn: { doc, errors: ["Diagram 2: …"] }. A diagram that is not valid stays as code. */
+export async function withPictures(doc, { config = {}, draw = drawMermaid } = {}) {
+  const at = doc.blocks.filter((b) => b.diagram);
+  if (!at.length) return { doc, errors: [] };
+  const pictures = await draw(at.map((b) => b.diagram), { config });
+  const of = new Map(at.map((b, i) => [b, pictures[i]]));
+  return { doc: { ...doc, blocks: doc.blocks.map((b) => (of.get(b)?.png ? { ...b, picture: of.get(b) } : b)) }, errors: pictures.flatMap((p, i) => (p.error ? [`Diagram ${i + 1}: ${p.error}`] : [])) };
+}
+
 // ------------------------------------------------------------------ how it looks
 
 const INK = '#1d2733';
@@ -131,6 +173,8 @@ table.nums td { padding: 0 20pt 0 0; color: ${SOFT}; font-size: 9.5pt; }
 .tag { padding: 1pt 5pt; border-radius: 2.5pt; font-size: 8.5pt; font-weight: 700; }
 .quote { margin: 4pt 0 5pt; padding: 1pt 0 1pt 9pt; border-left: 2pt solid #b9c4d1; color: ${SOFT}; font-style: italic; }
 .nofind { color: ${TONES.bad[1]}; font-style: normal; font-size: 9pt; }
+.diagram { margin: 6pt 0 10pt; text-align: center; break-inside: avoid; }
+.diagram img { max-width: 100%; max-height: 165mm; height: auto; }
 .note { margin-top: 18pt; color: ${SOFT}; font-size: 8.5pt; }
 .top { margin: 0 0 14pt; padding: 8pt 11pt; background: ${TONES.warn[0]}; }
 @media screen { body { padding: 24px 16px 48px; } }
@@ -193,6 +237,12 @@ export function docHtml(doc, { google = false, top = '' } = {}) {
     if (b.lead) return `<div${at('lead')}>${google ? md(b.lead).replace(/<p>/g, `<p style="${GOOGLE.lead}">`) : md(b.lead)}</div>`;
     if (b.h) return head(2, b.h);
     if (b.md) return md(b.md);
+    if (b.diagram) {
+      const p = b.picture;
+      if (!p) return google ? '<p><i>(Diagram: see the PDF of this document.)</i></p>' : `<pre><code>${esc(b.diagram)}</code></pre>`;
+      const k = google ? Math.min(1, 620 / p.width) : 1;
+      return `<p${google ? ' style="text-align:center;margin:4pt 0 8pt"' : ' class="diagram"'}><img alt="Diagram" src="data:image/png;base64,${p.png.toString('base64')}" width="${Math.round(p.width * k)}" height="${Math.round(p.height * k)}"></p>`;
+    }
     if (b.list) return list(b);
     if (b.columns) return `<table${at('cols')}><tr>${b.columns.map((c) => `<td${google ? ` style="${cell}${TONES[c.tone][0]}"` : ` style="background:${TONES[c.tone][0]};width:${100 / b.columns.length}%"`}><p${at('coltitle', `color:${TONES[c.tone][1]}`)}>${esc(c.title)}</p>${list(c)}</td>`).join('')}</tr></table>`;
     if (b.part) return `<h1${at('part')}>${esc(b.part)}</h1>${b.sub ? `<p${at('sub')}>${esc(b.sub)}</p>` : ''}`;
@@ -219,7 +269,7 @@ export function docHtml(doc, { google = false, top = '' } = {}) {
 }
 
 /** Whether a page may do anything but show itself: no scripts, no requests. */
-export const DOC_CSP = "sandbox allow-modals; default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+export const DOC_CSP = "sandbox allow-modals; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
 const PDF_TIMEOUT_MS = 45_000;
 
@@ -262,8 +312,8 @@ const KEEP = 200;
 
 export class DocShares {
   /** `reviewOf(id)`: a docs review's view; `publish({ folderTitle, folderId, title, html })` makes the Google Doc; `pdf` for tests. */
-  constructor({ manager, store, reviewOf, publish = (d) => manager.publishDriveDoc(d), pdf = docPdf, config = {}, onChange = () => {}, log = () => {} }) {
-    Object.assign(this, { manager, store, reviewOf, publish, pdf, config, onChange, log });
+  constructor({ manager, store, reviewOf, publish = (d) => manager.publishDriveDoc(d), pdf = docPdf, draw = drawMermaid, design = undefined, dirOf = briefDir, config = {}, onChange = () => {}, log = () => {} }) {
+    Object.assign(this, { manager, store, reviewOf, publish, pdf, draw, design, dirOf, config, onChange, log });
     this.busy = new Set();
   }
 
@@ -276,6 +326,10 @@ export class DocShares {
     if (kind === 'memo') {
       const agent = this.manager.mustGet(ref);
       return { key: `memo:${agent.id}`, doc: memoDoc(agent), agent };
+    }
+    if (kind === 'design') {
+      const agent = this.manager.mustGet(ref);
+      return { key: `design:${agent.id}`, doc: designDoc(agent, this.design), agent };
     }
     if (kind === 'review') {
       const r = this.reviewOf(ref);
@@ -297,9 +351,10 @@ export class DocShares {
 
   /** The PDF, or the same page as HTML to print yourself when Chrome can't make one: { name, pdf } or { name, html }. */
   async file(kind, ref) {
-    const { doc } = this.source(kind, ref);
+    let { doc } = this.source(kind, ref);
     const name = fileName(doc);
     try {
+      doc = (await withPictures(doc, this)).doc;
       return { name, pdf: await this.pdf(docHtml(doc), { foot: `${doc.kind}: ${doc.title}`, config: this.config }) };
     } catch (e) {
       this.log(`PDF of ${name}: ${e.message}`);
@@ -307,18 +362,31 @@ export class DocShares {
     }
   }
 
+  /**
+   * The agent's design doc as one page with its diagrams drawn, written beside it for the agent to
+   * publish: { path, diagrams, errors }. `errors` are diagrams that are not valid, for the agent to fix.
+   */
+  async designPage(ref) {
+    const { doc, agent } = this.source('design', ref);
+    const got = await withPictures(doc, this);
+    const file = path.join(fs.realpathSync(this.dirOf(agent.id)), 'DESIGN.html');
+    fs.writeFileSync(file, docHtml(got.doc));
+    return { path: file, diagrams: doc.blocks.filter((b) => b.diagram).length, errors: got.errors };
+  }
+
   /** Make a Google Doc of it: returns at once, the link comes with onChange. Asked again: a new one, the earlier stays. */
   google(kind, ref) {
     const { key, doc, agent } = this.source(kind, ref);
-    if (agent) mustBeShareable(agent, 'Publishing the memo');
+    if (agent) mustBeShareable(agent, `Publishing the ${doc.kind.toLowerCase()}`);
     if (this.busy.has(key)) return this.view(kind, ref);
     this.busy.add(key);
     const print = this.print(doc);
     const title = `${doc.kind}: ${doc.title}`;
     this.done = (async () => {
       const { docs } = this.saved;
+      const seen = await withPictures(doc, this).then((r) => r.doc, () => doc); // no Chrome: without the pictures
       try {
-        const r = await this.publish({ folderTitle: FOLDER, folderId: this.saved.folderId, title, html: docHtml(doc, { google: true }) });
+        const r = await this.publish({ folderTitle: FOLDER, folderId: this.saved.folderId, title, html: docHtml(seen, { google: true }), light: docHtml(doc, { google: true }) });
         this.saved.folderId = r.folderId ?? this.saved.folderId;
         docs[key] = { url: r.url, at: now(), print, error: null };
       } catch (e) {

@@ -1149,14 +1149,16 @@ export const designDocPrompt = (file, { afterApproval = false } = {}) =>
   '# Design: <short name>\n## Summary\nTwo or three sentences: what is built and the key decision.\n' +
   '## Architecture\nOne ```mermaid flowchart of the components and how they connect, with what this work adds or changes marked; then a few bullets.\n' +
   '## Design\nThe components, interfaces and data that change, as short bullets. Add one classDiagram or erDiagram only if types or data change in a way bullets cannot show.\n' +
-  '## Data flow\nOne ```mermaid flowchart LR or sequenceDiagram of the main path.\n' +
+  '## Data flow\nOne ```mermaid flowchart or sequenceDiagram of the main path.\n' +
   '## Decisions and risks\nBullets: what was chosen over what and why; the main risks.\n' +
-  'Diagrams: valid Mermaid, at most about 12 nodes each, short labels (quote labels with punctuation).\n' +
+  'Diagrams: valid Mermaid, at most about 12 nodes each, short labels (quote labels with punctuation); top to bottom (TB) when more than 5 nodes are in a row.\n' +
   'Always write and publish it, even for a small or one-line change (then keep it short); this is not optional and not your call to skip. ' +
-  'Publish it without asking, and without waiting for the user, as a claude.ai Artifact with your Artifact tool: a page that renders ' +
-  'the Markdown and draws the Mermaid diagrams. Then add its link to the References section of your brief (add the section if it is not there): ' +
+  'Publish it without asking, and without waiting for the user, as a claude.ai Artifact with your Artifact tool. Readers must see drawn diagrams, never Mermaid code: ' +
+  'run `agentmgr design-page`, which draws them and writes the finished page to ' + `${file.replace(/\.md$/, '.html')}, and publish that file as it is. ` +
+  'If it says a diagram is not valid, fix the Mermaid and run it again. Only if the command itself fails, make the page yourself, with each diagram as inline SVG and no script from another site. ' +
+  'Then add its link to the References section of your brief (add the section if it is not there): ' +
   '"- **Design page**: [Artifact](<url>)". Do not publish it anywhere else; the user publishes to Google Drive from AI Agent Manager.\n' +
-  `When the work is done, before you set the brief's status to done, bring ${file} up to date with what was actually built (same length limits) ` +
+  `When the work is done, before you set the brief's status to done, bring ${file} up to date with what was actually built (same length limits), run \`agentmgr design-page\` again ` +
   'and republish the Artifact to the same URL. If the Artifact tool is missing or fails, say so in one line instead of the link ' +
   '("- **Design page**: not published: <why>"; only for a missing or failing tool, never because the change is small) and carry on; never hold up the task for it. ' +
   'The file is outside the repository: never copy it into the repo or commit it.';

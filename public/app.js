@@ -1025,6 +1025,12 @@ function renderDocDialog() {
   $('#doc-openapi').hidden = docView.kind !== 'documentation' || !openApiOf(d?.markdown);
   $('#doc-listen').innerHTML = d?.markdown && docView.kind !== 'diagrams' ? listenHtml(docView.kind === 'scorecard' ? `score:${docView.agentId}` : `doc:${docView.agentId}:${docView.kind}`, { title: 'Read the document aloud' }) : '';
   $('#doc-print').hidden = plan || specKind;
+  // The design doc to hand to others, its diagrams drawn.
+  const shares = docView.kind === 'designdoc' && d?.markdown ? `${docView.agentId}|${d.at}` : '';
+  if ($('#doc-share').dataset.of !== shares) {
+    $('#doc-share').dataset.of = shares;
+    $('#doc-share').innerHTML = shares ? docShare.html('design', docView.agentId, { fresh: true }) : '';
+  }
   $('#doc-regen').hidden = plan || specKind;
   $('#doc-regen').disabled = Boolean(d?.pending);
   $('#doc-bg').hidden = !d?.pending;

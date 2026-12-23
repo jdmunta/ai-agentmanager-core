@@ -2985,6 +2985,29 @@ test('Production readiness: a project checked, the agent\'s evidence shown and t
   await api('PUT', '/readiness/template', { reset: true });
 });
 
+test('Design doc: opened with its diagram drawn, with a PDF and a Google Doc to share', { skip }, async () => {
+  const [a] = await api('POST', '/agents', { intents: ['Design a cache'] });
+  const briefs = path.join(home, 'briefs', a.id);
+  fs.mkdirSync(briefs, { recursive: true });
+  fs.writeFileSync(path.join(briefs, 'DESIGN.md'), '# Design: cache\n## Architecture\n```mermaid\nflowchart LR\n  A --> B\n```\n');
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('.spec-buttons [data-doc="designdoc"].has')`, 'its design doc', 30_000);
+  await js(`document.querySelector('.spec-buttons [data-doc="designdoc"]').click()`);
+  await until(`document.querySelector('#doc-body .diagram svg')`, 'the diagram drawn', 20_000);
+  const share = `document.querySelector('#doc-share')`;
+  assert.equal(await js(`${share}.querySelector('a').getAttribute('href')`), `/api/doc-share/design/${a.id}/pdf`);
+  const pdf = await fetch(`${base}/api/doc-share/design/${a.id}/pdf`);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  await pdf.arrayBuffer();
+  await width(390);
+  assert.ok(await js(`${share}.getBoundingClientRect().right <= 390`), 'fits a phone');
+  await width(1600);
+  await js(`document.querySelector('#doc-dialog').close()`);
+  await api('DELETE', `/agents/${a.id}`);
+});
+
 test('Memo first: asked for in New agent, agreed on from the inbox, then the prototype decided on', { skip }, async () => {
   const f = `document.querySelector('#new-form')`;
   await js(`document.querySelector('#new-btn')?.click()`);

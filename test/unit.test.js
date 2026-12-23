@@ -2071,6 +2071,7 @@ test('design doc instructions: short, three diagrams at most, published as an Ar
   assert.match(designDocPrompt('/b/DESIGN.md', { afterApproval: true }), /settled and approved/);
   assert.match(p, /Always write and publish it, even for a small or one-line change/, 'small tasks do not skip the Artifact');
   assert.match(p, /never because the change is small/);
+  assert.match(p, /never Mermaid code: run `agentmgr design-page`[^\n]*\/b\/DESIGN\.html/);
 });
 
 test('google drive: HTML for conversion, the publish instructions, and only sane ids from the reply', async () => {
@@ -2080,6 +2081,14 @@ test('google drive: HTML for conversion, the publish instructions, and only sane
   assert.match(html, /<h1>Design: x<\/h1>/);
   assert.match(html, /drawn in AI Agent Manager or on the <a href="https:\/\/claude.ai\/artifact\/1">design page<\/a>/);
   assert.doesNotMatch(driveHtml('Spec', '# Spec\n- a\n'), /Diagrams are/);
+  // Drawn: the picture is in, no Mermaid left; one that could not be drawn stays code.
+  const two = '# D\n```mermaid\nflowchart LR\n  A-->B\n```\ntext\n```mermaid\nnope\n```\n';
+  const pic = { png: Buffer.from('x'), width: 1240, height: 100 };
+  assert.match(driveHtml('D', two, { pictures: [pic, pic] }), /<img alt="Diagram" src="data:image\/png;base64,eA==" width="620" height="50">/);
+  assert.doesNotMatch(driveHtml('D', two, { pictures: [pic, pic] }), /flowchart|Diagrams are/);
+  assert.match(driveHtml('D', two, { pictures: [pic, { error: 'x' }] }), /Diagrams are[\s\S]*<img[\s\S]*nope/);
+  const asFile = drivePrompt({ folderTitle: 'x', folderId: null, docs: [{ key: 'doc', title: 'D', html: '<p>s</p>', file: 'sha256:ab:/tmp/doc.html' }], trash: [] });
+  assert.match(asFile, /base64Content = its file attribute[\s\S]*Only if create_file does not take file references[\s\S]*file="sha256:ab:\/tmp\/doc\.html"/);
   const first = drivePrompt({ folderTitle: 'x (AI Agent Manager)', folderId: null, docs: [{ key: 'spec', title: 'Spec: x', html: '<p>s</p>' }], trash: [] });
   assert.match(first, /create one with create_file: no content, mime type application\/vnd.google-apps.folder/);
   assert.match(first, /<document key="spec" title="Spec: x">\n<p>s<\/p>\n<\/document>/);
@@ -13804,6 +13813,48 @@ test('share a memo or a docs review: what is in the document, text kept as text,
   const f = await shares.file('review', 'r1');
   assert.deepEqual([f.pdf, /No Chrome[^<]*Save as PDF/.test(f.html)], [undefined, true], 'without Chrome: the page, to print');
   assert.throws(() => shares.view('poem', 'x'), /No document of kind/);
+});
+
+test('design doc: its Mermaid drawn into the page to publish, invalid ones named, and code only when nothing can draw', async () => {
+  const { DocShares, designDoc, docHtml, markdownBlocks, withPictures } = await import('../src/docshare.js');
+  const { mermaidBlocks, upright } = await import('../src/drawn.js');
+  const md = '# Design: Tip `calc`\n## Summary\nOne page.\n## Architecture\n```mermaid\nflowchart LR\n  A --> B\n```\n- a <script>x</script>\n### Small\n```js\n## not a heading\n```\n## Data flow\n```mermaid\nnope\n```\n';
+  assert.deepEqual(mermaidBlocks(md), ['flowchart LR\n  A --> B', 'nope']);
+  assert.deepEqual(markdownBlocks(md).map((b) => Object.keys(b)[0]), ['h', 'h', 'md', 'h', 'diagram', 'md', 'h', 'diagram']);
+  assert.deepEqual([upright('flowchart LR\n A-->B'), upright('graph RL;A-->B'), upright('flowchart TD\nA'), upright('sequenceDiagram')], ['flowchart TB\n A-->B', 'graph TB;A-->B', null, null]);
+  const doc = designDoc({ id: 'x', name: 'tip-calc' }, () => ({ markdown: md, updatedAt: '2026-12-22T12:00:00Z' }));
+  assert.deepEqual([doc.kind, doc.title, doc.facts], ['Technical design', 'Tip `calc`', ['Updated December 22, 2026']]);
+  assert.throws(() => designDoc({ id: 'x', name: 'n' }, () => null), /not written its design doc/);
+  const draw = async (src) => src.map((s) => (s === 'nope' ? { error: 'No diagram type' } : { png: Buffer.from('x'), width: 1240, height: 100 }));
+  const got = await withPictures(doc, { draw });
+  assert.deepEqual(got.errors, ['Diagram 2: No diagram type']);
+  const html = docHtml(got.doc);
+  assert.match(html, /<h2>Architecture<\/h2>\n<p class="diagram"><img alt="Diagram" src="data:image\/png;base64,eA=="/);
+  assert.doesNotMatch(html, /flowchart|<script>/);
+  assert.match(html, /<pre><code>nope<\/code><\/pre>/);
+  assert.match(docHtml(got.doc, { google: true }), /width="620" height="50"[\s\S]*see the PDF of this document/);
+  // The page written beside the doc, for the agent to publish.
+  const id = 'dp1';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-design-'));
+  try {
+    const shares = new DocShares({ manager: { mustGet: () => ({ id, name: 'tip-calc' }) }, store: { data: {}, save() {} }, draw, dirOf: () => dir, design: () => ({ markdown: md, updatedAt: '2026-12-22T12:00:00Z' }) });
+    const r = await shares.designPage(id);
+    assert.deepEqual([path.basename(r.path), r.diagrams, r.errors.length], ['DESIGN.html', 2, 1]);
+    assert.match(fs.readFileSync(r.path, 'utf8'), /data:image\/png/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('design doc: Mermaid really drawn by this computer\'s Chrome', { skip: !(await import('../src/livebrowser.js')).findBrowser() && 'no Chrome here' }, async () => {
+  const { drawMermaid } = await import('../src/drawn.js');
+  const long = `flowchart LR\n${Array.from({ length: 9 }, (_, i) => `  N${i}[A fairly long step ${i}] --> N${i + 1}[A fairly long step ${i + 1}]`).join('\n')}`;
+  const [ok, loose, bad, tall] = await drawMermaid(['sequenceDiagram\n  A->>B: hi', 'flowchart LR\n  A[Get(x)] --> B', 'not mermaid', long]);
+  assert.equal(ok.png.subarray(1, 4).toString(), 'PNG');
+  assert.ok(ok.width > 50 && ok.height > 50);
+  assert.equal(loose.error, undefined, 'a label Mermaid refuses is quoted');
+  assert.match(bad.error, /No diagram type/);
+  assert.ok(tall.height > tall.width, 'a long row is stood up to be readable');
 });
 
 test('share: a real PDF from this computer\'s Chrome', { skip: !(await import('../src/livebrowser.js')).findBrowser() && 'no Chrome here' }, async () => {

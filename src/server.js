@@ -3038,6 +3038,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/doc-reviews/:id/run', wrap((req) => (prdOnly(req, 'Starting a docs review'), docReviews.start({ ...(req.body ?? {}), id: req.params.id }))));
   api.delete('/doc-reviews/:id', wrap((req) => (prdOnly(req, 'Deleting a docs review'), docReviews.remove(req.params.id))));
   // To hand to a team: the PDF is made here; the Google Doc is the person's to ask for.
+  api.post('/agents/:id/design-page', wrap((req) => docShares.designPage(req.params.id)));
   api.get('/doc-share/:kind/:id', wrap((req) => docShares.view(req.params.kind, req.params.id)));
   api.post('/doc-share/:kind/:id/google', wrap((req) => (prdOnly(req, 'Making a Google Doc'), docShares.google(req.params.kind, req.params.id))));
   api.get('/doc-share/:kind/:id/pdf', async (req, res) => {

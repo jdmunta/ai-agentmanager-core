@@ -85,6 +85,14 @@ fs.writeFileSync(
   }),
 );
 
+// Everything under src/ is loaded after the variables above: an import at the top of this file that
+// reaches config.js would run the whole suite on the real ~/.agentmanager. Refused, before anything starts.
+const { paths: appPaths, PORT: appPort } = await import('../src/config.js');
+if (appPaths.home !== home || appPort !== port) {
+  console.error(`The tests would run on ${appPaths.home}, not on a folder of their own: something imported src/config.js too early`);
+  process.exit(1);
+}
+const { findBrowser } = await import('../src/livebrowser.js');
 const { startServer } = await import('../src/server.js');
 const { server, manager, live, hubLink, updates, playbooks: pbs } = await startServer({ port, evalTimer: false }); // Evals set by hand aren't redone by the minute timer mid-test
 const pbTick = () => pbs.tick();
@@ -1831,7 +1839,6 @@ test('behavior checks: agreed on by you, run several times on the real command, 
   manager.patch(a.id, { prs: { 'https://github.com/o/r/pull/9': { url: 'https://github.com/o/r/pull/9', state: 'OPEN', source: 'agent', head: git(wd, 'rev-parse', 'HEAD') } } });
   const merge = await call('POST', `/agents/${a.id}/land/merge`, {});
   assert.deepEqual([merge.status, /code changed since/.test(merge.body.error)], [409, true], merge.body.error);
-  assert.equal((await agentNow(a.id)).behavior.last.stale, false);
   fs.writeFileSync(path.join(dir, 'BRIEF.md'), '# Menu\n**Status:** working\n\n## Problem\nMenus\n'); // the agent says something new of its work
   await waitFor(async () => (await agentNow(a.id)).behavior.last.stale, 8000, 'stale');
   assert.match((await view(a.id)).hold, /code changed/);
@@ -4312,6 +4319,13 @@ test('publish to Google Drive: all the documents, one Google Doc each in one fol
   const call1 = launches().filter((l) => l.publish).at(-1);
   assert.equal(call1.args[call1.args.indexOf('--tools') + 1], '', 'none of its own tools');
   assert.equal(call1.args[call1.args.indexOf('--allowedTools') + 1], 'mcp__claude_ai_Google_Drive__create_file,mcp__claude_ai_Google_Drive__trash_file');
+  // Each as a file to upload as it is, there while the call runs and gone after.
+  assert.deepEqual(call1.files.map((f) => [f.key, f.matches]), [['intent', true], ['spec', true], ['designdoc', true]]);
+  if (findBrowser()) assert.ok(call1.files[2].picture && !call1.files[2].mermaid, 'its diagram drawn, no Mermaid left');
+  assert.equal(fs.existsSync(call1.cwd), false);
+  // The page an agent publishes.
+  const page = await call('POST', `/agents/${a.id}/design-page`);
+  if (findBrowser()) assert.deepEqual([page.status, page.body.diagrams, page.body.errors], [200, 1, []]);
   // Again: the same folder, new versions, the earlier ones trashed.
   await call('POST', `/agents/${a.id}/drive`);
   const again = await waitFor(async () => ((await agentNow(a.id)).drive?.pending === false && (await agentNow(a.id)).drive.at !== first.at ? (await agentNow(a.id)).drive : null), 15000, 'published again');

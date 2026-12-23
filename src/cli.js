@@ -3655,6 +3655,23 @@ export async function main(argv) {
     });
 
   program
+    .command('design-page')
+    .description("An agent's design doc as one finished page with its diagrams drawn, not Mermaid code (agents publish it), or as a PDF or a Google Doc")
+    .argument('[agent]', 'which agent (default: the agent this runs in)')
+    .option('--pdf [file]', 'save it as a formatted PDF instead')
+    .option('--google', 'make a Google Doc of it instead, through the Google Drive connector of your Claude account')
+    .action(async (ref, o) => {
+      await daemon();
+      ref ??= process.env.AGENTMGR_AGENT_ID;
+      if (!ref) throw new Error('Say which agent: agentmgr design-page <agent>');
+      const a = await resolveAgent(ref);
+      if (o.pdf || o.google) return shareDoc('design', a.id, o);
+      const r = await api('POST', `/agents/${a.id}/design-page`);
+      console.log(`${green('✓')} ${r.path} ${dim(`(${r.diagrams - r.errors.length} of ${r.diagrams} diagrams drawn)`)}`);
+      if (r.errors.length) throw new Error(`Not valid Mermaid, shown as code; fix it in DESIGN.md and run this again:\n${r.errors.join('\n')}`);
+    });
+
+  program
     .command('look')
     .description('Open one of your pages in a headless Chrome, follow some steps and save a screenshot (agents check their own UI with it)')
     .argument('[url]', 'a local address, like http://localhost:3000/settings; with --ios or --android, the app (bundle id or package) or a link to open')
