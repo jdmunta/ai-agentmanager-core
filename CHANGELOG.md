@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.151.0 (2026-12-23)
+
+**Tell your computers apart, and an update check for office networks.**
+
+- **Name this computer…**, in the menu at the top right: a name (Personal, Office, or your own), a color and a badge (initials, an icon or a small picture). They show in the top bar, and the name in the browser tab, on the Home Screen when you add the app there, and at the start of the alerts you set up, Slack included. Nothing shows until you name it. In a terminal: `agentmgr computer Office --color green`.
+- **Check for updates** waits 15 seconds instead of 5, then asks through the `npm` command, which uses the proxy and registry you set up for npm. When it still can't check, it says why and offers a release it found earlier.
+
 ## 1.150.1 (2026-12-23)
 
 **Two fixes: live browser tabs and scans in the side panel.**
