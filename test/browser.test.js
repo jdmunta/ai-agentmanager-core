@@ -3028,6 +3028,59 @@ test('Memo first: asked for in New agent, agreed on from the inbox, then the pro
   await api('DELETE', `/agents/${a.id}`);
 });
 
+test('Behavior checks: asked for in New agent, agreed on from the inbox, the number of calls before Run, then what holds and what does not', { skip }, async () => {
+  const f = `document.querySelector('#new-form')`;
+  await js(`document.querySelector('#new-btn')?.click()`);
+  assert.equal(await js(`${f}.behaviors.checked`), false, 'off unless asked for');
+  await js(`document.querySelector('#new-dialog').close()`);
+  const [a] = await api('POST', '/agents', { intents: ['Make a menu assistant'], behaviors: true });
+  const briefs = path.join(home, 'briefs', a.id);
+  fs.mkdirSync(briefs, { recursive: true });
+  const list = { command: 'cat', behaviors: [{ name: 'Says <b>30</b>', blocking: true, cases: [{ input: 'It is 30 <img src=x onerror="window.hurt=2">', contains: '30' }] }, { name: 'Is polite', blocking: true, cases: [{ input: 'hello', contains: 'please' }] }, { name: 'Is short', cases: [{ input: 'x', contains: 'x' }] }] };
+  fs.writeFileSync(path.join(briefs, 'BEHAVIORS.json'), JSON.stringify(list));
+  const card = (k) => `document.querySelector('#inbox-view [data-need="${k}:${a.id}"]')`;
+  const dlg = `document.querySelector('#behavior-dialog')`;
+  const press = (act) => js(`${dlg}.querySelector('[data-beh="${act}"]').click()`);
+  const text = () => js(`${dlg}.textContent.replace(/\\s+/g, ' ')`);
+  await js(`document.querySelector('[data-tab="inbox"]').click()`);
+  await until(card('behavior'), 'its behaviors in the inbox', 30_000);
+  assert.match(await js(`${card('behavior')}.textContent`), /3 behaviors, 2 blocking the launch/);
+  await js(`${card('behavior')}.querySelector('[data-ib="behavior-open"]').click()`);
+  await until(`${dlg}.open && ${dlg}.querySelectorAll('.beh-item').length === 3`, 'the list');
+  // What is chosen survives the page's updates.
+  await js(`(() => { const el = ${dlg}.querySelector('[data-id="B3"] [data-f="drop"]'); el.click(); })()`);
+  await api('PATCH', `/agents/${a.id}`, { priority: 'P1' });
+  await sleep(400);
+  assert.equal(await js(`${dlg}.querySelector('[data-id="B3"] [data-f="drop"]').checked`), true);
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().width <= 390 && ${dlg}.scrollWidth <= ${dlg}.clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await press('agree');
+  await until(`${dlg}.querySelector('[data-runs]')`, 'agreed');
+  assert.match(await text(), /Not ready to launch\. Its behavior checks have not been run yet.*2 examples, 3 times each: 6 runs of the product\./);
+  await js(`(() => { const el = ${dlg}.querySelector('[data-runs]'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  assert.match(await text(), /1 time each: 2 runs of the product\. A quick look/);
+  await js(`(() => { const el = ${dlg}.querySelector('[data-runs]'); el.value = '4'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await press('run');
+  await until(`${dlg}.querySelector('.beh-below')`, 'the result', 30_000);
+  assert.deepEqual(await js(`[...${dlg}.querySelectorAll('.beh-item')].map((el) => [el.dataset.id, el.querySelector('.beh-state').textContent])`), [['B2', 'Under its bar'], ['B1', 'Holds']], 'the weakest first');
+  assert.match(await text(), /0 of 4 runs \(0%\).*does not contain "please"hello/);
+  assert.equal(await js(`window.hurt ?? null`), null);
+  await js(`${dlg}.close()`);
+  await until(card('behaviorrun'), 'the result in the inbox');
+  await js(`${card('behaviorrun')}.querySelector('[data-ib="behavior-open"]').click()`);
+  await until(`${dlg}.open && ${dlg}.querySelector('[data-beh="cut"]')`, 'open again');
+  await press('cut');
+  assert.equal((await api('GET', `/agents/${a.id}`)).behavior.count, 2, 'pressed twice to cut');
+  await press('cut');
+  await until(`/Ready to launch/.test(${dlg}.textContent)`, 'cut, and what is left holds');
+  await js(`${dlg}.close(); document.querySelector('[data-tab="agents"]').click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`/Behavior 1 of 1 hold/.test(document.querySelector('.beh-row')?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'on its page');
+  await api('DELETE', `/agents/${a.id}`);
+});
+
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {
   const repo = path.join(home, 'accept-repo');
   fs.mkdirSync(repo, { recursive: true });

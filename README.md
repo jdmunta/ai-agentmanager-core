@@ -643,6 +643,34 @@ With plan review on, the plan comes after the memo, and the prototype's time sta
 
 **Limits.** Waiting for you, the time limit and not opening a pull request from its own terminal are instructions the agent follows, not locks. What the app itself does (opening and merging) is held. Whether something ruled out was built is a model's reading of the changes.
 
+## Behavior checks: does an AI product behave, run after run
+
+A product that answers with a model (an assistant, an agent, a prompt) can be right once and wrong the next time. Behavior checks run each example several times and hold the launch until what matters is reliable. Off unless you ask for it: tick **Behavior checks** in New agents (or the backlog), or:
+
+```bash
+agentmgr add "A menu assistant for waiters" --behaviors
+agentmgr behavior menu-assistant --ask                       # for an agent that has started already
+```
+
+1. **The agent writes how the product should behave**: a few behaviors in plain words, each with example inputs and what a good reply has (texts it must or must not contain, or a criterion a model grades), and the command that runs the real product.
+2. **You agree.** The list waits in your inbox. Say which behaviors **block the launch** and how often each must hold (its **bar**), leave some out, or send it back. The agreed list is kept by the app; what the agent changes later comes back to you, with what it left out or made easier.
+3. **You press Run**, after seeing how many times the product runs and how many grading calls that makes. Three times per example by default, 1 to 10; fewer than three is a quick look and doesn't count for the launch. You can stop it, and it stops by itself when the command only fails.
+4. **You see how often each behavior held**, the weakest first, with a failed reply and why, and how it did the time before. **Send to the agent** has it fix the cause; **Cut this** takes an unreliable behavior off the list and has the agent remove the feature behind it.
+
+While a launch-blocking behavior is under its bar, was not run, or was run on older code, the app does not merge the work, whoever asks. **Turn off** lifts that. The project's next agent with behavior checks starts from the list agreed on last.
+
+```bash
+agentmgr behavior menu-assistant                             # the list, and how it did
+agentmgr behavior menu-assistant --agree --bar B2=90 --not-blocking B3 --drop B4
+agentmgr behavior menu-assistant --run                       # how many calls a run makes; add --yes to start
+agentmgr behavior menu-assistant --send --note "The prices matter most"
+agentmgr behavior menu-assistant --cut B3
+```
+
+With `--run --yes` the exit code is 1 when it is not ready to launch. `"behaviorChecks": true` in config.json asks for them on every agent you start. With a [prototype](#memo-first-a-one-page-memo-then-a-prototype), they come once you continue it. This is not the **Eval** of an agent's change, which says how sure we are of the code.
+
+**Limits.** A pass rate over a few runs is an estimate: more runs say more. A grader is a model and can be wrong; read the failed replies. The product runs in the agent's folder on this computer, with its environment and the secrets you allowed, so it calls its own model with its own key. Merging on GitHub yourself is not held.
+
 ## Acceptance: agree on what done means
 
 An agent can finish a correct change to the wrong target. Acceptance settles the target first: a short list of points you would check when the work is done, agreed between you and the agent, and then checked one by one.

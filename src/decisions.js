@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 
 const MAX = 2000;
-export const DECISION_KINDS = { memo: 'Memo', prototype: 'Prototype', plan: 'Plan review', acceptance: 'What done means', answer: 'Your answer', design: 'Design', tradeoff: 'Trade-off', manual: 'Added by you' };
+export const DECISION_KINDS = { memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', plan: 'Plan review', acceptance: 'What done means', answer: 'Your answer', design: 'Design', tradeoff: 'Trade-off', manual: 'Added by you' };
 const err = (status, message) => Object.assign(new Error(message), { status });
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -102,6 +102,10 @@ export class Decisions {
       if (chose) {
         const word = { continue: 'Continue', change: 'Change it and show it again', stop: 'Stop' }[chose.choice];
         put(`prototype:${a.id}:${chose.at}`, { ...base, kind: 'prototype', at: chose.at, title: `Prototype of ${a.name}`, decision: word, why: clip(chose.note, 1000) || null });
+      }
+      if (a.behavior?.status === 'agreed') {
+        const n = a.behavior.count;
+        put(`behavior:${a.id}:${a.behavior.agreedAt}`, { ...base, kind: 'behavior', at: a.behavior.agreedAt, title: `How ${a.name} should behave`, decision: `Agreed on ${n} behavior${n === 1 ? '' : 's'}, ${a.behavior.blocking} of them blocking the launch`, why: null });
       }
       const acc = a.acceptance;
       if (acc?.status === 'agreed' && acc.from !== 'memo') {

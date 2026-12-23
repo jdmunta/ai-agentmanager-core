@@ -343,6 +343,7 @@ export async function main(argv) {
     .option('--acceptance', 'agree on what done means first: the agent writes its points and waits for "agentmgr acceptance <agent> --agree"')
     .option('--memo', 'memo first: the agent writes a one-page memo (what and why, who for, what it is not, the smallest proof) and builds nothing until "agentmgr memo <agent> --agree"')
     .option('--prototype [time]', 'after the memo, only the smallest proof, by a time limit (30m, 4h, 2d; 4h without one); then you decide: "agentmgr prototype <agent> continue", change or stop')
+    .option('--behaviors', 'for an AI product: the agent writes how it should behave; you agree, and each example is run several times when you say so: "agentmgr behavior <agent>"')
     .option('--outcome', 'measure the outcome after it ships: the agent proposes the number and its command; agree with "agentmgr outcome <agent> --agree"')
     .option('--autonomy <level>', 'how far it goes without you: ask (the default), run (you agree on what done means, then routine questions are answered and nudges sent for you), pr (and its pull request is opened), merge (and merged when everything says ready)')
     .option('--demo-page', 'make a sample demo page of the change, published as an Artifact')
@@ -383,6 +384,7 @@ export async function main(argv) {
         acceptance: opts.acceptance || undefined,
         memoFirst: opts.memo || undefined,
         prototype: opts.prototype || undefined,
+        behaviors: opts.behaviors || undefined,
         outcome: opts.outcome || undefined,
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
@@ -956,6 +958,81 @@ export async function main(argv) {
       if (!v.prototype) throw new Error('This agent has no prototype (agentmgr add --prototype 4h)');
       process.stdout.write(memoMarkdown(v));
       if (v.prototype.status === 'review') console.log(dim(`\nDecide: agentmgr prototype ${a.slug ?? a.id} continue | change --note "…" | stop`));
+    });
+
+  program
+    .command('behavior')
+    .description('Behavior checks, for a product that answers with a model: how it should behave, agreed with you, each example run several times (agentmgr add --behaviors). Shows how many model calls a run makes before you start it')
+    .argument('<agent>')
+    .option('--agree', 'agree on the list as the agent wrote it, or as changed by --bar, --blocking, --not-blocking, --drop or --file')
+    .option('--file <path>', 'agree on a list of your own (JSON, the shape --json prints under "draft" or "set")')
+    .option('--bar <id=percent>', 'how often a behavior must hold, like B2=90; repeat for more', collect)
+    .option('--blocking <id>', 'this one blocks the launch; repeat for more', collect)
+    .option('--not-blocking <id>', 'this one does not; repeat for more', collect)
+    .option('--drop <id>', 'take it off the list; the product stays as it is; repeat for more', collect)
+    .option('--changes <note>', 'send the list back with what to change')
+    .option('--run', 'what a run makes: the number of model calls; with --yes, make it')
+    .option('--runs <n>', 'with --run: times per example, 1 to 10 (3 unless set; fewer is only a quick look)')
+    .option('--yes', 'with --run: start it')
+    .option('--stop', 'stop the run under way')
+    .option('--send', 'send what is under its bar to the agent, with failed examples')
+    .option('--cut <id>', 'too unreliable: off the list, and the agent removes the feature behind it')
+    .option('--note <text>', 'with --send or --cut: a note to the agent')
+    .option('--ask', 'turn the checks on for an agent that has started already')
+    .option('--off', 'turn them off for this agent: nothing is held by them')
+    .option('--json', 'print it as JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { behaviorMarkdown } = await import('./behavior.js');
+      const post = (what, body = {}) => api('POST', `/agents/${a.id}/behavior/${what}`, body);
+      const edits = {};
+      const edit = (id, o) => (edits[id.toUpperCase()] = { ...edits[id.toUpperCase()], ...o });
+      for (const s of opts.bar ?? []) {
+        const m = /^(b\d+)=(\d+(?:\.\d+)?)%?$/i.exec(s);
+        if (!m) throw new Error('--bar takes a behavior and a percent, like B2=90');
+        edit(m[1], { bar: Number(m[2]) });
+      }
+      for (const id of opts.blocking ?? []) edit(id, { blocking: true });
+      for (const id of opts.notBlocking ?? []) edit(id, { blocking: false });
+      for (const id of opts.drop ?? []) edit(id, { drop: true });
+      if (opts.ask) await post('ask');
+      if (opts.off) {
+        await post('off');
+        return console.log(`${green('✓')} Behavior checks are off for ${bold(a.name)}`);
+      }
+      if (opts.changes) await post('changes', { note: opts.changes });
+      if (opts.stop) await post('stop');
+      if (opts.cut) await post('cut', { id: opts.cut.toUpperCase(), note: opts.note });
+      if (opts.send) await post('send', { note: opts.note });
+      if (opts.agree || opts.file || Object.keys(edits).length) {
+        const own = opts.file ? JSON.parse(fs.readFileSync(opts.file, 'utf8')) : undefined;
+        if (own && Object.keys(edits).length) throw new Error('Change the list in your file, or with --bar, --blocking, --not-blocking and --drop: not both');
+        await post('agree', { set: own, edits: { behaviors: edits } });
+        console.error(`${green('✓')} Agreed on how ${bold(a.name)} should behave`);
+      }
+      let v = await api('GET', `/agents/${a.id}/behavior`);
+      if (opts.run) {
+        if (!v.set) throw new Error('Agree on the behaviors first (--agree)');
+        const { countOf } = await import('./behavior.js');
+        const runs = opts.runs ? Number(opts.runs) : v.runs;
+        const n = countOf(v.set, runs);
+        const what = `${n.examples} examples, ${runs} times each: ${n.product} runs of the product${n.grading ? ` and ${n.grading} grading calls` : ''}`;
+        if (!opts.yes) return console.log(`${what}.\nNothing was run. Start it: agentmgr behavior ${a.slug ?? a.id} --run${opts.runs ? ` --runs ${runs}` : ''} --yes`);
+        await post('run', { runs, calls: n.product + n.grading });
+        process.stderr.write(`Running ${what}\n`);
+        do {
+          await new Promise((r) => setTimeout(r, 1000));
+          v = await api('GET', `/agents/${a.id}/behavior`);
+          if (process.stderr.isTTY && v.running) process.stderr.write(`\r${v.running.done} of ${v.running.total} `);
+        } while (v.running);
+        if (process.stderr.isTTY) process.stderr.write('\r');
+        if (v.hold) process.exitCode = 1;
+      }
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      process.stdout.write(behaviorMarkdown(v));
+      if (v.status === 'review') console.log(dim(`\nAgree: agentmgr behavior ${a.slug ?? a.id} --agree   (change it with --bar B1=90, --blocking B2 or --drop B3, or send it back with --changes "…")`));
+      else if (v.set && !v.running && !v.result) console.log(dim(`\nCheck it: agentmgr behavior ${a.slug ?? a.id} --run`));
     });
 
   program

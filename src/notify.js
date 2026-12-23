@@ -293,6 +293,22 @@ export class Notifier {
         this.send('question', a, `wrote what done means (${a.acceptance.points.length} point${a.acceptance.points.length === 1 ? '' : 's'}); agree on it before it starts`);
       }
     }
+    // How its product should behave waits for the person, or a run of the checks ended (behavior.js).
+    const checks = a.behavior;
+    if (checks?.status === 'review') {
+      const k = `behavior:${checks.updatedAt}`;
+      if (!s.sent.has(k)) {
+        s.sent.add(k);
+        this.send('question', a, 'wrote how its product should behave; agree on it before it is checked');
+      }
+    }
+    if (checks?.last && !checks.last.seen && !checks.running) {
+      const k = `behavior-run:${checks.last.at}`;
+      if (!s.sent.has(k)) {
+        s.sent.add(k);
+        this.send('question', a, checks.last.stopped ? `could not be checked: ${checks.last.stopped}` : `had its behavior checked: ${checks.last.ok} of ${checks.last.of} hold`);
+      }
+    }
     // Its memo, or its prototype, waits for the person (memo.js).
     if (a.memo?.status === 'review') {
       const k = `memo:${a.memo.updatedAt}`;

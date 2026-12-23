@@ -30,6 +30,7 @@ export function needsOf(v) {
   if (v.planReview?.status === 'review') out.push({ kind: 'plan', text: 'its plan is waiting for your review' });
   if (v.memo?.status === 'review') out.push({ kind: 'memo', text: 'its memo is waiting for you to agree' });
   if (v.prototype?.status === 'review') out.push({ kind: 'prototype', text: 'its prototype is waiting for you: continue, change or stop' });
+  if (v.behavior?.status === 'review') out.push({ kind: 'behavior', text: 'how its product should behave is waiting for you to agree' });
   if (v.acceptance?.status === 'review' && v.acceptance.wait) out.push({ kind: 'acceptance', text: 'what done means is waiting for you to agree' });
   for (const q of v.questions ?? []) if (!q.answer) out.push({ kind: 'question', text: clip(q.question) });
   for (const f of v.stuck ?? []) out.push({ kind: 'stuck', text: clip(f.title) });

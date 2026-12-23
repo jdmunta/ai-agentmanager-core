@@ -4,7 +4,7 @@
 //   - Focus: a block of time when only what needs your judgement reaches you.
 //   - Judgement and chores: what needs you, split in two.
 
-export const JUDGEMENT = new Set(['question', 'waiting', 'plan', 'memo', 'prototype', 'acceptance', 'idea', 'secret', 'design', 'team', 'adapt']);
+export const JUDGEMENT = new Set(['question', 'waiting', 'plan', 'memo', 'prototype', 'behavior', 'behaviorrun', 'acceptance', 'idea', 'secret', 'design', 'team', 'adapt']);
 export const needClass = (kind) => (JUDGEMENT.has(kind) ? 'judgement' : 'chore');
 
 export function initDesign({ api, esc, ago, toast, md, projects }) {

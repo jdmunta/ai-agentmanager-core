@@ -90,6 +90,7 @@ import { initFiles } from '/files.js';
 import { initUpdateView, updateHtml, updateWaits } from '/announce.js';
 import { morph } from '/morph.js';
 import { acceptanceRow, acceptanceWaits, initAcceptance } from '/acceptance.js';
+import { behaviorNeedHtml, behaviorNeeds, behaviorRow, initBehavior } from '/behavior.js';
 import { initMemo, memoNeedHtml, memoNeeds, memoRow } from '/memo.js';
 import { initOutcome, initTraceability, outcomeRow } from '/outcomeui.js';
 import { autoNeedHtml, autonomyNeeds, autonomyRow, initAutonomy, needsPermissionHint } from '/autonomy.js';
@@ -250,6 +251,7 @@ async function act(fn, okMsg) {
 
 const reviewUi = initReview({ api, esc, toast, agents, $ });
 const memoUi = initMemo({ dialog: $('#memo-dialog'), api, esc, md: (t) => md(t), toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
+const behaviorUi = initBehavior({ dialog: $('#behavior-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const acceptUi = initAcceptance({ dialog: $('#accept-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const outcomeUi = initOutcome({ dialog: $('#outcome-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const traceUi = initTraceability({ dialog: $('#trace-dialog'), api, esc, toast, agentOf: (id) => agents.get(id), openOutcome: (id) => outcomeUi.open(id) });
@@ -1415,7 +1417,7 @@ function briefPanel(a) {
   if (!b) {
     return `<div class="card brief">
       <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
-      ${noRepo(a) ? '' : memoRow(a, esc)}
+      ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc)}
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
     ${rattleHtml(a)}
@@ -1441,7 +1443,7 @@ function briefPanel(a) {
     : '<p class="hint">No checks yet.</p>';
   return `<div class="card brief">
     <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
-    ${noRepo(a) ? '' : memoRow(a, esc)}
+    ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc)}
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
     ${rattleHtml(a)}
@@ -1954,14 +1956,14 @@ const adaptNeeds = () => adaptState.open.map((s) => ({ a: { id: 'adapt', name: s
 const loadCloud = () => cloudUi.load().then((list) => ((cloudRuns = list), renderInbox()), () => {});
 loadCloud();
 setInterval(loadCloud, 60_000);
-const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
+const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, behavior: 1, behaviorrun: 2, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
 /** What an agent needs from the user. `both`: overlaps on both agents (detail), else only the one that should rebase (inbox). */
 function needsFor(a, { both = false } = {}) {
   const items = [];
   if (a.runtime.attention) items.push({ a, kind: 'prompt', key: `prompt:${a.id}` });
   if (a.runtime.limited) items.push({ a, kind: 'limit', key: `limit:${a.id}` });
   if (a.runtime.waiting) items.push({ a, kind: 'waiting', key: `waiting:${a.id}` });
-  items.push(...memoNeeds(a));
+  items.push(...memoNeeds(a), ...behaviorNeeds(a));
   if (acceptanceWaits(a)) items.push({ a, kind: 'acceptance', key: `acceptance:${a.id}` });
   if (a.planReview?.status === 'review') items.push({ a, kind: 'plan', key: `plan:${a.id}` });
   if (a.aiReview?.verdict && !a.aiReview.seen) items.push({ a, kind: 'review', key: `review:${a.id}` });
@@ -2023,7 +2025,7 @@ function inboxItems() {
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', behaviorrun: 'Behavior checked', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -2196,6 +2198,8 @@ function needCard(it, { inDetail = false } = {}) {
       <div class="need-actions"><button class="small primary" data-ib="idea-keep" title="It stays private until you allow sharing; this card goes away">Keep it private</button><button class="small" data-ib="idea-allow" title="It is not worth protecting, or it is already filed: the holds are lifted">Allow sharing</button></div>`;
   } else if (it.kind === 'memo' || it.kind === 'prototype') {
     body = memoNeedHtml(it, { esc, ago });
+  } else if (it.kind === 'behavior' || it.kind === 'behaviorrun') {
+    body = behaviorNeedHtml(it, { esc, ago });
   } else if (it.kind === 'acceptance') {
     const pts = a.acceptance.points;
     body = `<p class="need-title">What done means: ${pts.length} point${pts.length === 1 ? '' : 's'}</p>
@@ -2578,6 +2582,12 @@ async function onNeed(e) {
       return autoUi.change(id, el.dataset.entry);
     case 'memo-open':
       return memoUi.open(id);
+    case 'behavior-open':
+      return behaviorUi.open(id);
+    case 'behavior-send':
+      return act(async () => upsert(await api('POST', `/agents/${id}/behavior/send`, {})), 'Sent to the agent, with failed examples');
+    case 'behavior-seen':
+      return act(async () => upsert(await api('POST', `/agents/${id}/behavior/seen`, {})));
     case 'memo-agree':
       return act(async () => upsert(await api('POST', `/agents/${id}/memo/agree`, {})), 'Agreed; the agent goes ahead');
     case 'accept-agree':
@@ -4744,6 +4754,7 @@ function agentChanged(a) {
   reviewUi.agentChanged(a);
   acceptUi.agentChanged(a);
   memoUi.agentChanged(a);
+  behaviorUi.agentChanged(a);
   autoUi.agentChanged(a);
   proofUi.agentChanged(a);
   timelineUi.agentChanged(a);
@@ -5034,6 +5045,8 @@ $('#detail-body').addEventListener('click', async (e) => {
       }, 'Taken as it is; its next commit is checked again');
     case 'memo-open':
       return memoUi.open(a.id);
+    case 'behavior-open':
+      return behaviorUi.open(a.id);
     case 'accept-skip':
       return act(async () => upsert(await api('POST', `/agents/${a.id}/acceptance/skip`)), 'Not waiting; the agent goes ahead with its own criteria');
     case 'plan-on':
@@ -5283,7 +5296,7 @@ function openNewDialog(mode = 'now') {
   dialog.querySelector('textarea').focus();
 }
 // A race, a team or specialists: one problem, the whole text.
-const ONE_AGENT = ['worktree', 'container', 'plan', 'acceptance', 'memoFirst', 'prototype', 'outcome', 'discussDesign', 'planReview', 'designDoc', 'demoPage', 'benchmarks', 'skills', 'guessFinish'];
+const ONE_AGENT = ['worktree', 'container', 'plan', 'acceptance', 'memoFirst', 'prototype', 'behaviors', 'outcome', 'discussDesign', 'planReview', 'designDoc', 'demoPage', 'benchmarks', 'skills', 'guessFinish'];
 const WHOLE = new Set(['race', 'team', 'specialists']);
 function syncWhen() {
   const when = dialog.querySelector('input[name="when"]:checked').value;
@@ -5515,6 +5528,7 @@ $('#new-form').addEventListener('submit', async (e) => {
         planReview: Boolean(f.get('planReview')),
         acceptance: Boolean(f.get('acceptance')),
       ...(f.get('memoFirst') ? { memoFirst: true, prototype: f.get('prototype') || undefined } : {}),
+      ...(f.get('behaviors') ? { behaviors: true } : {}),
         outcome: Boolean(f.get('outcome')),
         autonomy: f.get('autonomy') || undefined,
         designDoc: Boolean(f.get('designDoc')),
@@ -5558,6 +5572,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       planReview: Boolean(f.get('planReview')),
       acceptance: Boolean(f.get('acceptance')),
       ...(f.get('memoFirst') ? { memoFirst: true, prototype: f.get('prototype') || undefined } : {}),
+      ...(f.get('behaviors') ? { behaviors: true } : {}),
       outcome: Boolean(f.get('outcome')),
       autonomy: f.get('autonomy') || undefined,
       designDoc: Boolean(f.get('designDoc')),
