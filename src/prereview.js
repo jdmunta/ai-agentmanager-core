@@ -379,11 +379,11 @@ export class PreReview {
     return this.manager.view(this.manager.store.get(agent.id));
   }
 
-  /** The next round, in the background. */
-  run(id) {
+  /** The next round (or another step of the rounds), in the background. */
+  run(id, step = () => this.round(id)) {
     if (this.running.has(id)) return;
     this.running.add(id);
-    this.round(id)
+    step()
       .catch((e) => {
         const cur = this.manager.store.get(id);
         this.log(`review rounds: ${cur?.name ?? id}: ${e.message}`);
@@ -438,14 +438,19 @@ export class PreReview {
     return this.send(id, state);
   }
 
-  /** The open findings into the agent's session; the next round runs when it says done again. */
-  send(id, state) {
+  /**
+   * The open findings into the agent's session; the next round runs when it says done again. The
+   * tests to name are looked up first, while it is still "reviewing": once it says "fixing", the
+   * findings are in the queue, so a restart or Stop in between loses or sends nothing it shouldn't.
+   */
+  async send(id, state) {
     const m = this.manager;
+    const tests = await this.testsFor(m.store.get(id)).catch(() => null);
     const agent = m.store.get(id);
+    if (agent?.preReview?.status !== 'reviewing') return; // deleted, or stopped meanwhile
     const pushed = Object.values(agent.prs ?? {}).some((p) => p.state === 'OPEN' && p.source !== 'mentioned');
     m.patch(id, { preReview: { ...state, status: 'fixing', briefAt: agent.brief?.updatedAt ?? null, sentAt: now() } });
-    const tell = (tests) => m.tell(id, fixMessage({ round: state.round, max: state.max, by: state.rounds.at(-1)?.critics.filter((c) => !c.error).map((c) => c.by), findings: state.findings, pushed, tests, back: backFixes(id, this.config, 'its line of that section') }), { source: 'prereview' });
-    return this.testsFor(agent).then(tell, () => tell(null));
+    m.tell(id, fixMessage({ round: state.round, max: state.max, by: state.rounds.at(-1)?.critics.filter((c) => !c.error).map((c) => c.by), findings: state.findings, pushed, tests, back: backFixes(id, this.config, 'its line of that section') }), { source: 'prereview' });
   }
 
   /** The tests its change touches and the command for just those (testpick.js), or null. */
@@ -501,7 +506,11 @@ export class PreReview {
     if (st.status === 'error' || !blocking(st.findings).length) {
       this.manager.patch(agent.id, { preReview: { ...st, status: 'reviewing', max: Math.max(st.max, Math.min(MAX_ROUNDS, st.round + 1)), error: null } });
       this.run(agent.id);
-    } else this.send(agent.id, { ...st, max: st.round + 1 });
+    } else {
+      const next = { ...st, status: 'reviewing', max: st.round + 1 };
+      this.manager.patch(agent.id, { preReview: next });
+      this.run(agent.id, () => this.send(agent.id, next));
+    }
     return this.manager.view(this.manager.store.get(agent.id));
   }
 
