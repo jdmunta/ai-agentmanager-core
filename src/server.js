@@ -1155,7 +1155,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post(
     '/agents',
     wrap(async (req) => {
-      const { intents, intent, startedBy, ...opts } = req.body ?? {};
+      const { intents, intent, startedBy, trying, ...opts } = req.body ?? {};
       if (opts.kind === 'assistant') throw fail(400, 'Start the assistant with POST /assistant/start');
       // With your l2 on: it runs on an attached intent file first, and the agent is not started when it cannot (l2design.js).
       if (manager.l2.settings().on && opts.attachments && !NO_REPO.has(opts.kind) && !opts.builds && !opts.reviewing && !opts.hunting) await manager.designIntent(manager.intentIn(opts.attachments));
@@ -1331,6 +1331,16 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post('/agents/:id/behavior/send', wrap((req) => (yourChecks(req), manager.behaviors.sendToAgent(req.params.id, req.body?.note))));
   api.post('/agents/:id/behavior/cut', wrap((req) => (yourChecks(req), manager.behaviors.cut(req.params.id, req.body ?? {}))));
   api.post('/agents/:id/behavior/seen', wrap((req) => (yourChecks(req), manager.behaviors.seen(req.params.id))));
+  // First use (firstuse.js): read by anyone; the person has it tried, and decides what to do about it.
+  const yourTry = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Having it tried as a new user is asked by the person, not by an agent');
+  };
+  api.get('/agents/:id/firstuse', wrap((req) => manager.firstUse.view(req.params.id)));
+  api.post('/agents/:id/firstuse/run', wrap((req) => (yourTry(req), manager.firstUse.start(req.params.id, { task: req.body?.task }))));
+  api.post('/agents/:id/firstuse/stop', wrap((req) => (yourTry(req), manager.firstUse.stop(req.params.id))));
+  api.post('/agents/:id/firstuse/send', wrap((req) => (yourTry(req), manager.firstUse.send(req.params.id, req.body?.note))));
+  api.post('/agents/:id/firstuse/seen', wrap((req) => (yourTry(req), manager.firstUse.seen(req.params.id, { accept: req.body?.accept === true }))));
+  api.post('/agents/:id/firstuse/auto', wrap((req) => (yourTry(req), manager.firstUse.setAuto(req.params.id, req.body?.on === true))));
   // Outcome proof (outcome.js): what is measured, read before and after it ships. Yours to agree on.
   api.get('/agents/:id/outcome', wrap((req) => outcomes.view(req.params.id)));
   api.put('/agents/:id/outcome', wrap((req) => (person(req), outcomes.agree(req.params.id, req.body ?? {}))));

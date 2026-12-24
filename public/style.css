@@ -3124,3 +3124,17 @@ body.held .toast { bottom: 76px; }
 .behavior-dialog [data-command] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .behavior-dialog select { display: inline-block; width: auto; }
 .beh-item > [data-beh="cut"] { margin-top: 8px; }
+
+/* First use: tried as a new user (firstuse.js) */
+.tag.fu-ok, .fu-mark.fu-ok { color: var(--green); }
+.tag.fu-hard, .fu-mark.fu-hard { color: var(--yellow); }
+.tag.fu-stuck, .fu-mark.fu-stuck { color: var(--red); }
+.fu-auto { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; }
+.fu-auto input { width: auto; flex: none; margin: 3px 0 0; }
+.fu-says-ok { border-color: var(--green); }
+.fu-says-hard { border-color: var(--yellow); }
+.fu-says-stuck { border-color: var(--red); }
+.fu-mark { display: inline-block; width: 1em; font-weight: 700; }
+.fu-field { margin: 6px 0; font-size: 13px; }
+.fu-field > .hint { display: block; }
+.fu-field pre { white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 2px 0 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }

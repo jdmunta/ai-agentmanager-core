@@ -92,6 +92,7 @@ import { initUpdateView, updateHtml, updateWaits } from '/announce.js';
 import { morph } from '/morph.js';
 import { acceptanceRow, acceptanceWaits, initAcceptance } from '/acceptance.js';
 import { behaviorNeedHtml, behaviorNeeds, behaviorRow, initBehavior } from '/behavior.js';
+import { firstUseNeedHtml, firstUseNeeds, firstUseRow, initFirstUse } from '/firstuse.js';
 import { initDocShare } from '/docshare.js';
 import { initMemo, memoNeedHtml, memoNeeds, memoRow } from '/memo.js';
 import { initOutcome, initTraceability, outcomeRow } from '/outcomeui.js';
@@ -254,6 +255,7 @@ async function act(fn, okMsg) {
 const reviewUi = initReview({ api, esc, toast, agents, $ });
 const docShare = initDocShare({ api, esc, toast: (m, ms) => toast(m, ms), ago: (t) => ago(t) });
 const memoUi = initMemo({ dialog: $('#memo-dialog'), docShare, api, esc, md: (t) => md(t), toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
+const firstUseUi = initFirstUse({ dialog: $('#firstuse-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a), openAgent: (id) => select(id) });
 const behaviorUi = initBehavior({ dialog: $('#behavior-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const acceptUi = initAcceptance({ dialog: $('#accept-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const outcomeUi = initOutcome({ dialog: $('#outcome-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
@@ -1427,7 +1429,7 @@ function briefPanel(a) {
   if (!b) {
     return `<div class="card brief">
       <h3>Brief <span class="brief-actions">${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
-      ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc)}
+      ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc) + firstUseRow(a, esc)}
       ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
     ${rattleHtml(a)}
@@ -1453,7 +1455,7 @@ function briefPanel(a) {
     : '<p class="hint">No checks yet.</p>';
   return `<div class="card brief">
     <h3>Brief <span class="brief-actions"><span title="${esc(b.updatedAt)}">updated ${ago(b.updatedAt)}</span> ${ins.button} ${ex.button} ${th.button} ${rv.button}</span></h3>
-    ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc)}
+    ${noRepo(a) ? '' : memoRow(a, esc) + behaviorRow(a, esc) + firstUseRow(a, esc)}
     ${noRepo(a) ? '' : acceptanceRow(a, esc)}
     ${intentRow(a, esc, { open: intentOpen.has(a.id) })}
     ${rattleHtml(a)}
@@ -1561,7 +1563,7 @@ function agentItem(a, { project = false } = {}) {
     ${a.status === 'preparing' && a.progress ? `<div class="progress-line">${esc(progressText(a.progress))}</div>` : ''}
     <div class="meta">
       <span class="mono">${a.id}</span>
-      ${a.builds ? `<span class="tag assistant" title="Develops the agent ${esc(a.builds.name)} (Built tab)">⚙ builds agent</span> ` : ''}${a.kind === 'general' ? '<span class="tag">general</span> ' : a.kind === 'assistant' ? '<span class="tag assistant">assistant</span> ' : a.startedBy ? '<span class="tag assistant" title="Started by the assistant">🤖 by assistant</span> ' : a.trigger ? `<span class="tag assistant" title="Started from ${a.trigger.source === 'github' ? 'a labeled GitHub issue' : 'the webhook'}${a.trigger.url ? `: ${esc(a.trigger.url)}` : ''}">⚡ ${a.trigger.source === 'github' ? 'GitHub' : 'webhook'}</span> ` : a.playbook ? `<span class="tag assistant" title="Started by the playbook ${esc(a.playbook.name)}">▶ ${esc(a.playbook.name)}</span> ` : ''}${a.engine && a.engine !== 'claude' ? `<span class="tag engine">${esc(ENGINE_LABEL[a.engine] ?? a.engine)}</span> ` : ''}${a.isolation === 'container' ? '<span class="tag engine" title="Runs in its own Docker container: it sees only its own folder">📦 container</span> ' : ''}
+      ${a.builds ? `<span class="tag assistant" title="Develops the agent ${esc(a.builds.name)} (Built tab)">⚙ builds agent</span> ` : ''}${a.trying ? `<span class="tag assistant" title="Tries what ${esc(a.trying.name)} built, as a new user">tries ${esc(a.trying.name)}</span> ` : a.kind === 'general' ? '<span class="tag">general</span> ' : a.kind === 'assistant' ? '<span class="tag assistant">assistant</span> ' : a.startedBy ? '<span class="tag assistant" title="Started by the assistant">🤖 by assistant</span> ' : a.trigger ? `<span class="tag assistant" title="Started from ${a.trigger.source === 'github' ? 'a labeled GitHub issue' : 'the webhook'}${a.trigger.url ? `: ${esc(a.trigger.url)}` : ''}">⚡ ${a.trigger.source === 'github' ? 'GitHub' : 'webhook'}</span> ` : a.playbook ? `<span class="tag assistant" title="Started by the playbook ${esc(a.playbook.name)}">▶ ${esc(a.playbook.name)}</span> ` : ''}${a.engine && a.engine !== 'claude' ? `<span class="tag engine">${esc(ENGINE_LABEL[a.engine] ?? a.engine)}</span> ` : ''}${a.isolation === 'container' ? '<span class="tag engine" title="Runs in its own Docker container: it sees only its own folder">📦 container</span> ' : ''}
       ${!idle && project && a.activeAt ? `<span title="Last used">${ago(a.activeAt)}</span>` : ''}
       ${idle && a.activeAt ? `<span title="Idle: no work and no input from you for over a day">💤 ${ago(a.activeAt)}</span>` : ''}
       ${p ? `<span class="branch proj-name" title="Project: ${esc(p.full || p.name)}${a.git?.branch ? ` · branch ${esc(a.git.branch)}` : ''}">${esc(p.name)}</span>` : ''}
@@ -1966,14 +1968,14 @@ const adaptNeeds = () => adaptState.open.map((s) => ({ a: { id: 'adapt', name: s
 const loadCloud = () => cloudUi.load().then((list) => ((cloudRuns = list), renderInbox()), () => {});
 loadCloud();
 setInterval(loadCloud, 60_000);
-const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, behavior: 1, behaviorrun: 2, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
+const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, behavior: 1, behaviorrun: 2, firstuse: 2, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
 /** What an agent needs from the user. `both`: overlaps on both agents (detail), else only the one that should rebase (inbox). */
 function needsFor(a, { both = false } = {}) {
   const items = [];
   if (a.runtime.attention) items.push({ a, kind: 'prompt', key: `prompt:${a.id}` });
   if (a.runtime.limited) items.push({ a, kind: 'limit', key: `limit:${a.id}` });
   if (a.runtime.waiting) items.push({ a, kind: 'waiting', key: `waiting:${a.id}` });
-  items.push(...memoNeeds(a), ...behaviorNeeds(a));
+  items.push(...memoNeeds(a), ...behaviorNeeds(a), ...firstUseNeeds(a));
   if (acceptanceWaits(a)) items.push({ a, kind: 'acceptance', key: `acceptance:${a.id}` });
   if (a.planReview?.status === 'review') items.push({ a, kind: 'plan', key: `plan:${a.id}` });
   if (a.aiReview?.verdict && !a.aiReview.seen) items.push({ a, kind: 'review', key: `review:${a.id}` });
@@ -2035,7 +2037,7 @@ function inboxItems() {
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', behaviorrun: 'Behavior checked', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', behaviorrun: 'Behavior checked', firstuse: 'First use', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -2210,6 +2212,8 @@ function needCard(it, { inDetail = false } = {}) {
     body = memoNeedHtml(it, { esc, ago });
   } else if (it.kind === 'behavior' || it.kind === 'behaviorrun') {
     body = behaviorNeedHtml(it, { esc, ago });
+  } else if (it.kind === 'firstuse') {
+    body = firstUseNeedHtml(it, { esc, ago });
   } else if (it.kind === 'acceptance') {
     const pts = a.acceptance.points;
     body = `<p class="need-title">What done means: ${pts.length} point${pts.length === 1 ? '' : 's'}</p>
@@ -2598,6 +2602,12 @@ async function onNeed(e) {
       return act(async () => upsert(await api('POST', `/agents/${id}/behavior/send`, {})), 'Sent to the agent, with failed examples');
     case 'behavior-seen':
       return act(async () => upsert(await api('POST', `/agents/${id}/behavior/seen`, {})));
+    case 'firstuse-open':
+      return firstUseUi.open(id);
+    case 'firstuse-send':
+      return act(async () => upsert(await api('POST', `/agents/${id}/firstuse/send`, {})), 'Sent to the agent');
+    case 'firstuse-seen':
+      return act(async () => upsert(await api('POST', `/agents/${id}/firstuse/seen`, {})));
     case 'memo-agree':
       return act(async () => upsert(await api('POST', `/agents/${id}/memo/agree`, {})), 'Agreed; the agent goes ahead');
     case 'accept-agree':
@@ -4765,6 +4775,7 @@ function agentChanged(a) {
   acceptUi.agentChanged(a);
   memoUi.agentChanged(a);
   behaviorUi.agentChanged(a);
+  firstUseUi.agentChanged(a);
   autoUi.agentChanged(a);
   proofUi.agentChanged(a);
   timelineUi.agentChanged(a);
@@ -5057,6 +5068,8 @@ $('#detail-body').addEventListener('click', async (e) => {
       return memoUi.open(a.id);
     case 'behavior-open':
       return behaviorUi.open(a.id);
+    case 'firstuse-open':
+      return firstUseUi.open(a.id);
     case 'accept-skip':
       return act(async () => upsert(await api('POST', `/agents/${a.id}/acceptance/skip`)), 'Not waiting; the agent goes ahead with its own criteria');
     case 'plan-on':
@@ -5306,7 +5319,7 @@ function openNewDialog(mode = 'now') {
   dialog.querySelector('textarea').focus();
 }
 // A race, a team or specialists: one problem, the whole text.
-const ONE_AGENT = ['worktree', 'container', 'plan', 'acceptance', 'memoFirst', 'prototype', 'behaviors', 'outcome', 'discussDesign', 'planReview', 'designDoc', 'demoPage', 'benchmarks', 'skills', 'guessFinish'];
+const ONE_AGENT = ['worktree', 'container', 'plan', 'acceptance', 'memoFirst', 'prototype', 'behaviors', 'firstUse', 'outcome', 'discussDesign', 'planReview', 'designDoc', 'demoPage', 'benchmarks', 'skills', 'guessFinish'];
 const WHOLE = new Set(['race', 'team', 'specialists']);
 function syncWhen() {
   const when = dialog.querySelector('input[name="when"]:checked').value;
@@ -5539,6 +5552,7 @@ $('#new-form').addEventListener('submit', async (e) => {
         acceptance: Boolean(f.get('acceptance')),
       ...(f.get('memoFirst') ? { memoFirst: true, prototype: f.get('prototype') || undefined } : {}),
       ...(f.get('behaviors') ? { behaviors: true } : {}),
+      ...(f.get('firstUse') ? { firstUse: true } : {}),
         outcome: Boolean(f.get('outcome')),
         autonomy: f.get('autonomy') || undefined,
         designDoc: Boolean(f.get('designDoc')),
@@ -5583,6 +5597,7 @@ $('#new-form').addEventListener('submit', async (e) => {
       acceptance: Boolean(f.get('acceptance')),
       ...(f.get('memoFirst') ? { memoFirst: true, prototype: f.get('prototype') || undefined } : {}),
       ...(f.get('behaviors') ? { behaviors: true } : {}),
+      ...(f.get('firstUse') ? { firstUse: true } : {}),
       outcome: Boolean(f.get('outcome')),
       autonomy: f.get('autonomy') || undefined,
       designDoc: Boolean(f.get('designDoc')),

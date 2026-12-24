@@ -126,6 +126,8 @@ const DEFAULTS = {
   memoFirst: false,
   // How an AI product should behave, agreed on and run several times per example, for the agents you start (behavior.js). Per agent: behaviors.
   behaviorChecks: false,
+  // Try what an agent built as a new user, when it says it is done, for the agents you start (firstuse.js). Per agent: firstUse.
+  firstUse: false,
   demoPage: false,
   benchmarks: false,
   // The AI judge (stuck, idle screens, reviews); see JUDGE_DEFAULTS in judge.js for every field.

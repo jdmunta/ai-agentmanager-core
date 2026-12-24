@@ -414,6 +414,10 @@
           Behavior checks <span class="hint">(for a product that answers with an AI model: the agent writes how it should behave, you agree and say what blocks the launch, and each example is run several times when you press Run)</span>
         </label>
         <label class="check">
+          <input type="checkbox" name="firstUse" />
+          Try it as a new user when it is done <span class="hint">(another agent takes a clean copy, follows the README, does the main thing it is for, and reports where it got stuck)</span>
+        </label>
+        <label class="check">
           <input type="checkbox" name="outcome" />
           Measure the outcome after it ships <span class="hint">(the agent proposes one number this work should move and the command that reads it; you agree, and it is read before the merge and again days after)</span>
         </label>
@@ -1296,6 +1300,13 @@
       <h2 id="beh-title">Behavior checks</h2>
       <div id="beh-body"></div>
       <div class="dialog-actions" id="beh-actions"></div>
+    </dialog>
+
+    <dialog id="firstuse-dialog" class="update-dialog accept-dialog memo-dialog behavior-dialog" aria-label="First use">
+      <button type="button" class="dialog-x" data-dialog-x title="Close (Esc)" aria-label="Close"></button>
+      <h2 id="fu-title">First use</h2>
+      <div id="fu-body"></div>
+      <div class="dialog-actions" id="fu-actions"></div>
     </dialog>
 
     <dialog id="outcome-dialog" class="update-dialog accept-dialog" aria-label="Outcome">

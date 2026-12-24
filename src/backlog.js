@@ -119,7 +119,7 @@ export class Backlog extends EventEmitter {
   // ------------------------------------------------------------ editing
 
   /** Queue one item per title. Options are what an agent would take (repo, dir, base, project, ...). */
-  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, owner, skills, mcp, snippets, lenses, outcome, name, language, personMerges, priority = 2 } = {}) {
+  add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, firstUse, autonomy, designDoc, demoPage, benchmarks, engine, attachments, isolation, owner, skills, mcp, snippets, lenses, outcome, name, language, personMerges, priority = 2 } = {}) {
     const list = titles.map((t) => String(t ?? '').trim()).filter(Boolean);
     if (!list.length) throw err(400, 'At least one item is required');
     const pr = parsePriority(priority);
@@ -166,6 +166,7 @@ export class Backlog extends EventEmitter {
         // A memo to agree on first, and a prototype's time (memo.js).
         ...(memoFirst || prototype ? { memoFirst: Boolean(memoFirst), prototype: prototype ? parseTime(prototype) : null } : {}),
         ...(behaviors ? { behaviors: true } : {}), // how its product should behave (behavior.js)
+        ...(firstUse ? { firstUse: true } : {}), // tried as a new user when done (firstuse.js)
         // How far its agent goes without you (autonomy.js): null = the default.
         autonomy: autonomy || null,
         designDoc: designDoc ?? null,
@@ -310,6 +311,7 @@ export class Backlog extends EventEmitter {
       memoFirst: it.memoFirst || undefined,
       prototype: it.prototype ?? undefined,
       behaviors: it.behaviors || undefined,
+      firstUse: it.firstUse || undefined,
       autonomy: it.autonomy ?? undefined,
       designDoc: it.designDoc ?? undefined,
       demoPage: it.demoPage ?? undefined,
@@ -490,9 +492,9 @@ export class Backlog extends EventEmitter {
     if (it.status !== 'queued') throw err(409, 'Only queued items can be split');
     const titles = (Array.isArray(parts) ? parts : it.aiSplit?.parts ?? []).map((t) => String(t).trim()).filter(Boolean);
     if (titles.length < 2) throw err(400, 'Give at least two parts');
-    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, autonomy, designDoc, demoPage, benchmarks, engine, skills, mcp, snippets, lenses, outcome, language, personMerges, priority } = it;
+    const { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, firstUse, autonomy, designDoc, demoPage, benchmarks, engine, skills, mcp, snippets, lenses, outcome, language, personMerges, priority } = it;
     const kept = snippets?.filter((s) => this.manager.snippets?.find(s));
-    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, autonomy, designDoc, demoPage, benchmarks, engine, skills: skills ?? undefined, mcp: mcp ?? undefined, snippets: kept, lenses, outcome, language, personMerges, priority });
+    const added = this.add(titles, { repo, dir, base, project, worktree, permissionMode, model, plan, planReview, acceptance, memoFirst, prototype, behaviors, firstUse, autonomy, designDoc, demoPage, benchmarks, engine, skills: skills ?? undefined, mcp: mcp ?? undefined, snippets: kept, lenses, outcome, language, personMerges, priority });
     this.manager.judge?.feedback('dispatch', { summary: `split "${it.title}"`, verdict: it.aiSplit ? 'split suggested' : 'not suggested', outcome: 'split it' });
     delete this.data.items[id];
     this.changed();

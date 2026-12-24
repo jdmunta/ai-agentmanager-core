@@ -659,6 +659,10 @@ export class Autonomy {
       if (agent.personMerges) return this.hold(id, key, PERSON_MERGES);
       const left = leftOut(agent, v);
       if (left) return this.hold(id, key, left);
+      // Tried as a new user first, when that is on (firstuse.js).
+      if (this.manager.firstUse?.pending(agent)) return;
+      const unusable = await this.manager.firstUse?.mayMerge(agent, pr.head).then(() => null, (e) => e.message);
+      if (unusable) return this.hold(id, key, `${unusable}.`);
       const changes = this.review ? await this.review.get(id) : null;
       const risk = changes ? this.manager.standards?.riskIn(agent, changes.files ?? []) ?? [] : [];
       if (risk.length) return this.hold(id, key, `It changes high-risk paths (${risk.slice(0, 3).map((r) => r.path).join(', ')}${risk.length > 3 ? ` and ${risk.length - 3} more` : ''}): yours to merge.`);

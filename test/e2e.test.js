@@ -1723,6 +1723,120 @@ test('memo first: nothing is built until you agree; then the prototype by its ti
   for (const x of [plain, a, b]) await call('DELETE', `/agents/${x.id}`);
 });
 
+test('first use: tried from a clean copy by someone who is told nothing of the inside; reported, sent back, tried again when done, and not merged by the app until it works', async () => {
+  const { told, restore } = recordTold();
+  const fu = manager.firstUse;
+  const origin = makeOrigin('firstuse');
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir }).toString().trim();
+  const post = async (id, what, body = {}, headers) => call('POST', `/agents/${id}/firstuse/${what}`, body, headers);
+  const view = async (id) => (await call('GET', `/agents/${id}/firstuse`)).body;
+  const report = (id, o) => {
+    const file = path.join(fs.realpathSync(path.join(home, 'briefs', id)), 'FIRSTUSE.json');
+    fs.writeFileSync(file, typeof o === 'string' ? o : JSON.stringify(o));
+  };
+  const launchOf = (t) => waitFor(() => launches().find((x) => x.args?.includes(t.sessionId) && x.args.includes('--append-system-prompt')), 20000, 'the tester starts');
+  const over = (id, what) => waitFor(async () => ((await agentNow(id)).firstUse.running ? null : (await agentNow(id)).firstUse), 15000, what);
+
+  // Off unless asked for: nothing on the agent, nothing held.
+  const [a] = (await call('POST', '/agents', { intent: 'A tip calculator', repo: `file://${origin}`, trying: { of: 'x' } })).body;
+  assert.ok(!('firstUse' in a) && !('trying' in a), 'and nobody says from outside that they try something');
+  await fu.mayMerge(manager.store.get(a.id));
+  const wd = (await waitFor(async () => ((await agentNow(a.id)).workdir ? agentNow(a.id) : null), 20000, 'workdir')).workdir;
+  fs.writeFileSync(path.join(wd, 'README.md'), '# Tips\nRun `node tips.js 90 3`\n');
+  fs.writeFileSync(path.join(wd, 'CLAUDE.md'), 'The secret of the inside\n');
+  fs.writeFileSync(path.join(wd, '.gitignore'), 'local.json\n');
+  fs.writeFileSync(path.join(wd, 'local.json'), '{}');
+  for (const r of ['run', 'stop', 'send', 'seen', 'auto']) assert.equal((await post(a.id, r, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id })).status, 403, r);
+  assert.equal((await post(a.id, 'stop')).status, 409);
+  assert.equal((await post(a.id, 'send')).status, 409);
+
+  // Asked for: a session of its own, in a copy as a user would get it.
+  const run = await post(a.id, 'run', { task: 'Split 90 by 3' });
+  assert.equal(run.status, 200, JSON.stringify(run.body));
+  assert.equal((await post(a.id, 'run')).status, 409, 'one at a time');
+  const { testerId } = run.body.firstUse.running;
+  const t = await waitFor(async () => ((await agentNow(testerId)).workdir ? agentNow(testerId) : null), 20000, 'the copy');
+  assert.deepEqual([t.kind, t.trying.of, t.budgetUsd], ['general', a.id, 5]);
+  assert.deepEqual(fs.readdirSync(t.workdir).filter((f) => ['README.md', 'CLAUDE.md', 'local.json', '.git', '.gitignore'].includes(f)).sort(), ['.git', '.gitignore', 'README.md'], 'uncommitted work is in it; what git ignores and what is for agents is not');
+  assert.equal(git(t.workdir, 'status', '--porcelain'), '');
+  const l = await launchOf(t);
+  const system = l.args[l.args.indexOf('--append-system-prompt') + 1];
+  assert.match(system, /trying a product as a new user[\s\S]*FIRSTUSE\.json/);
+  assert.doesNotMatch(system, /BRIEF\.md|SPEC\.md/, 'it keeps no brief of its own');
+  assert.match(l.args.join('\n'), /A tip calculator[\s\S]*Split 90 by 3/);
+  assert.ok(manager.childEnv(manager.store.get(testerId)).PATH.startsWith(path.join(home, 'workspaces', `try-${testerId}`, 'tools', 'bin')));
+  assert.ok(!manager.childEnv(manager.store.get(a.id)).PATH.includes('try-'), 'only for it');
+  assert.equal(manager.childEnv(manager.store.get(testerId)).PORT, process.env.PORT, 'a user has no PORT set, which would hide a wrong one in the README');
+
+  // A report that can't be used is said once; a good one ends the session and waits for you.
+  report(testerId, '{"done": ');
+  await waitFor(() => told.some((x) => /can't be used\. It is not valid JSON/.test(x)), 8000, 'told');
+  const stuck = { done: 'no', summary: 'I could not start it.', task: 'Split 90 by 3', steps: [{ did: 'node tips.js 90 3', result: 'stuck' }], problems: [{ title: 'tips.js is not there', severity: 'stuck', where: 'README.md', tried: 'node tips.js 90 3', got: 'Cannot find module' }] };
+  report(testerId, stuck);
+  let s = await over(a.id, 'the report');
+  assert.deepEqual([s.last.verdict, s.last.stale, s.last.asked], ['stuck', false, 'Split 90 by 3']);
+  await waitFor(async () => (await agentNow(testerId)).status !== 'running', 10000, 'its session closed');
+  assert.match((await view(a.id)).hold, /could not do its main task/);
+  const url = 'https://github.com/o/r/pull/12';
+  manager.patch(a.id, { prs: { [url]: { url, state: 'OPEN', source: 'agent', head: git(wd, 'rev-parse', 'HEAD') } } });
+  await assert.rejects(manager.firstUse.mayMerge(manager.store.get(a.id)), (e) => e.status === 409 && /Merging it is yours/.test(e.message));
+  const gh = process.env.AGENTMGR_GH_BIN;
+  process.env.AGENTMGR_GH_BIN = '/nonexistent/gh'; // nothing here reaches GitHub
+  const yours = await call('POST', `/agents/${a.id}/land/merge`, {});
+  assert.doesNotMatch(yours.body.error ?? '', /new user/, 'you may');
+  const its = await call('POST', `/agents/${a.id}/land/merge`, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id });
+  if (gh === undefined) delete process.env.AGENTMGR_GH_BIN;
+  else process.env.AGENTMGR_GH_BIN = gh;
+  assert.match(yours.body.error, /ENOENT/);
+  assert.match(its.body.error, /new user could not do its main task/);
+  await post(a.id, 'send', { note: 'Before noon' });
+  assert.match(told.at(-1), /never seen your product[\s\S]*tips\.js is not there[\s\S]*Before noon/);
+  assert.equal((await agentNow(a.id)).firstUse.last.seen, true);
+  const ok = await post(a.id, 'seen', { accept: true });
+  assert.ok(ok.body.firstUse.last.accepted);
+  await fu.mayMerge(manager.store.get(a.id));
+
+  // Turned on: tried when it says it is done, by someone new; the one before goes, with its copy.
+  await post(a.id, 'auto', { on: true });
+  fs.writeFileSync(path.join(wd, 'tips.js'), 'console.log(process.argv[2] / process.argv[3])\n');
+  assert.equal((await view(a.id)).last.stale, true);
+  await assert.rejects(fu.mayMerge(manager.store.get(a.id)), /changed since it was tried/);
+  const brief = (n) => fs.writeFileSync(path.join(home, 'briefs', a.id, 'BRIEF.md'), `# Tips\n**Status:** done\n\n## Problem\nTips ${n}\n`);
+  const next = async (not) => (await waitFor(async () => (((await agentNow(a.id)).firstUse.running?.testerId ?? not) !== not ? agentNow(a.id) : null), 25000, 'tried by itself')).firstUse.running;
+  brief(1);
+  const second = await next(testerId);
+  assert.equal(second.by, 'app');
+  await waitFor(async () => !manager.store.get(testerId) && !fs.existsSync(path.join(home, 'workspaces', `try-${testerId}`)), 10000, 'the one before is gone');
+  const t2 = await waitFor(async () => ((await agentNow(second.testerId)).workdir ? agentNow(second.testerId) : null), 20000, 'the second copy');
+  assert.ok(fs.existsSync(path.join(t2.workdir, 'tips.js')));
+  await launchOf(t2);
+  report(second.testerId, { done: 'yes', summary: 'It split the bill.', task: 'Split 90 by 3', steps: [{ did: 'node tips.js 90 3', result: 'ok' }], evidence: '30' });
+  s = await over(a.id, 'the second report');
+  assert.deepEqual([s.last.verdict, s.autos], ['works', 1]);
+  await fu.mayMerge(manager.store.get(a.id));
+  git(wd, 'add', '-A');
+  git(wd, 'commit', '-qm', 'tips');
+  await fu.mayMerge(manager.store.get(a.id), git(wd, 'rev-parse', 'HEAD'));
+  // The same code said done again is not tried again.
+  brief(2);
+  await waitFor(async () => (await agentNow(a.id)).firstUse.briefAt === (await agentNow(a.id)).brief.updatedAt && /Tips 2/.test(JSON.stringify((await agentNow(a.id)).brief)), 15000, 'looked at');
+  assert.deepEqual([(await agentNow(a.id)).firstUse.running, (await agentNow(a.id)).firstUse.last.testerId], [null, second.testerId]);
+
+  // Closed before it reported: said so. Stopped by you: the last result stands. Removed: the tester goes too.
+  await post(a.id, 'auto', { on: false });
+  const third = (await post(a.id, 'run')).body.firstUse.running.testerId;
+  await launchOf(await waitFor(async () => ((await agentNow(third)).workdir ? agentNow(third) : null), 20000, 'the third'));
+  await call('POST', `/agents/${third}/stop`, {});
+  s = await over(a.id, 'given up');
+  assert.deepEqual([s.last.verdict, s.last.summary], ['failed', 'Its session was closed before it reported']);
+  const fourth = (await post(a.id, 'run')).body.firstUse.running.testerId;
+  await waitFor(async () => (await agentNow(fourth)).workdir, 20000, 'the fourth');
+  assert.equal((await post(a.id, 'stop')).body.firstUse.last.testerId, third);
+  await call('DELETE', `/agents/${a.id}`);
+  await waitFor(() => !manager.store.list().some((x) => x.trying) && !fs.readdirSync(path.join(home, 'workspaces')).some((f) => f.startsWith('try-')), 15000, 'nothing left');
+  restore();
+});
+
 test('behavior checks: agreed on by you, run several times on the real command, and the merge held until what blocks the launch holds on that code', async () => {
   const { told, restore } = recordTold();
   const b = manager.behaviors;
