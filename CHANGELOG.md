@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.152.0 (2026-12-24)
+
+**First use: can someone new use what your agent built?**
+
+- **Try it as a new user**, on the page of an agent that says it is done: another agent takes a clean copy, follows the README, does the main thing it is for, and tells you whether it worked and where it got stuck. **Send to the agent** has the causes fixed. Off unless you ask; tick it in New agents (or `agentmgr add … --first-use`) to have it tried by itself when the agent is done. In a terminal: `agentmgr firstuse <agent> --run`.
+- The app does not merge by itself what a new user got stuck on. You still can.
+- `agentmgr look` types into fields named like `input[name="bill"]`.
+
 ## 1.151.0 (2026-12-23)
 
 **Tell your computers apart, and an update check for office networks.**
