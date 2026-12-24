@@ -3112,6 +3112,68 @@ test('Behavior checks: asked for in New agent, agreed on from the inbox, the num
   await api('DELETE', `/agents/${a.id}`);
 });
 
+test('First use: off in New agent, tried from the page, what went wrong in the inbox and sent back, and it fits a phone', { skip }, async () => {
+  const repo = path.join(home, 'firstuse-repo');
+  fs.mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo });
+  g('init', '-q');
+  fs.writeFileSync(path.join(repo, 'README.md'), '# x\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'first');
+  await js(`document.querySelector('#new-btn')?.click()`);
+  assert.equal(await js(`document.querySelector('#new-form').firstUse.checked`), false, 'off unless asked for');
+  await js(`document.querySelector('#new-dialog').close()`);
+
+  const [a] = await api('POST', '/agents', { intents: ['A bill splitter'], dir: repo });
+  const row = `document.querySelector('.fu-row')`;
+  const dlg = `document.querySelector('#firstuse-dialog')`;
+  const press = (act) => js(`${dlg}.querySelector('[data-fu="${act}"]').click()`);
+  await js(`document.querySelector('[data-tab="agents"]').click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${a.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${a.id}"]').click()`);
+  await until(`document.querySelector('.card.brief')`, 'its page');
+  // The stand-in agent writes a brief of its own as it starts: after that, ours stays.
+  for (const end = Date.now() + 20_000; !(await api('GET', `/agents/${a.id}`)).brief && Date.now() < end; ) await sleep(100);
+  assert.equal(await js(`Boolean(${row})`), false, 'nothing about it before it is done');
+  fs.writeFileSync(path.join(home, 'briefs', a.id, 'BRIEF.md'), '# Bills\n**Status:** done\n\n## Problem\nBills\n');
+  await until(`/not tried.*Try it as a new user/.test(${row}?.textContent.replace(/\\s+/g, ' ') ?? '')`, 'offered when it is done', 30_000);
+  await js(`${row}.querySelector('button').click()`);
+  await until(`${dlg}.open && ${dlg}.querySelector('[data-task]')`, 'the dialog');
+  // What is typed survives the page's updates.
+  await js(`${dlg}.querySelector('[data-task]').value = 'Split 90 by 3'`);
+  await js(`${dlg}.querySelector('[data-auto]').click()`);
+  await until(`/when the agent says/.test(document.body.textContent) && ${dlg}.querySelector('[data-auto]').checked && !${dlg}.querySelector('[data-fu="run"]').disabled`, 'turned on');
+  await api('POST', `/agents/${a.id}/firstuse/auto`, { on: false });
+  await until(`!${dlg}.querySelector('[data-auto]').checked`, 'off again');
+  if (!(await api('GET', `/agents/${a.id}`)).firstUse.running) {
+    assert.equal(await js(`${dlg}.querySelector('[data-task]').value`), 'Split 90 by 3');
+    await press('run');
+  }
+  await until(`/Being tried now/.test(${dlg}.textContent)`, 'under way');
+  const { testerId } = (await api('GET', `/agents/${a.id}`)).firstUse.running;
+  await until(`/tries /.test(document.querySelector('#agent-list li[data-id="${testerId}"]')?.textContent ?? '')`, 'marked in the list');
+  fs.mkdirSync(path.join(home, 'briefs', testerId), { recursive: true });
+  fs.writeFileSync(
+    path.join(home, 'briefs', testerId, 'FIRSTUSE.json'),
+    JSON.stringify({ done: 'no', summary: 'Pressing Split <img src=x onerror="window.hurt=3">', task: 'Split', steps: [{ did: 'npm start', result: 'ok' }, { did: 'Split', result: 'stuck' }], problems: [{ title: 'It crashes <b>here</b>', severity: 'stuck', where: 'the page', tried: 'Split', got: `TypeError ${'x'.repeat(300)}`, expected: '30' }], evidence: 'nothing' }),
+  );
+  await until(`/They got stuck/.test(${dlg}.textContent)`, 'the report', 30_000);
+  const text = await js(`${dlg}.textContent.replace(/\\s+/g, ' ')`);
+  assert.match(text, /It crashes <b>here<\/b>.*Got stuck.*The app does not merge this by itself: a new user could not do its main task/);
+  assert.equal(await js(`window.hurt ?? null`), null);
+  await width(390);
+  assert.ok(await js(`${dlg}.getBoundingClientRect().width <= 390 && ${dlg}.scrollWidth <= ${dlg}.clientWidth + 1`), 'fits a phone');
+  await width(1600);
+  await js(`${dlg}.close(); document.querySelector('[data-tab="inbox"]').click()`);
+  const card = `document.querySelector('#inbox-view [data-need="firstuse:${a.id}"]')`;
+  await until(card, 'in the inbox');
+  assert.match(await js(`${card}.textContent`), /Tried as a new user: they got stuck/);
+  await js(`${card}.querySelector('[data-ib="firstuse-send"]').click()`);
+  await until(`!${card}`, 'sent, and out of the inbox');
+  assert.ok((await api('GET', `/agents/${a.id}`)).firstUse.last.sentAt);
+  await api('DELETE', `/agents/${a.id}`);
+});
+
 test('Acceptance: what done means waits in the inbox, the points changed and agreed, then each one with what the check found', { skip }, async () => {
   const repo = path.join(home, 'accept-repo');
   fs.mkdirSync(repo, { recursive: true });

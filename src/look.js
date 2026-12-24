@@ -61,9 +61,10 @@ export function parseStep(s) {
   if (!m) throw err(400, `Unknown step "${String(s).slice(0, 60)}": use click:<selector>, type:<selector>=<text>, key:<key>, wait-for:<selector> or wait:<ms>`);
   const [, kind, rest] = m;
   if (kind === 'type') {
-    const i = rest.indexOf('=');
-    if (i < 1) throw err(400, `type needs <selector>=<text>: "${rest.slice(0, 60)}"`);
-    return { kind, selector: rest.slice(0, i), text: rest.slice(i + 1) };
+    // The first = that isn't inside the selector's own brackets: input[name="bill"]=120.
+    const t = rest.match(/^((?:\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[^=[])+)=(.*)$/s);
+    if (!t) throw err(400, `type needs <selector>=<text>: "${rest.slice(0, 60)}"`);
+    return { kind, selector: t[1], text: t[2] };
   }
   if (kind === 'wait') return { kind, ms: Math.min(Math.max(Number(rest) || 0, 0), STEP_TIMEOUT_MS) };
   if (kind === 'key') return { kind, key: rest.trim() };

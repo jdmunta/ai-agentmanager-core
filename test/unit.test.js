@@ -8263,6 +8263,73 @@ test('memo: read, cleaned and turned into the points the work is checked against
   assert.match(page.memoNeedHtml({ kind: 'memo', a: { memo: { memo: { ...memo, what: '<img src=x>', questions: [] } } } }, { esc, ago: () => 'now' }), /&lt;img src=x>[\s\S]*data-ib="memo-agree"/);
 });
 
+test('first use: the report read strictly, the verdict ours, what holds a merge, what the agents are told, and the page', async () => {
+  const m = await import('../src/firstuse.js');
+  const page = await import('../public/firstuse.js');
+  const base = { done: 'yes', summary: 'Fine', task: 'Split a bill', steps: [{ did: 'npm install', result: 'ok' }], evidence: '30 each' };
+  const stuck = { title: 'No port', severity: 'stuck', where: 'README.md', tried: 'npm start', got: 'PORT is not set', fix: 'A default' };
+  const v = (o) => m.cleanReport({ ...base, ...o });
+  assert.equal(v({}).verdict, 'works');
+  assert.equal(v({ problems: [{ title: 'A typo', severity: 'confusing' }] }).verdict, 'works', 'small things do not change it');
+  assert.equal(v({ problems: [stuck] }).verdict, 'hard', 'got past it');
+  assert.equal(v({ done: 'hard' }).verdict, 'hard');
+  assert.equal(v({ done: 'no', problems: [stuck] }).verdict, 'stuck');
+  assert.equal(v({ done: 'no', needs: ['a weather key'] }).verdict, 'needs');
+  assert.equal(v({ done: 'no', needs: ['a weather key'], problems: [stuck] }).verdict, 'stuck');
+  assert.equal(m.cleanReport({ done: 'nothing', summary: 'A refactor' }).verdict, 'none');
+  const bad = (o, re) => assert.throws(() => m.cleanReport(o), re);
+  bad([], /not a JSON object/);
+  bad({ ...base, done: 'maybe' }, /must be yes, hard, no or nothing/);
+  bad({ ...base, steps: [] }, /say what you did/);
+  bad({ ...base, evidence: ' ' }, /show what came out/);
+  bad({ ...base, done: 'no' }, /say what stopped you/);
+  const long = v({ done: 'no', problems: [{ title: 'b', severity: 'odd' }, { title: '' }, null, { ...stuck, got: 'x'.repeat(5000) }], needs: 'not a list' });
+  assert.deepEqual([long.problems.map((p) => p.severity), long.problems[0].got.length, long.needs], [['stuck', 'confusing'], 800, []], 'worst first, cut to size');
+
+  const last = (o, more) => ({ ...v(o), at: 't', ...more });
+  const hold = (fu, stale) => m.firstUseHold(fu, stale);
+  assert.equal(hold(undefined), null);
+  assert.match(hold({ auto: true, last: null }), /not been tried/);
+  assert.equal(hold({ auto: false, last: null }), null);
+  assert.match(hold({ running: {}, last: null }), /trying it now/);
+  assert.equal(hold({ auto: true, last: last({}) }), null);
+  assert.equal(hold({ auto: true, last: last({ done: 'hard' }) }), null, 'usable, with trouble');
+  assert.match(hold({ auto: true, last: last({}) }, true), /changed since/);
+  assert.match(hold({ last: last({ done: 'no', problems: [stuck] }) }), /could not do its main task/);
+  assert.match(hold({ last: last({ done: 'no', problems: [stuck] }) }, true), /has not been tried since it changed/, 'a change alone does not lift it');
+  assert.equal(hold({ last: last({ done: 'no', problems: [stuck] }, { accepted: 't' }) }), null);
+  assert.match(hold({ last: last({ done: 'no', needs: ['a key'] }) }), /without a key/);
+  assert.deepEqual([m.toLookAt(null), m.toLookAt(last({})), m.toLookAt(last({ problems: [stuck] })), m.toLookAt(last({ problems: [stuck] }, { seen: true })), m.toLookAt(last({ problems: [{ title: 'A typo' }] }))], [false, false, true, false, false], 'small remarks on one that works are not for the inbox');
+
+  // What each is told: the tester nothing of the inside; the agent what happened, and not to patch the README over it.
+  const told = m.testerPrompt('/b/FIRSTUSE.json', { tools: '/w/tools' });
+  assert.match(told, /Do not read the source code[\s\S]*--prefix "\/w\/tools"[\s\S]*Never use sudo[\s\S]*report to \/b\/FIRSTUSE\.json/);
+  assert.match(m.testerPrompt('/b/x', { tools: '/t', lane: { first: 21010, last: 21019 } }), /port it uses by default[\s\S]*a port from 21010 to 21019/);
+  assert.match(m.testerIntent({ name: 'tips', about: 'A tip calculator', task: 'Split 90 by 3' }), /told about it:\nA tip calculator[\s\S]*Split 90 by 3/);
+  assert.match(m.fixMessage(last({ done: 'no', problems: [stuck] }), 'Soon'), /could not do its main task[\s\S]*1\. \[stuck\] No port \(README\.md\)\n {3}Tried: npm start[\s\S]*From the user:\nSoon[\s\S]*Fix the cause/);
+  assert.match(m.firstUseMarkdown({ name: 'tips', last: last({ done: 'no', problems: [stuck] }), hold: 'x' }), /A new user got stuck[\s\S]*\*\*No port\*\* \(stuck, README\.md\)[\s\S]*Not merged by the app itself/);
+  assert.match(m.firstUseMarkdown({ name: 'tips', auto: true }), /tried when the agent says it is done/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-fu-'));
+  for (const f of ['CLAUDE.md', 'README.md', '.claude/settings.json', 'web/AGENTS.md', 'web/app.js', 'node_modules/x/AGENTS.md']) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), 'x');
+  }
+  m.withoutAgentFiles(dir);
+  assert.deepEqual([fs.readdirSync(dir).sort(), fs.readdirSync(path.join(dir, 'web')), fs.existsSync(path.join(dir, 'node_modules/x/AGENTS.md'))], [['README.md', 'node_modules', 'web'], ['app.js'], true]);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const a = { id: 'a', kind: 'task', workdir: '/w' };
+  assert.equal(page.firstUseRow(a, esc), '', 'nothing about it until it is done or on');
+  assert.match(page.firstUseRow({ ...a, brief: { status: 'done' } }, esc), /not tried[\s\S]*Try it as a new user/);
+  assert.equal(page.firstUseRow({ ...a, brief: { status: 'done' }, isolation: 'container' }, esc), '');
+  assert.match(page.firstUseRow({ ...a, firstUse: { auto: true, last: last({ done: 'no', problems: [stuck] }) } }, esc), /fu-stuck">got stuck/);
+  const need = { ...a, firstUse: { last: last({ done: 'no', summary: '<img src=x>', problems: [stuck] }) } };
+  assert.deepEqual([page.firstUseNeeds(a), page.firstUseNeeds(need).map((n) => n.key), page.firstUseNeeds({ ...need, firstUse: { ...need.firstUse, running: {} } })], [[], ['firstuse:a'], []]);
+  assert.match(page.firstUseNeedHtml({ a: need }, { esc, ago: () => 'now' }), /they got stuck[\s\S]*&lt;img src=x>[\s\S]*No port[\s\S]*Send to the agent/);
+});
+
 test('behavior checks: the list read strictly, replies checked and graded, the bars, what holds a launch, and the page', async () => {
   const m = await import('../src/behavior.js');
   const page = await import('../public/behavior.js');
@@ -10505,6 +10572,10 @@ test('look: local addresses only, steps parsed, summary and scorecard fact, pull
   assert.throws(() => localUrl('localhost:3000'), /Only http and https|full address/);
   assert.deepEqual(parseStep('click:button.save'), { kind: 'click', selector: 'button.save' });
   assert.deepEqual(parseStep('type:#q=a=b'), { kind: 'type', selector: '#q', text: 'a=b' });
+  assert.deepEqual(parseStep('type:input[name="bill"]=120'), { kind: 'type', selector: 'input[name="bill"]', text: '120' });
+  assert.deepEqual(parseStep('type:form[data-x="a]=b"] input[name=q]=[1]=2'), { kind: 'type', selector: 'form[data-x="a]=b"] input[name=q]', text: '[1]=2' });
+  assert.deepEqual(parseStep('type:#q='), { kind: 'type', selector: '#q', text: '' });
+  assert.throws(() => parseStep('type:input[name="bill"]'), /<selector>=<text>/);
   assert.deepEqual(parseStep('wait:99999'), { kind: 'wait', ms: 10_000 });
   assert.deepEqual(parseStep('key:Enter'), { kind: 'key', key: 'Enter' });
   assert.deepEqual(parseStep('wait-for:.toast'), { kind: 'wait-for', selector: '.toast' });

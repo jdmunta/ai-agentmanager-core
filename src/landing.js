@@ -253,6 +253,8 @@ export class Landing {
       const tried = ((cur.landing ??= { sent: {} }).sure ??= {});
       const key = `${pr.url}@${pr.head}`;
       if (tried[key]) continue;
+      // Being tried as a new user, or about to be (firstuse.js): decided when that is over.
+      if (this.manager.firstUse?.pending(cur)) continue;
       tried[key] = { at: new Date().toISOString() };
       this.store.save();
       try {
@@ -404,6 +406,8 @@ export class Landing {
     mustBeDecided(agent);
     // Its behavior checks (behavior.js): every launch-blocking one holds, on the code that would be merged.
     await this.manager.behaviors?.mayMerge(agent, pr.head);
+    // Tried as a new user (firstuse.js): what they could not use is merged only by a person.
+    if (!person) await this.manager.firstUse?.mayMerge(agent, pr.head);
     // Its intent file (intentspec.js): no merge without a person when it says so, and none before every required id is shown or accepted.
     if (agent.intentSpec) {
       this.manager.reloadIntent(agent.id);

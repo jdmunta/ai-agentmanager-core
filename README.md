@@ -684,6 +684,33 @@ With `--run --yes` the exit code is 1 when it is not ready to launch. `"behavior
 
 **Limits.** A pass rate over a few runs is an estimate: more runs say more. A grader is a model and can be wrong; read the failed replies. The product runs in the agent's folder on this computer, with its environment and the secrets you allowed, so it calls its own model with its own key. Merging on GitHub yourself is not held.
 
+## First use: can someone new use what was built
+
+Tests and reviews read the code. First use checks whether a person can use what came out: another agent takes a clean copy of the product, as if it had just been downloaded, follows the README, installs it, runs it and does the main thing it is for. It then says whether that worked, what it did, where it got stuck and what came out. It is told what you asked for, and nothing of the inside: no brief, no spec, no project memory, none of the files written for agents (CLAUDE.md, AGENTS.md).
+
+Nothing is tried unless you ask. On the page of an agent that says it is done, press **Try it as a new user** (you can say what to get done with it), or:
+
+```bash
+agentmgr firstuse bill-splitter --run                        # try it now; --task "Split 90 by 3", --wait
+agentmgr firstuse bill-splitter                              # what happened
+agentmgr firstuse bill-splitter --send --note "The port first"
+agentmgr add "A bill splitter" --first-use                   # tried by itself when it says it is done
+agentmgr firstuse bill-splitter --auto on                    # the same, for an agent that has started already
+```
+
+| They say | What it means |
+| --- | --- |
+| **They could use it** | The main thing worked by following what the product tells its users. Small remarks stay on the agent's page |
+| **They got there, with trouble** | It worked, after guessing or getting past something |
+| **They got stuck** | They could not do the main thing: with what they ran, what came back and what they expected |
+| **It needs something only you have** | An account, a key or a device they were not given |
+
+What went wrong waits in your inbox. **Send to the agent** has it fix the causes. With **Try it by itself when the agent says it is done** (or **Try it as a new user when it is done** in New agents and the backlog), someone new tries it again after the fix, at most 3 times; an agent that runs [without you](#ground-rules-and-autonomy) gets the report at once. The app does not merge by itself what a new user got stuck on, could not try, or has not tried yet; you still can, or say **Fine as it is**. `"firstUse": true` in config.json turns it on for every agent you start.
+
+The one who tries it is an ordinary session: watch it, answer its permission prompts, stop it. It works on this computer in a folder of its own with the agent's engine, model and permission mode, and has a limit of $5 each time (where the engine reports its cost). What a README installs "globally" goes in that folder too, and the last one's session and copy are removed when the next one starts.
+
+**Limits.** One try is one visitor: another may trip over something else. Staying in its folder and leaving the source code alone are instructions it follows, not locks. Only what git has, or would add, is in the copy. It is not for agents in a container (trying it would run it outside), or for teams and races.
+
 ## Acceptance: agree on what done means
 
 An agent can finish a correct change to the wrong target. Acceptance settles the target first: a short list of points you would check when the work is done, agreed between you and the agent, and then checked one by one.

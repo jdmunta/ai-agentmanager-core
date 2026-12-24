@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { paths } from './config.js';
 import { alertPrompt, hash } from './judge.js';
+import { toLookAt, VERDICTS } from './firstuse.js';
 
 const FILE = path.join(paths.home, 'notify.json');
 
@@ -317,6 +318,15 @@ export class Notifier {
       if (!s.sent.has(k)) {
         s.sent.add(k);
         this.send('question', a, checks.last.stopped ? `could not be checked: ${checks.last.stopped}` : `had its behavior checked: ${checks.last.ok} of ${checks.last.of} hold`);
+      }
+    }
+    // Someone new to it tried it, with something to look at (firstuse.js).
+    const tried = a.firstUse?.last;
+    if (toLookAt(tried) && !a.firstUse.running) {
+      const k = `firstuse:${tried.at}`;
+      if (!s.sent.has(k)) {
+        s.sent.add(k);
+        this.send('question', a, tried.verdict === 'failed' ? `could not be tried as a new user: ${tried.summary}` : `was tried as a new user. ${VERDICTS[tried.verdict]}${tried.problems[0] ? `: ${tried.problems[0].title}` : ''}`);
       }
     }
     // Its memo, or its prototype, waits for the person (memo.js).

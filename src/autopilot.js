@@ -184,6 +184,7 @@ export class Autopilot {
       if (own && own.percent < min) return this.hold(it, `The agent's own confidence in this is ${own.percent}%${own.why ? `: ${own.why}` : ''}. Its pull request is open; merging it is yours.`);
       const left = leftOut(agent, this.manager.view(agent));
       if (left) return this.hold(it, `${left} Its pull request is open; merging it is yours.`);
+      if (this.manager.firstUse?.pending(agent)) return this.note(it, { state: 'landing', note: 'Someone new to it tries it first' });
       this.note(it, { state: 'merging' });
       await this.landing.merge(agent.id, { url: pr.url });
       this.log(`autopilot: merged ${pr.url}`);

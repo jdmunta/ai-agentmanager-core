@@ -369,6 +369,7 @@ export async function main(argv) {
     .option('--memo', 'memo first: the agent writes a one-page memo (what and why, who for, what it is not, the smallest proof) and builds nothing until "agentmgr memo <agent> --agree"')
     .option('--prototype [time]', 'after the memo, only the smallest proof, by a time limit (30m, 4h, 2d; 4h without one); then you decide: "agentmgr prototype <agent> continue", change or stop')
     .option('--behaviors', 'for an AI product: the agent writes how it should behave; you agree, and each example is run several times when you say so: "agentmgr behavior <agent>"')
+    .option('--first-use', 'when it says it is done, another agent tries what it built as a new user, from a clean copy: "agentmgr firstuse <agent>"')
     .option('--outcome', 'measure the outcome after it ships: the agent proposes the number and its command; agree with "agentmgr outcome <agent> --agree"')
     .option('--autonomy <level>', 'how far it goes without you: ask (the default), run (you agree on what done means, then routine questions are answered and nudges sent for you), pr (and its pull request is opened), merge (and merged when everything says ready)')
     .option('--demo-page', 'make a sample demo page of the change, published as an Artifact')
@@ -410,6 +411,7 @@ export async function main(argv) {
         memoFirst: opts.memo || undefined,
         prototype: opts.prototype || undefined,
         behaviors: opts.behaviors || undefined,
+        firstUse: opts.firstUse || undefined,
         outcome: opts.outcome || undefined,
         autonomy: opts.autonomy || undefined,
         demoPage: opts.demoPage || undefined,
@@ -1065,6 +1067,48 @@ export async function main(argv) {
       process.stdout.write(behaviorMarkdown(v));
       if (v.status === 'review') console.log(dim(`\nAgree: agentmgr behavior ${a.slug ?? a.id} --agree   (change it with --bar B1=90, --blocking B2 or --drop B3, or send it back with --changes "…")`));
       else if (v.set && !v.running && !v.result) console.log(dim(`\nCheck it: agentmgr behavior ${a.slug ?? a.id} --run`));
+    });
+
+  program
+    .command('firstuse')
+    .description('First use: another agent tries what this one built as someone who has never seen it, from a clean copy, and says whether they could use it and where they got stuck')
+    .argument('<agent>')
+    .option('--run', 'have it tried now (it runs on this computer, in a session you can watch)')
+    .option('--task <text>', 'with --run: what to get done with it (the main thing it is for, unless set)')
+    .option('--wait', 'with --run: wait for the report; the exit code is 1 when they could not use it')
+    .option('--stop', 'stop the one trying it')
+    .option('--send', 'send what stood in the way to the agent')
+    .option('--note <text>', 'with --send: a note to the agent')
+    .option('--accept', 'it is fine as it is: nothing is held by it')
+    .option('--auto <on|off>', 'try it by itself when the agent says it is done')
+    .option('--json', 'print it as JSON')
+    .action(async (ref, opts) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { firstUseMarkdown } = await import('./firstuse.js');
+      const post = (what, body = {}) => api('POST', `/agents/${a.id}/firstuse/${what}`, body);
+      if (opts.auto && !['on', 'off'].includes(opts.auto)) throw new Error('--auto is on or off');
+      if ((opts.task || opts.wait) && !opts.run) throw new Error('--task and --wait go with --run');
+      if (opts.auto) await post('auto', { on: opts.auto === 'on' });
+      if (opts.stop) await post('stop');
+      if (opts.accept) await post('seen', { accept: true });
+      if (opts.send) await post('send', { note: opts.note });
+      if (opts.run) await post('run', { task: opts.task });
+      let v = await api('GET', `/agents/${a.id}/firstuse`);
+      if (opts.run) {
+        console.error(`${green('✓')} ${bold(v.running?.name ?? 'Another agent')} is trying ${bold(a.name)}${opts.wait ? '' : dim(`   (see it: agentmgr attach ${v.running?.name ?? ''})`)}`);
+        const { testerId } = v.running ?? {};
+        while (opts.wait && v.running) {
+          await new Promise((r) => setTimeout(r, 2000));
+          v = await api('GET', `/agents/${a.id}/firstuse`);
+        }
+        if (opts.wait && (v.last?.testerId !== testerId || ['stuck', 'needs', 'failed'].includes(v.last.verdict))) process.exitCode = 1;
+      }
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      if (opts.run && !opts.wait) return;
+      process.stdout.write(firstUseMarkdown(v));
+      if (!v.last && !v.running) console.log(dim(`\nTry it: agentmgr firstuse ${a.slug ?? a.id} --run`));
+      else if (v.last && !v.running && (v.last.problems.length || v.last.needs.length)) console.log(dim(`\nTo the agent: agentmgr firstuse ${a.slug ?? a.id} --send`));
     });
 
   program

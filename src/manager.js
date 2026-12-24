@@ -171,6 +171,7 @@ import { LIMITS as LAYER_LIMITS, buildGraph, changeDone, changeWords, commonFold
 import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
 import { Behaviors, changePrint } from './behavior.js';
+import { FirstUse } from './firstuse.js';
 import { Memos, memoInstructions, memoScope, memoWaits, newMemo, prototypeHold, withoutLeftOut } from './memo.js';
 import { lockPrint, makeReady, readyPrompt, readySummary, runSetup, samePrint } from './ready.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
@@ -458,6 +459,8 @@ export class AgentManager extends EventEmitter {
       print: (a, head) => this.changePrint(a, head),
       log: (m) => console.log(`[agentmgr] ${m}`),
     });
+    // What an agent built, tried by another one as a new user would (firstuse.js).
+    this.firstUse = new FirstUse({ manager: this, config, print: (a, head) => this.changePrint(a, head), log: (m) => console.log(`[agentmgr] ${m}`) });
     // Rattle, Anthropic's language with machine-checked proofs, when you turn it on (rattle.js).
     this.rattle = new Rattle({
       config,
@@ -876,6 +879,8 @@ export class AgentManager extends EventEmitter {
     memoFirst,
     prototype,
     behaviors,
+    firstUse,
+    trying,
     outcome,
     autonomy,
     designDoc,
@@ -1008,6 +1013,10 @@ export class AgentManager extends EventEmitter {
       ...(memo ? { memo: memo.memo, prototype: memo.prototype } : {}),
       // How its product should behave, checked over several runs (behavior.js).
       ...(plainTask && (behaviors ?? (!startedBy && !trigger && !imported && this.config.behaviorChecks)) ? { behavior: { status: 'writing', runs: 3 } } : {}),
+      // Tried as a new user when it says it is done (firstuse.js).
+      ...(plainTask && (firstUse ?? (!startedBy && !trigger && !imported && this.config.firstUse)) ? { firstUse: { auto: true, autos: 0, running: null, last: null } } : {}),
+      // Tries another agent's product as a new user: { of, name, at } (firstuse.js).
+      ...(kind === 'general' && trying ? { trying } : {}),
       // Measure the outcome after it ships (outcome.js): the agent proposes the number and how to read it. null = not asked.
       outcome: !general && !team && !builds && !reviewing && !hunting && outcome ? { status: 'asked' } : null,
       // Runs without you past that point: { level, log, seen } (autonomy.js). null = asks, as before.
@@ -2003,6 +2012,8 @@ export class AgentManager extends EventEmitter {
       filter: this.config.cloneFilter || undefined,
       onProgress: (p) => progress({ phase, ...p }),
     });
+    // Its copy of the product is made when it is created; cut short by a restart, it is not made here (firstuse.js).
+    if (agent.trying) throw new Error('A restart cut it short: have it tried again');
     if (agent.kind === 'general') {
       fs.mkdirSync(paths.general, { recursive: true });
       return { workdir: paths.general };
@@ -2511,6 +2522,12 @@ export class AgentManager extends EventEmitter {
       // Checking the agent loads and reading the reference need no permission prompt.
       allowedTools = [...(allowedTools ?? []), ...builderAllowedTools(agent.workdir)];
     }
+    // Tries another agent's product as a new user (firstuse.js).
+    if (agent.trying) {
+      const { dir, text } = this.firstUse.instructions(agent);
+      writableDir ??= dir;
+      prompts.push(text);
+    }
     if (agent.kind === 'assistant') {
       writableDir = fs.realpathSync((fs.mkdirSync(assistantDir(), { recursive: true }), assistantDir()));
       const p = currentPrompt(this.config);
@@ -3008,7 +3025,7 @@ export class AgentManager extends EventEmitter {
     const own = agent && Object.hasOwn(ENGINES, agent.engine ?? '') ? ENGINES[agent.engine].env?.(this.config) : null;
     // Secrets the person allowed for it or its project (vault.js).
     const allowed = agent && this.vault ? this.vault.envFor(agent.id, projectOf(agent).key) : {};
-    const env = { ...process.env, ...own, ...allowed, ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), laneSettings(this.config)) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
+    const env = { ...process.env, ...own, ...allowed, ...this.firstUse?.env(agent), ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), { ...laneSettings(this.config), ...(agent.trying ? { port: false } : {}) }) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
     for (const key of STRIP_ENV) delete env[key];
     return env;
   }
@@ -6081,6 +6098,7 @@ export class AgentManager extends EventEmitter {
     this.deliverOutbox(t);
     this.remindBrief(t);
     this.memos.tick(t);
+    this.firstUse.tick(t);
     this.scanSignIns();
     if (this.judge.enabled) {
       const idleMs = this.judge.settings.idleSec * 1000;
