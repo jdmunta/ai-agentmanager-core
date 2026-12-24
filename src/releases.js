@@ -143,29 +143,44 @@ export function withVersion(file, text, version) {
   return null;
 }
 
+const BAD = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+
+/** gh or GitHub refusing a merge because of the branch's rules. */
+export const refusedByRules = (msg) => /base branch policy prohibits|required status check|repository rule violations/i.test(String(msg ?? ''));
+
 export const VERSION_FILES = ['package.json', 'package-lock.json', 'Cargo.toml', 'pyproject.toml'];
 
 /**
  * gh's statusCheckRollup → { state: passed|failed|running|none, failed: [{ name, run }], running,
  * total }. Only the latest run of each check counts: one cancelled when a newer run started (a label
- * added, a push) is not a failure of the release.
+ * added, a push) is not a failure of the release. `leftover` has the runs of those cancelled ones:
+ * GitHub's branch rules sometimes count them all the same (see step_merging). `unfinished` counts
+ * every check still going, the superseded ones too.
  */
 export function checksOf(rollup) {
   const latest = new Map();
-  for (const c of Array.isArray(rollup) ? rollup : []) {
+  const list = Array.isArray(rollup) ? rollup : [];
+  for (const c of list) {
     const key = `${c.workflowName ?? ''}/${c.name ?? c.context ?? 'check'}`;
-    const when = Date.parse(c.startedAt ?? c.completedAt ?? '') || 0;
+    const at = Date.parse(c.startedAt ?? c.completedAt ?? '') || 0;
+    // Queued: no start yet (gh gives none, or the year 1), so it is the newest there is.
+    const when = c.status && c.status !== 'COMPLETED' && at <= 0 ? Infinity : at;
     if (!latest.has(key) || when >= latest.get(key).when) latest.set(key, { c, when });
   }
+  const resultOf = (c) => c.conclusion || (c.status && c.status !== 'COMPLETED' ? 'PENDING' : null) || c.state || 'PENDING';
+  const runOf = (c) => /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? '')?.[1] ?? null;
+  const pending = (result) => !BAD.has(result) && !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(result);
   const failed = [];
   let running = 0;
   for (const { c } of latest.values()) {
-    const result = c.conclusion || (c.status && c.status !== 'COMPLETED' ? 'PENDING' : null) || c.state || 'PENDING';
-    if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(result)) failed.push({ name: c.name || c.context || 'check', result, run: /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? '')?.[1] ?? null });
-    else if (!['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(result)) running += 1;
+    const result = resultOf(c);
+    if (BAD.has(result)) failed.push({ name: c.name || c.context || 'check', result, run: runOf(c) });
+    else if (pending(result)) running += 1;
   }
+  const newest = new Set([...latest.values()].map((x) => x.c));
+  const leftover = [...new Set(list.filter((c) => !newest.has(c) && resultOf(c) === 'CANCELLED').map(runOf).filter(Boolean))];
   const total = latest.size;
-  return { state: !total ? 'none' : running ? 'running' : failed.length ? 'failed' : 'passed', failed, running, total };
+  return { state: !total ? 'none' : running ? 'running' : failed.length ? 'failed' : 'passed', failed, running, total, leftover, unfinished: list.filter((c) => pending(resultOf(c))).length };
 }
 
 /** The model's prompt for the notes and the size of the step. */
@@ -421,7 +436,7 @@ export class Releases {
     if (!rel || !['failed', 'waiting'].includes(rel.state)) throw err(409, 'There is nothing to retry');
     rel.state = rel.step ?? 'opening';
     if (rel.state === 'checks') Object.assign(rel, { reruns: {}, rerunAt: null });
-    rel.error = null;
+    Object.assign(rel, { error: null, leftovers: [] });
     this.note(rel, 'Retried by you');
     this.save(p.key, rel);
     this.advance(p.key);
@@ -542,6 +557,12 @@ export class Releases {
       return Object.assign(rel, { state: 'merging' });
     }
     if (c.state === 'passed') {
+      // A cancelled duplicate was started again (clearLeftover): wait until it is through.
+      if (rel.leftoverAt) {
+        const begun = !c.leftover.some((r) => rel.leftovers?.includes(r));
+        if (c.unfinished || (!begun && this.now() - Date.parse(rel.leftoverAt) < RERUN_WAIT_MS)) return;
+        rel.leftoverAt = null;
+      }
       this.note(rel, `All ${plural(c.total, 'check')} passed`);
       return Object.assign(rel, { state: 'merging' });
     }
@@ -567,13 +588,44 @@ export class Releases {
     if (pr.state !== 'MERGED') {
       // Not gh's --delete-branch: it deletes the local branch too, and with it the worktree it is
       // checked out in, which publishing still needs. The branch on GitHub is deleted below.
-      await this.gh(dir, 'pr', 'merge', rel.pr.url, `--${rel.approved?.mergeMethod ?? 'merge'}`);
+      try {
+        await this.gh(dir, 'pr', 'merge', rel.pr.url, `--${rel.approved?.mergeMethod ?? 'merge'}`);
+      } catch (e) {
+        if (refusedByRules(e.message) && (await this.clearLeftover(p, rel, e))) return;
+        throw e;
+      }
       Object.assign(pr, JSON.parse(await this.gh(dir, 'pr', 'view', rel.pr.url, '--json', 'state,mergeCommit')));
       await this.git(dir, 'push', 'origin', '--delete', `release-${rel.version}`).catch((e) => this.log(`release ${rel.version}: deleting its branch: ${e.message}`));
     }
     if (pr.state !== 'MERGED' || !pr.mergeCommit?.oid) throw new Error('GitHub has not merged it');
     Object.assign(rel, { mergedAt: new Date(this.now()).toISOString(), mergeCommit: pr.mergeCommit.oid, state: 'tagging' });
     this.note(rel, `Merged into ${rel.base} (${pr.mergeCommit.oid.slice(0, 7)})`);
+  }
+
+  /**
+   * GitHub refused the merge though the latest run of every check passed. Opening a pull request
+   * with a label starts two runs of a workflow; when one cancels the other, the branch's rules may
+   * count the cancelled one. Run it again, once, and go back to waiting for the checks: the rule is
+   * met, never overridden. One run at a time, and only when nothing is running, since two runs of
+   * one pull request may cancel each other. False when that isn't the reason.
+   */
+  async clearLeftover(p, rel, refusal) {
+    const dir = this.repoDir(p);
+    const pr = JSON.parse(await this.gh(dir, 'pr', 'view', rel.pr.url, '--json', 'state,reviewDecision,statusCheckRollup'));
+    if (pr.state !== 'OPEN' || ['REVIEW_REQUIRED', 'CHANGES_REQUESTED'].includes(pr.reviewDecision)) return false;
+    const c = checksOf(pr.statusCheckRollup);
+    const run = c.leftover.find((r) => !rel.leftovers?.includes(r));
+    if (c.state !== 'passed' || c.unfinished || !run) return false;
+    try {
+      await this.gh(dir, 'run', 'rerun', run, '--failed');
+    } catch (e) {
+      if (transient(e.message)) throw e;
+      throw new Error(`${clip(refusal.message, 300)} It still counts a cancelled run (${run}), which could not be run again: ${clip(e.message, 200)}`);
+    }
+    (rel.leftovers ??= []).push(run);
+    Object.assign(rel, { state: 'checks', leftoverAt: new Date(this.now()).toISOString() });
+    this.note(rel, 'GitHub refused the merge: it still counts a duplicate run that was cancelled. Running that one again, then merging');
+    return true;
   }
 
   async step_tagging(p, rel) {
