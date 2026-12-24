@@ -9242,6 +9242,7 @@ test('review rounds: critics on two models read finished changes, the agent fixe
   const creates = () => readLog(ghLog).filter((c) => c[0] === 'pr' && c[1] === 'create');
   const state = async (id, status, label) => waitFor(async () => ((await agentNow(id)).preReview?.status === status ? agentNow(id) : null), 30000, label);
   const ids = [];
+  const { told, restore } = recordTold();
   try {
     // Off in these tests until now; the settings are checked.
     assert.equal((await call('GET', '/prereview')).body.enabled, false);
@@ -9268,7 +9269,8 @@ test('review rounds: critics on two models read finished changes, the agent fixe
       ['R1-2', 'major', 'divide.js', 'no test for negative numbers', 1, 'open'],
       ['R1-3', 'nit', 'divide.js', 'the name d is short', 2, 'open'],
     ]);
-    assert.ok(one.outbox >= 1, 'the findings are queued for its session');
+    // Recorded when queued: by now it may be typed into its session already.
+    assert.equal(told.filter((x) => x.includes('[R1-1]') && x.includes('[R1-2]')).length, 1, 'the findings are queued for its session');
     assert.equal(one.docs?.scorecard?.data ?? null, null, 'the score waits for the rounds');
     assert.equal(creates().length, 0, 'no pull request yet');
     // It was told at launch to leave the pull request to the review.
@@ -9317,6 +9319,7 @@ test('review rounds: critics on two models read finished changes, the agent fixe
     assert.equal((await call('POST', `/agents/${b.id}/prereview`)).body.preReview.status, 'reviewing');
     assert.equal((await call('DELETE', `/agents/${b.id}/prereview`)).body.preReview.status, 'stopped');
   } finally {
+    restore();
     await call('PUT', '/prereview', { enabled: false, rounds: 4, models: [] });
     for (const id of ids) await call('DELETE', `/agents/${id}`);
     for (const [k, val] of [['AGENTMGR_GH_BIN', saved.bin], ['AGENTMGR_NO_GH', saved.noGh], ['FAKE_GH_STATE', saved.st], ['FAKE_GH_LOG', saved.log], ['FAKE_DONE', saved.done]]) {

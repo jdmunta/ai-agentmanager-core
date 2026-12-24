@@ -6,7 +6,8 @@ on:
     paths-ignore: ['**.md', 'docs/**']
   # A pull request runs the basic set: the whole suite once, on Ubuntu with Node 22, and the package
   # check. The label "full-ci" on it (for a big change or a release) runs the suite on every system
-  # and Node version, as a push to main and the nightly run do.
+  # and Node version, as the nightly run does. A push to main runs Linux only:
+  # GitHub often has no Mac free, which marked main as failed; the nightly run tests it on macOS.
   # A release's own branch (release-<version>) runs the full set without the label: opening a pull
   # request with a label starts two runs, one of which is cancelled.
   pull_request:
@@ -17,7 +18,8 @@ on:
 
 # A newer push to the same branch or PR replaces a run still in progress.
 concurrency:
-  group: ci-${{ github.ref }}
+  # The nightly run has a group of its own: it is the one that tests main on macOS.
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -26,11 +28,12 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.os }} · Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+    # A job with nothing to run doesn't wait for a Mac.
+    runs-on: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || startsWith(github.head_ref, 'release-')) && matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         node: [20, 22]
     env:
       # Branch protection asks for all four of these jobs by name, so one left out of the basic set

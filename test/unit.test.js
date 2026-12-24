@@ -7204,6 +7204,20 @@ test('review rounds: settings, a critic\'s reply made safe, findings merged acro
   for (let i = 0; i < 200 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 5)); // the tests it touches are looked up first
   assert.deepEqual([agent.preReview.status, agent.preReview.max, told.length], ['fixing', 2, 2]);
   assert.equal(pre2.stop(agent.id).preReview.status, 'stopped');
+  // "Fixing" is never shown before the findings are in its queue; stopped while the tests to name are looked up, nothing is sent.
+  const lookup = {};
+  pre2.testsFor = () => new Promise((resolve) => (lookup.done = resolve));
+  for (const stopped of [false, true]) {
+    Object.assign(agent.preReview, { status: 'stalled', round: 1 });
+    const before = told.length;
+    pre2.again(agent.id);
+    assert.equal(agent.preReview.status, 'reviewing');
+    assert.throws(() => pre2.again(agent.id), (e) => e.status === 409, 'not twice');
+    if (stopped) pre2.stop(agent.id);
+    lookup.done(null);
+    for (let i = 0; i < 200 && pre2.running.size; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual([agent.preReview.status, told.length - before], stopped ? ['stopped', 0] : ['fixing', 1]);
+  }
 
   config.preReview = { enabled: false };
   assert.equal(pre.applies(task), false);
