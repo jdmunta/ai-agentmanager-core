@@ -1032,6 +1032,11 @@ test('landing: check summary, where a PR stands, settings and messages', () => {
   assert.deepEqual(checkSummary([]), { state: 'none', failed: [], running: 0, total: 0 });
   assert.deepEqual(checkSummary([{ name: 'a', status: 'COMPLETED', conclusion: 'SUCCESS' }, { context: 'ci/b', state: 'PENDING' }]), { state: 'running', failed: [], running: 1, total: 2 });
   assert.equal(checkSummary([{ name: 'a', status: 'QUEUED' }, { name: 'x', status: 'COMPLETED', conclusion: 'TIMED_OUT' }]).state, 'failed');
+  // A duplicate run cancelled by one still going: waited for, since running it again could cancel that one. Then it counts.
+  const dupe = (conclusion, run, status = 'COMPLETED') => ({ name: 'test', workflowName: 'CI', status, conclusion, detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/1` });
+  assert.deepEqual(checkSummary([dupe('CANCELLED', 1), dupe('', 2, 'IN_PROGRESS')]), { state: 'running', failed: [], running: 1, total: 2 });
+  assert.deepEqual(checkSummary([dupe('CANCELLED', 1), dupe('SUCCESS', 2)]), { state: 'failed', failed: ['test'], running: 0, total: 2, runs: ['1'] });
+  assert.equal(checkSummary([dupe('CANCELLED', 1), { name: 'lint', workflowName: 'CI', status: 'IN_PROGRESS' }]).state, 'failed', 'cancelled with no other run of it');
   const pr = compactPr({ url: 'u', state: 'OPEN', isDraft: false, headRefOid: 'abc', reviewDecision: '', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', statusCheckRollup: [] });
   assert.deepEqual(pr, { url: 'u', state: 'OPEN', isDraft: false, checks: { state: 'none', failed: [], running: 0, total: 0 }, review: null, mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: 'abc' });
   assert.equal(landState(pr), 'ready');
@@ -7386,7 +7391,11 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
   assert.equal(R.withVersion('Cargo.toml', '[workspace]\nmembers = []\n', '1.0.0'), null);
   // Checks: only the latest run of each counts, so a run cancelled by a newer one is no failure.
   const ck = (name, conclusion, startedAt, run = 1) => ({ name, workflowName: 'CI', status: 'COMPLETED', conclusion, startedAt, detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/9` });
-  assert.deepEqual(R.checksOf([ck('mac', 'CANCELLED', '2026-12-09T10:00:00Z', 1), ck('mac', 'SUCCESS', '2026-12-09T10:01:00Z', 2), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)]), { state: 'passed', failed: [], running: 0, total: 2 });
+  assert.deepEqual(R.checksOf([ck('mac', 'CANCELLED', '2026-12-09T10:00:00Z', 1), ck('mac', 'SUCCESS', '2026-12-09T10:01:00Z', 2), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)]), { state: 'passed', failed: [], running: 0, total: 2, leftover: ['1'], unfinished: 0 });
+  // Run again and queued, with no start time yet: the newest of its name, not the oldest.
+  assert.equal(R.checksOf([ck('mac', 'SUCCESS', '2026-12-09T10:01:00Z', 2), { name: 'mac', workflowName: 'CI', status: 'QUEUED', conclusion: '', startedAt: '0001-01-01T00:00:00Z' }]).state, 'running');
+  assert.equal(R.refusedByRules('gh pr merge failed: X Pull request o/r#4 is not mergeable: the base branch policy prohibits the merge.'), true);
+  assert.equal(R.refusedByRules('Pull request is not mergeable: the merge commit cannot be cleanly created'), false);
   assert.deepEqual(R.checksOf([ck('mac', 'CANCELLED', '2026-12-09T10:01:00Z', 2), { name: 'linux', workflowName: 'CI', status: 'IN_PROGRESS' }]).state, 'running');
   assert.deepEqual(R.checksOf([ck('mac', 'FAILURE', '2026-12-09T10:01:00Z', 7)]).failed, [{ name: 'mac', result: 'FAILURE', run: '7' }]);
   assert.equal(R.checksOf([]).state, 'none');
@@ -7426,6 +7435,7 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     if (a === 'pr' && b === 'create' && gh.failCreate-- > 0) throw new Error(`gh ${args.join(' ')} failed: Post "https://api.github.com/graphql": net/http: TLS handshake timeout`);
     if (a === 'pr' && b === 'create') return 'https://github.com/o/shop/pull/4\n';
     if (a === 'pr' && b === 'view') return JSON.stringify({ ...gh.pr, mergeCommit: gh.merged ? { oid: gh.merged } : null });
+    if (a === 'pr' && b === 'merge' && gh.refuse) throw new Error('gh pr merge failed: X Pull request o/shop#4 is not mergeable: the base branch policy prohibits the merge.');
     if (a === 'pr' && b === 'merge') {
       // GitHub merges the release branch into main.
       g(dir, 'fetch', '-q', 'origin');
@@ -7514,8 +7524,50 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     assert.deepEqual([r.state, r.reruns, calls.filter((c) => c[2] === 'rerun').map((c) => c[3])], ['waiting', { 2: 2 }, ['2', '2']]);
     assert.match(r.error, /Still failing after 2 retries: mac/);
     assert.equal(rel.todayItems()[0].kind, 'release');
+    // It passes, but GitHub's rules count the duplicate that was cancelled at the start: refused.
+    const settle = async () => {
+      for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
+      return store.data.releases.shop;
+    };
+    const reruns = () => calls.filter((c) => c[2] === 'rerun').map((c) => c.slice(3)).slice(2);
+    const merges = () => calls.filter((c) => c[2] === 'merge').length;
+    const good = [ck('mac', 'SUCCESS', '2026-12-09T10:05:00Z', 3), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)];
+    const dup = (conclusion, startedAt) => ck('mac', conclusion, startedAt, 1);
+    gh.refuse = true;
+    // A review is missing: that is the reason, so nothing is run again.
+    gh.pr.reviewDecision = 'REVIEW_REQUIRED';
+    gh.pr.statusCheckRollup = [dup('CANCELLED', '2026-12-09T10:00:00Z'), ...good];
+    rel.retry('shop');
+    r = await settle();
+    assert.deepEqual([r.state, r.step, reruns()], ['failed', 'merging', []]);
+    assert.match(r.error, /base branch policy prohibits/);
+    // Another run still going: running this one again could cancel it.
+    gh.pr.reviewDecision = '';
+    gh.pr.statusCheckRollup = [dup('CANCELLED', '2026-12-09T10:00:00Z'), ...good, { name: 'linux', workflowName: 'CI', status: 'IN_PROGRESS', conclusion: '', startedAt: '2026-12-09T10:00:30Z' }];
+    rel.retry('shop');
+    r = await settle();
+    assert.deepEqual([r.state, reruns()], ['failed', []]);
+    // Only the cancelled duplicate is left: run again, and back to waiting for the checks.
+    gh.pr.statusCheckRollup = [dup('CANCELLED', '2026-12-09T10:00:00Z'), ...good];
+    rel.retry('shop');
+    r = await settle();
+    assert.deepEqual([r.state, r.error, reruns()], ['checks', null, [['1', '--failed']]]);
+    assert.match(r.log.at(-1).text, /duplicate run that was cancelled/);
+    const tried = merges();
+    await rel.advance('shop');
+    assert.equal(merges(), tried, 'GitHub is given time to start it');
+    t += 4 * 60_000;
+    gh.pr.statusCheckRollup = [{ ...dup('', '0001-01-01T00:00:00Z'), status: 'QUEUED' }, ...good];
+    await rel.advance('shop');
+    assert.deepEqual([store.data.releases.shop.state, merges()], ['checks', tried], 'it is waited for');
+    // Through, and still refused: not run again for ever.
+    gh.pr.statusCheckRollup = [dup('SUCCESS', '2026-12-09T10:09:00Z'), ...good];
+    await rel.advance('shop');
+    r = store.data.releases.shop;
+    assert.deepEqual([r.state, r.step, reruns().length, merges()], ['failed', 'merging', 1, tried + 1]);
+    assert.ok(!calls.some((c) => c.includes('--admin')), 'no rule is overridden');
+    gh.refuse = false;
     // Retry, and it passes: merged, tagged on the merge commit, released, published at the tag.
-    gh.pr.statusCheckRollup = [ck('mac', 'SUCCESS', '2026-12-09T10:05:00Z', 3), ck('linux', 'SUCCESS', '2026-12-09T10:01:00Z', 2)];
     rel.retry('shop');
     for (let i = 0; i < 100 && rel.busy.size; i++) await new Promise((r) => setTimeout(r, 20));
     r = store.data.releases.shop;
@@ -7524,8 +7576,8 @@ test('releases: versions, notes, files, checks, and a release from plan to the r
     assert.equal(r.releaseUrl, 'https://github.com/o/shop/releases/tag/v1.1.0');
     assert.deepEqual(calls.find((c) => c[0] === 'sh'), ['sh', '-c', 'npm publish']);
     assert.equal(g(path.join(tmp, 'releases', 'shop-1.1.0'), 'rev-parse', 'HEAD'), gh.merged, 'published from the tag, in a worktree made again');
-    assert.ok(calls.findIndex((c) => c[2] === 'merge') < calls.findIndex((c) => c[0] === 'sh'), 'published after the merge');
-    assert.deepEqual(calls.find((c) => c[2] === 'merge').slice(3), ['https://github.com/o/shop/pull/4', '--merge'], "not gh's --delete-branch, which takes the worktree with it");
+    assert.ok(calls.findLastIndex((c) => c[2] === 'merge') < calls.findIndex((c) => c[0] === 'sh'), 'published after the merge');
+    assert.deepEqual(calls.findLast((c) => c[2] === 'merge').slice(3), ['https://github.com/o/shop/pull/4', '--merge'], "not gh's --delete-branch, which takes the worktree with it");
     assert.equal(g(tmp, '--git-dir', path.join(tmp, 'origin.git'), 'branch', '--list', 'release-1.1.0'), '', 'the branch is deleted on the remote');
     // npm waits for your second factor: it says so in Today, then it is the latest.
     t += 5 * 60_000;

@@ -1368,7 +1368,7 @@ Plan → **Releases** has a row per project. **Plan a release** (or `agentmgr re
 **Start** (`--start`) is your approval for the rest, done by the app with git and gh, never by an agent:
 
 1. **The release pull request.** In a worktree of its own (your folders and branches are not touched), the version is set in `package.json` and its lock, `Cargo.toml` or `pyproject.toml`, and the notes go on top of `CHANGELOG.md`. It is committed on `release-<version>`, pushed and opened with your labels (e.g. one that turns on the full CI).
-2. **Its checks.** Only the latest run of each check counts, so one cancelled because a newer run started (a label added) is no failure. A failed or cancelled run is run again, twice at most. Still failing, or a conflict with the branch: it waits for you, in Today, and **Retry** carries on.
+2. **Its checks.** Only the latest run of each check counts, so one cancelled because a newer run started (a label added) is no failure. GitHub's branch rules sometimes count that cancelled run all the same and refuse the merge: then it is run again, once, and the merge follows when it passes. No rule is overridden. A failed or cancelled run is run again, twice at most. Still failing, or a conflict with the branch: it waits for you, in Today, and **Retry** carries on.
 3. **Merged**, with your merge method, and the branch deleted.
 4. **Tagged** on the merge commit (`v<version>`), the tag pushed, and a GitHub release made with the notes.
 5. **Published** with your command, at the tag (`agentmgr release <project> --publish "npm publish"`). With none set, it stops at the GitHub release.

@@ -230,15 +230,22 @@ const PASSED = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 /**
  * gh's statusCheckRollup -> { state: passed|failed|running|none, failed: [names], running, total },
  * plus runs: the GitHub Actions run ids of the failed checks (when there are any), to re-run them.
+ * A check cancelled by a second run of it that is still going is no failure yet: running it again
+ * now could cancel that one.
  */
 export function checkSummary(rollup) {
   const list = Array.isArray(rollup) ? rollup : [];
   const failed = [];
   const runs = new Set();
   let running = 0;
+  // Check runs have status/conclusion; commit statuses have state.
+  const resultOf = (c) => c.conclusion || (c.status && c.status !== 'COMPLETED' ? 'PENDING' : null) || c.state || 'PENDING';
+  const flowOf = (c) => c.workflowName || c.name;
+  const going = new Set(list.filter((c) => !FAILED.has(resultOf(c)) && !PASSED.has(resultOf(c))).map(flowOf));
   for (const c of list) {
-    // Check runs have status/conclusion; commit statuses have state.
-    const result = c.conclusion || (c.status && c.status !== 'COMPLETED' ? 'PENDING' : null) || c.state || 'PENDING';
+    const result = resultOf(c);
+    const twin = (o) => o !== c && o.name === c.name && o.workflowName === c.workflowName && resultOf(o) !== 'CANCELLED';
+    if (result === 'CANCELLED' && c.name && going.has(flowOf(c)) && list.some(twin)) continue;
     if (FAILED.has(result)) {
       failed.push(c.name || c.context || 'check');
       const run = /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? '')?.[1];

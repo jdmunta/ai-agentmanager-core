@@ -7,6 +7,8 @@ on:
   # A pull request runs the basic set: the whole suite once, on Ubuntu with Node 22, and the package
   # check. The label "full-ci" on it (for a big change or a release) runs the suite on every system
   # and Node version, as a push to main and the nightly run do.
+  # A release's own branch (release-<version>) runs the full set without the label: opening a pull
+  # request with a label starts two runs, one of which is cancelled.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
@@ -33,7 +35,7 @@ jobs:
     env:
       # Branch protection asks for all four of these jobs by name, so one left out of the basic set
       # still runs, and passes with its steps skipped.
-      RUN: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (matrix.os == 'ubuntu-latest' && matrix.node == 22) }}
+      RUN: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || startsWith(github.head_ref, 'release-') || (matrix.os == 'ubuntu-latest' && matrix.node == 22) }}
     steps:
       - name: Not in the basic set
         if: env.RUN != 'true'
