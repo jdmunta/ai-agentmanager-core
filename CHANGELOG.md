@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.153.0 (2026-12-25)
+
+- **Conversation.** An agent's session as messages instead of terminal text, on a phone too: what you asked, what it said, its questions and plans, and its steps folded into one line. Reply, answer prompts, attach and stop from it, and read a closed agent without resuming it. Off until you choose it, on each device.
+- **Review rounds.** Findings are no longer lost when Agent Manager restarts just as they are sent to the agent, and Stop no longer sends them.
+- **Releases.** When GitHub refuses the merge because it still counts a duplicate check run that was cancelled, that run is run again and the release goes on. No rule is overridden.
+- **Pull request checks.** A check cancelled by a duplicate that is still going is waited for, not run again at once.
+
 ## 1.152.0 (2026-12-24)
 
 **First use: can someone new use what your agent built?**
