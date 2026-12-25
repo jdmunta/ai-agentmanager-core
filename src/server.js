@@ -84,6 +84,7 @@ import { Outcomes } from './outcome.js';
 import { chainMarkdown, chainOf } from './traceability.js';
 import { glance, glanceLine, glanceMarkdown } from '../public/glance.js';
 import { traceMarkdown, traceOf } from './trace.js';
+import { conversation } from './conversation.js';
 import { timelineMarkdown, timelineOf } from './timeline.js';
 import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
 import { Standards } from './standards.js';
@@ -1477,6 +1478,11 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const p = manager.proof.forScore(a);
     const t = traceOf(a, p.entries, p.rerun);
     return req.query.format === 'md' ? { markdown: traceMarkdown(a.name, t) } : t;
+  }));
+  // The conversation as messages (conversation.js): its end, a page before it, or what was added since.
+  api.get('/agents/:id/conversation', wrap((req) => {
+    const { before, from, seen } = Object.fromEntries(Object.entries(req.query).filter(([, v]) => typeof v === 'string'));
+    return conversation(manager.mustGet(req.params.id), { before, from, seen, appSaid: store.data.appSaid ?? [] });
   }));
   // Timeline (timeline.js): the asks closed and pull requests, dated, from its start to now.
   api.get('/agents/:id/timeline', wrap(async (req) => {
