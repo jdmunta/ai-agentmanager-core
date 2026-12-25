@@ -643,6 +643,106 @@ test('in the terminal, what the agent waits on is answered by its own words, and
   assert.deepEqual(errors, [], 'no errors on the page');
 });
 
+test('Conversation: off until chosen, then the session as messages with its steps folded; a reply, an answer, earlier pages, a closed session, a phone', { skip }, async () => {
+  const dir = path.join(home, 'convo');
+  fs.mkdirSync(dir, { recursive: true });
+  const [x] = [await api('POST', '/agents', { intent: 'Read me #ask', workdir: dir })].flat();
+  const now = async () => (await api('GET', '/agents')).find((v) => v.id === x.id);
+  for (let end = Date.now() + 15_000; Date.now() < end && !(await now())?.runtime.prompt?.choices?.length; ) await sleep(150);
+  const a = await now();
+  const { transcriptPath } = await import('../src/tracker.js');
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = path.join(home, 'claude');
+  const file = transcriptPath(a.workdir, a.sessionId);
+  if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = saved;
+  let n = 0;
+  const put = (...recs) => fs.appendFileSync(file, recs.map((r) => `${JSON.stringify({ uuid: `c${++n}`, timestamp: new Date().toISOString(), ...r })}\n`).join(''));
+  const says = (type, text) => ({ type, message: { content: [{ type: 'text', text }] } });
+  // Long enough for more than one page: messages with other records between them.
+  for (let i = 0; i < 40; i++) put(says(i % 2 ? 'assistant' : 'user', `Message ${i}`), { type: 'bookkeeping', pad: 'x'.repeat(60_000) });
+  put(says('assistant', 'Here is **the plan** ![dot](https://example.com/dot.png) and [a page](https://example.com/p)\n\n```\nnpm test\n```'));
+  put({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'k1', name: 'Bash', input: { command: 'npm run lint', description: 'Lint' } }] } }, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'k1', is_error: true, content: 'Exit code 2' }] } });
+  await js(`document.querySelector('[data-tab="agents"]')?.click()`);
+  await until(`document.querySelector('#agent-list li[data-id="${x.id}"]')`, 'the agent listed');
+  await js(`document.querySelector('#agent-list li[data-id="${x.id}"]').click()`);
+  await until(`[...document.querySelectorAll('#detail-body button')].some((e) => /^Open terminal$/.test(e.textContent.trim()))`, 'Open terminal');
+  await js(`[...document.querySelectorAll('#detail-body button')].find((e) => /^Open terminal$/.test(e.textContent.trim())).click()`);
+  await until(`!document.querySelector('#term-wrap').hidden && (document.querySelector('#terminal .xterm-rows')?.textContent ?? '').trim()`, 'the terminal');
+  const seen = (s) => js(`getComputedStyle(document.querySelector('${s}')).display !== 'none' && getComputedStyle(document.querySelector('${s}')).visibility !== 'hidden'`);
+  assert.deepEqual([await seen('#terminal'), await seen('#convo'), await seen('#convo-flip')], [true, false, false], 'the terminal, until Conversation is chosen');
+  const sizeOf = `document.querySelector('#terminal .xterm-screen').getBoundingClientRect().width`;
+  const was = await js(sizeOf);
+
+  await js(`document.querySelector('#convo-tab').click()`);
+  await until(`/the plan/.test(document.querySelector('#convo-list').textContent)`, 'the conversation');
+  assert.deepEqual([await seen('#terminal'), await seen('#convo'), await seen('#compose')], [false, true, true]);
+  assert.equal(await js(sizeOf), was, 'the terminal under it keeps its size');
+  const said = `[...document.querySelectorAll('#convo .convo-msg.agent')].at(-1)`;
+  assert.deepEqual(await js(`[${said}.querySelector('strong').textContent, ${said}.querySelectorAll('img').length, [...${said}.querySelectorAll('a')].map((l) => l.textContent + ' ' + l.target).join()]`), ['the plan', 0, 'dot _blank,a page _blank'], 'its Markdown; a picture is a link, not loaded');
+  const steps = `document.querySelector('#convo .convo-steps')`;
+  assert.match(await js(`${steps}.querySelector('summary').textContent`), /^Ran 1 command 1 failed$/);
+  const end = `(() => { const c = document.querySelector('#convo'); return c.scrollHeight - c.scrollTop - c.clientHeight < 3; })()`;
+  assert.equal(await js(end), true, 'at the newest message');
+
+  // Its question is answered from here too.
+  await until(`!document.querySelector('#term-answers').hidden && getComputedStyle(document.querySelector('#term-answers')).display === 'flex'`, 'the answers, on a computer too');
+  assert.match(await js(`document.querySelector('#convo-foot').textContent`), /Waiting for your answer, below/);
+  await js(`document.querySelector('#term-answers [data-answer-key="1"]').click()`);
+  for (let stop = Date.now() + 10_000; Date.now() < stop && (await now()).runtime.attention; ) await sleep(150);
+
+  // What is unfolded stays while new messages come; a reply shows at once, then as the transcript has it.
+  await js(`${steps}.open = true`);
+  put(says('assistant', 'One more thing'));
+  await until(`/One more thing/.test(document.querySelector('#convo-list').textContent)`, 'a new message, by itself', 15_000);
+  assert.equal(await js(`${steps}.open`), true);
+  await js(`(() => { const t = document.querySelector('#compose-text'); t.value = 'Use SQLite'; document.querySelector('#compose').requestSubmit(); })()`);
+  await until(`document.querySelector('#convo .convo-msg.pending')?.textContent.includes('Use SQLite')`, 'the reply, just sent');
+  await until(`(document.querySelector('#terminal .xterm-rows')?.textContent ?? '').includes('Use SQLite')`, 'typed into its session');
+  put(says('user', 'Use SQLite'));
+  await until(`!document.querySelector('#convo .convo-msg.pending') && [...document.querySelectorAll('#convo .convo-msg.you')].at(-1).textContent.includes('Use SQLite')`, 'kept in the transcript', 15_000);
+
+  // Earlier pages come as you scroll up, and what you were reading stays in view.
+  await js(`(() => { const c = document.querySelector('#convo'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); })()`);
+  await until(`(() => { const c = document.querySelector('#convo'); if (!document.querySelector('#convo-earlier').hidden) { c.scrollTop = 0; return false; } return /Message 0/.test(c.textContent); })()`, 'the first message', 20_000);
+  assert.equal(await js(`[...document.querySelectorAll('#convo .convo-msg')].filter((m) => /Message \\d+$/.test(m.textContent.trim())).length`), 40, 'each message once');
+  await js(`document.querySelector('#convo').scrollTop = 0`);
+  await until(`!document.querySelector('#convo-latest').hidden`, '↓ Latest');
+  await js(`document.querySelector('#convo-latest').click()`);
+  assert.equal(await js(end), true);
+
+  // A phone: a button in the bar flips it, and nothing is wider than the screen.
+  await width(390, 800);
+  assert.deepEqual([await seen('#convo-flip'), await js(`document.querySelector('#convo-flip').textContent`)], [true, 'Terminal']);
+  assert.ok(await js(`document.querySelector('#convo').scrollWidth <= document.querySelector('#convo').clientWidth && document.querySelector('.term-bar').scrollWidth <= 391`), 'fits a phone');
+  await js(`document.querySelector('#convo-flip').click()`);
+  assert.deepEqual([await seen('#terminal'), await seen('#convo')], [true, false]);
+  await js(`document.querySelector('#convo-flip').click()`);
+  await width(1600);
+
+  // Closed: still read, and resumed from here. Kept after a reload.
+  await api('POST', `/agents/${x.id}/stop`);
+  await until(`/This session is closed/.test(document.querySelector('#convo-foot').textContent) && document.querySelector('#term-overlay').hidden`, 'closed, the conversation still there');
+  assert.equal(await seen('#compose'), false);
+  await reload();
+  await until(`/One more thing/.test(document.querySelector('#convo-list')?.textContent ?? '')`, 'the conversation after a reload', 20_000);
+  // From the agent's page too, without resuming it.
+  await js(`document.querySelector('#term-close').click()`);
+  await until(`document.querySelector('#detail-body [data-act="conversation"]')`, 'Conversation on the agent');
+  await js(`document.querySelector('#detail-body [data-act="conversation"]').click()`);
+  await until(`/One more thing/.test(document.querySelector('#convo-list').textContent) && /This session is closed/.test(document.querySelector('#convo-foot').textContent)`, 'opened from the agent');
+  assert.equal((await now()).runtime.running, false);
+  await js(`document.querySelector('#convo-foot [data-convo="resume"]').click()`);
+  for (let stop = Date.now() + 10_000; Date.now() < stop && !(await now()).runtime.running; ) await sleep(150);
+  assert.equal((await now()).runtime.running, true);
+  await js(`document.querySelector('.term-tab[data-kind="claude"]').click()`);
+  await until(`getComputedStyle(document.querySelector('#terminal')).visibility === 'visible'`, 'back to the terminal');
+  assert.equal(await js(`localStorage.getItem('agentmgr.conversation')`), 'off');
+  await js(`document.querySelector('#term-close').click()`);
+  await fetch(`${base}/api/agents/${x.id}`, { method: 'DELETE', headers: { 'x-agentmgr': '1' } });
+  assert.deepEqual(errors, [], 'no errors on the page');
+});
+
 test("the reply box keeps each agent's unsent text: a reply started for one never goes to another", { skip }, async () => {
   const [a, b] = await api('GET', '/agents');
   assert.ok(b, 'two agents');

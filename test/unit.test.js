@@ -15314,3 +15314,109 @@ test("this computer's name: checked, kept, an icon or a picture; in the manifest
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('conversation: a transcript as messages, steps, questions and plans; read from its end a page at a time, then followed', async () => {
+  const C = await import('../src/conversation.js');
+  const { said } = await import('../src/corrections.js');
+  let n = 0;
+  const at = (i) => new Date(Date.UTC(2026, 11, 1, 10, 0, i)).toISOString();
+  const rec = (type, content, more = {}) => ({ type, uuid: `u${++n}`, timestamp: at(n), message: { content }, ...more });
+  const tool = (id, name, input) => rec('assistant', [{ type: 'tool_use', id, name, input }]);
+  const result = (id, content, is_error = false) => rec('user', [{ type: 'tool_result', tool_use_id: id, content, is_error }]);
+  const queued = (prompt, more = {}) => ({ type: 'attachment', uuid: `u${++n}`, timestamp: at(n), attachment: { type: 'queued_command', commandMode: 'prompt', prompt, origin: { kind: 'human' }, ...more } });
+  const lines = (list) => list.map((r) => JSON.stringify(r));
+  const all = [
+    rec('user', 'Fix the login <system-reminder>be brief</system-reminder>'),
+    rec('user', 'a skill, not a message', { isMeta: true }),
+    rec('assistant', [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: 'Looking at **auth**.' }]),
+    tool('t1', 'Read', { file_path: '/w/src/auth.js' }),
+    result('t1', 'the file'),
+    tool('t2', 'Bash', { command: 'npm test', description: 'Run the tests' }),
+    result('t2', [{ type: 'text', text: 'Exit code 1\n2 failed' }], true),
+    rec('assistant', [{ type: 'text', text: 'a subagent talking' }], { isSidechain: true }),
+    queued('Also the logout'),
+    queued([{ type: 'text', text: 'Like this' }, { type: 'image', source: {} }]),
+    queued('<task-notification>done</task-notification>', { commandMode: 'task-notification', origin: { kind: 'task-notification' } }),
+    queued('from another agent', { origin: { kind: 'peer' } }),
+    rec('user', '<task-notification>done</task-notification>', { origin: { kind: 'task-notification' } }),
+    tool('t3', 'AskUserQuestion', { questions: [{ question: 'Which store?', options: [{ label: 'SQLite' }, { label: 'Postgres' }] }] }),
+    result('t3', 'User has answered: SQLite'),
+    tool('t4', 'ExitPlanMode', { plan: '# Plan\n1. Do it' }),
+    result('t4', 'no', true),
+    rec('user', 'Your checks failed'),
+    rec('user', '[Request interrupted by user]'),
+    rec('user', '<command-name>/compact</command-name><command-args>keep the plan</command-args>'),
+    { type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: at(90) },
+    rec('user', 'This session is being continued…', { isCompactSummary: true }),
+    rec('assistant', [{ type: 'text', text: 'Done.' }]),
+  ];
+  const items = C.itemsOf([...lines(all), '{"type":"user", cut', ''], { fromApp: (t) => said(t) === said('your checks failed') });
+  assert.deepEqual(items.map((i) => [i.k, i.text ?? i.questions[0].question]), [
+    ['you', 'Fix the login'],
+    ['agent', 'Looking at **auth**.'],
+    ['step', 'Read auth.js'],
+    ['step', 'Run the tests'],
+    ['you', 'Also the logout'],
+    ['you', 'Like this'],
+    ['ask', 'Which store?'],
+    ['plan', '# Plan\n1. Do it'],
+    ['app', 'Your checks failed'],
+    ['note', 'Interrupted'],
+    ['you', '/compact keep the plan'],
+    ['note', 'The conversation so far was summarized for the agent here'],
+    ['agent', 'Done.'],
+  ]);
+  assert.deepEqual([items[3].kind, items[3].detail, items[3].failed, items[3].out], ['run', 'npm test', true, 'Exit code 1\n2 failed']);
+  assert.deepEqual([items[2].failed, items[5].images, items[6].answer, items[6].questions[0].options, items[7].approved], [undefined, 1, 'User has answered: SQLite', ['SQLite', 'Postgres'], false]);
+  assert.equal(new Set(items.map((i) => i.id)).size, items.length);
+
+  // From the end, a page at a time, in two sessions: every message once, in order, whatever the size
+  // read, with a line longer than it and letters of more than one byte.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmgr-convo-'));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'claude');
+  try {
+    const { transcriptPath } = await import('../src/tracker.js');
+    const agent = { id: 'a1', engine: 'claude', workdir: dir, sessionId: 's2', sessions: [{ id: 's0' }, { id: 's1' }, { id: 's2' }] };
+    assert.deepEqual((await C.conversation(agent)).items, [], 'nothing kept yet');
+    const put = (sid, list) => (fs.mkdirSync(path.dirname(transcriptPath(dir, sid)), { recursive: true }), fs.appendFileSync(transcriptPath(dir, sid), `${lines(list).join('\n')}\n`));
+    const text = (i) => (i === 7 ? 'x'.repeat(5000) : `Größe ${i} ✓`);
+    put('s1', Array.from({ length: 15 }, (_, i) => rec(i % 2 ? 'assistant' : 'user', [{ type: 'text', text: text(i) }])));
+    put('s2', Array.from({ length: 15 }, (_, i) => rec(i % 2 ? 'assistant' : 'user', [{ type: 'text', text: text(i + 15) }])));
+    for (const chunk of [97, 1000, 1 << 20]) {
+      let got = [];
+      let r = await C.conversation(agent, { page: { chunk, messages: 4 } });
+      const first = { from: r.from, seen: r.seen };
+      for (let i = 0; i < 40; i++) {
+        got = [...r.items, ...got];
+        if (!r.before) break;
+        r = await C.conversation(agent, { before: r.before, page: { chunk, messages: 4 } });
+      }
+      assert.deepEqual(got.map((i) => i.text), Array.from({ length: 30 }, (_, i) => text(i)), `read ${chunk} bytes at a time`);
+      assert.deepEqual(await C.conversation(agent, first), { same: true, seen: first.seen });
+    }
+    // Followed: what was added comes with the page it started with; a new session starts again.
+    const live = await C.conversation(agent, { page: { messages: 4, chunk: 300 } });
+    put('s2', [rec('user', 'One more')]);
+    const more = await C.conversation(agent, { from: live.from, seen: live.seen });
+    assert.deepEqual([more.from, more.items.length, more.items.at(-1).text, more.reset], [live.from, live.items.length + 1, 'One more', undefined]);
+    assert.equal((await C.conversation(agent, { from: live.from, seen: live.seen, page: { live: 10 } })).reset, true, 'grown too far to read again');
+    agent.sessions.push({ id: 's3' });
+    put('s3', [rec('user', 'After /clear')]);
+    const fresh = await C.conversation(agent, { from: more.from, seen: more.seen });
+    assert.deepEqual([fresh.reset, fresh.items.map((i) => i.text), fresh.before?.startsWith('s2:')], [true, ['After /clear'], true]);
+    await assert.rejects(C.conversation(agent, { before: '../../etc/passwd:10' }), (e) => e.status === 400);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('conversation on the page: steps in a row folded with what they did, and a line where the day changes', async () => {
+  const { blocksOf, stepsSummary } = await import('../public/conversation.js');
+  const s = (id, kind, file) => ({ k: 'step', id, at: '2026-12-01T12:00:00Z', kind, text: id, ...(file ? { file } : {}) });
+  assert.equal(stepsSummary([s('a', 'edit', '/x'), s('b', 'edit', '/x'), s('c', 'run'), s('d', 'read'), s('e', 'read')]), 'Edited 1 file, ran 1 command, looked at 2 things');
+  const b = blocksOf([{ k: 'you', id: '1', at: '2026-12-01T12:00:00Z', text: 'x' }, s('a', 'run'), s('b', 'run'), { k: 'agent', id: '2', at: '2026-12-03T12:00:00Z', text: 'y' }, { ...s('c', 'run'), at: '2026-12-03T12:00:01Z' }]);
+  assert.deepEqual(b.map((x) => [x.k, x.steps?.length]), [['day', undefined], ['you', undefined], ['steps', 2], ['day', undefined], ['agent', undefined], ['steps', 1]]);
+});

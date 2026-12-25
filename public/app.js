@@ -99,6 +99,7 @@ import { initOutcome, initTraceability, outcomeRow } from '/outcomeui.js';
 import { autoNeedHtml, autonomyNeeds, autonomyRow, initAutonomy, needsPermissionHint } from '/autonomy.js';
 import { initProof, proofRows } from '/proof.js';
 import { initTimeline } from '/timeline.js';
+import { initConversation } from '/conversation.js';
 import { initWeekly } from '/weekly.js';
 import { initSelfReview } from '/selfreview.js';
 import { initSearch } from '/search.js';
@@ -572,7 +573,7 @@ function stepAgent(dir, { withTerm = false } = {}) {
   const id = ids[i < 0 ? (dir > 0 ? 0 : ids.length - 1) : (i + dir + ids.length) % ids.length];
   select(id);
   document.querySelector(`#agent-list li[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
-  if (withTerm && agents.get(id)?.runtime.running) term.open(id);
+  if (withTerm && (agents.get(id)?.runtime.running || convoUi.on())) term.open(id);
   else document.activeElement?.blur();
 }
 
@@ -3239,7 +3240,7 @@ function renderDetail() {
              ${running ? '<button data-act="terminal">Open terminal</button>' : ''}`
           : a.status === 'preparing' && !running
             ? `<button class="primary" data-act="plan" title="Talk the task through with Claude while the workspace is prepared">Plan while it clones</button>`
-            : `<button class="primary" data-act="terminal">${running ? 'Open terminal' : 'Resume & open terminal'}</button>`}
+            : `<button class="primary" data-act="terminal">${running ? 'Open' : 'Resume & open'} ${convoUi.on() ? 'conversation' : 'terminal'}</button>`}
         ${running
           ? `<button data-act="stop" title="Close the claude process; the session ID is kept">Close session</button>`
           : a.status === 'error' && !a.workdir
@@ -3251,6 +3252,7 @@ function renderDetail() {
         ${a.aiReview?.verdict ? `<button data-act="overview" title="The AI review: what's done, what's missing, the risks">Overview${a.aiReview.seen ? '' : ' <span class="count">new</span>'}</button>` : ''}
         ${a.questions?.length ? `<button data-act="questions" title="What the agent asked you, and your answers">Questions${openQuestions(a) ? ` <span class="count">${openQuestions(a)}</span>` : ''}</button>` : ''}
         ${a.conflicts?.length ? `<button data-act="overlaps" title="Other agents changing the same files or features: which, who should merge first, and what to do">⚔ Overlaps <span class="count">${a.conflicts.length}</span></button>` : ''}
+        ${a.workdir && !(running && convoUi.on()) ? '<button data-act="conversation" title="What you asked and what it said, as messages, with its steps folded; a closed session is not resumed">Conversation</button>' : ''}
         ${noRepo(a) ? '' : '<button data-act="timeline" title="Its work from the start to now: each ask closed and each pull request, dated, with what it changed">Timeline</button>'}
         <button data-act="edit" title="Change its name, request, project, priority, permission mode or model">Edit</button>
         <div class="menu-wrap d-more">
@@ -3511,6 +3513,7 @@ function select(id) {
  */
 function findInTerminal(id, q, tries = 20, typed = false) {
   if (selectedId !== id) return;
+  if (term.agentId === id && term.reading()) term.read(false, { keep: false });
   const open = term.agentId === id && term.xterm && term.find;
   if (open) {
     const input = $('#term-find input');
@@ -3696,6 +3699,18 @@ const term = {
     }
   },
 
+  /** The agent's session shown as messages (conversation.js), over its terminal. */
+  reading() {
+    return Boolean(this.agentId && this.kind === 'claude' && convoUi.on());
+  },
+  /** Conversation (true) or terminal, for the agent's own session. */
+  read(on, how) {
+    convoUi.set(on, how);
+    this.syncOverlay();
+    render(); // Open terminal, or Open conversation
+    if (!on && this.agentId && !matchMedia('(pointer: coarse)').matches) this.xterm?.focus();
+  },
+
   syncOverlay() {
     if (isBrowser(this.kind)) return this.renderTabs();
     if (this.kind === 'code') {
@@ -3705,7 +3720,7 @@ const term = {
     const a = this.agentId && agents.get(this.agentId);
     const shell = isShell(this.kind);
     const closed = shell ? this.shellExited : a && !a.runtime.running && a.status !== 'preparing';
-    $('#term-overlay').hidden = !a || !closed;
+    $('#term-overlay').hidden = !a || !closed || this.reading();
     $('#term-overlay-msg').textContent = shell ? 'The shell has exited.' : "This agent's session is closed.";
     $('#term-resume').textContent = shell ? 'Start a new shell' : 'Resume session';
     this.renderTabs();
@@ -3723,6 +3738,13 @@ const term = {
     // The agent's own session tab is named after its engine (Codex, Muse Code, …).
     $('.term-tab[data-kind="claude"]').textContent = ENGINE_LABEL[a?.engine] ?? 'Claude';
     sidePane?.follow(this.agentId);
+    const reading = this.reading();
+    $('#term-wrap').classList.toggle('reading', reading);
+    $('#term-wrap').classList.toggle('session-closed', !a?.runtime.running);
+    $('#convo-flip').textContent = reading ? 'Terminal' : 'Conversation';
+    $('#convo-flip').hidden = this.kind !== 'claude';
+    if (reading) convoUi.show(this.agentId);
+    else convoUi.hide();
     renderAnswers(a, this.kind);
     syncNextWaiting();
     const nums = new Set(a?.runtime.shells ?? []);
@@ -3734,7 +3756,8 @@ const term = {
     $('#browser-tabs').innerHTML = (a?.browsers ?? [])
       .map((t) => `<button class="term-tab" data-kind="browser:${t.n}" role="tab" title="${esc(t.url)}">🌐 ${esc(browserLabel(t.url))}<span class="x" data-drop-browser="${t.n}" title="Close this browser tab">×</span></button>`)
       .join('');
-    for (const tab of document.querySelectorAll('.term-tab[data-kind]')) tab.classList.toggle('active', tab.dataset.kind === this.kind);
+    for (const tab of document.querySelectorAll('.term-tab[data-kind]')) tab.classList.toggle('active', tab.dataset.kind === this.kind && !reading);
+    $('#convo-tab').classList.toggle('active', reading);
     $('#browser-new').classList.toggle('active', this.kind === 'browser:new');
     $('#shell-new').disabled = !a?.workdir || a.status === 'preparing';
     $('#preview-open').disabled = $('#share-open').disabled = !a?.workdir || a.status === 'preparing';
@@ -3899,8 +3922,17 @@ const term = {
     }
     if (!saved.length || this.agentId !== id) return;
     // Backslash-escape like a terminal drop, so Claude Code (and shells) read each as one path.
-    this.xterm.paste(saved.map((p) => p.replace(/([\s'"\\()&;|<>$`!*?[\]{}#~])/g, '\\$1')).join(' ') + ' ');
-    this.xterm.focus();
+    const paths = saved.map((p) => p.replace(/([\s'"\\()&;|<>$`!*?[\]{}#~])/g, '\\$1')).join(' ') + ' ';
+    if (this.reading()) {
+      // The terminal is out of sight: into the reply box, to be sent with the message.
+      const box = $('#compose-text');
+      box.setRangeText(`${box.selectionStart && !/\s$/.test(box.value.slice(0, box.selectionStart)) ? ' ' : ''}${paths}`, box.selectionStart, box.selectionEnd, 'end');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.focus();
+    } else {
+      this.xterm.paste(paths);
+      this.xterm.focus();
+    }
     toast(saved.length === 1 ? 'Attached 1 file' : `Attached ${saved.length} files`);
   },
 
@@ -3918,12 +3950,23 @@ const term = {
     liveView.close();
     this.dropFrames();
     this.agentId = null;
+    convoUi.hide();
     $('#term-wrap').hidden = true;
     $('#detail').classList.remove('with-term');
     if (document.body.classList.contains('term-max')) setExpanded(false);
     if (document.fullscreenElement) document.exitFullscreen();
   },
 };
+
+const convoUi = initConversation({
+  api, $, esc, md, toast,
+  agentOf: (id) => agents.get(id),
+  shown: () => term.reading() && !$('#term-wrap').hidden,
+  resume: (id) => act(async () => upsert(await api('POST', `/agents/${id}/start`, {}))),
+  stop: () => term.send({ t: 'i', d: '\x1b' }),
+  openTerminal: () => term.read(false, { keep: false }),
+});
+$('#convo-flip').onclick = () => term.read(!convoUi.on());
 
 $('#term-close').onclick = () => term.close();
 $('#term-fit').onclick = () => term.refit();
@@ -4100,9 +4143,15 @@ $('.term-tabs').addEventListener('click', async (e) => {
   if (e.target.closest('#shell-new')) {
     return act(async () => term.open(id, `shell:${(await api('POST', `/agents/${id}/shell/new`)).n}`));
   }
+  if (e.target.closest('#convo-tab')) {
+    convoUi.set(true);
+    if (term.kind !== 'claude') term.open(id, 'claude');
+    return term.read(true);
+  }
   const tab = e.target.closest('.term-tab[data-kind]');
   if (!tab) return;
   const a = agents.get(id);
+  if (tab.dataset.kind === 'claude') term.read(false);
   if (tab.dataset.kind === 'claude' && a && !a.runtime.running) {
     await act(async () => upsert(await api('POST', `/agents/${id}/start`, {})));
   }
@@ -4779,6 +4828,7 @@ function agentChanged(a) {
   autoUi.agentChanged(a);
   proofUi.agentChanged(a);
   timelineUi.agentChanged(a);
+  convoUi.agentChanged(a);
   sidePane?.agentChanged(a);
 }
 
@@ -5043,6 +5093,10 @@ $('#detail-body').addEventListener('click', async (e) => {
       return select(btn.dataset.agent);
     case 'proof-open':
       return proofUi.open(a.id);
+    case 'conversation':
+      convoUi.set(true);
+      term.open(a.id);
+      return term.read(true);
     case 'timeline':
       return timelineUi.open(a.id);
     case 'design-map':
@@ -5796,7 +5850,7 @@ function handleEvent(msg) {
     if (selectedId && !agents.has(selectedId)) selectedId = null;
     if (openTermOnLoad && selectedId) {
       if (isShell(hashView) || isBrowser(hashView) || hashView === 'code') term.open(selectedId, hashView);
-      else if (agents.get(selectedId).runtime.running) term.open(selectedId);
+      else if (agents.get(selectedId).runtime.running || convoUi.on()) term.open(selectedId);
     }
     openTermOnLoad = false;
     if (mapOnLoad && !watchShown) {
@@ -6183,7 +6237,9 @@ $('#compose').addEventListener('submit', (e) => {
   box.value = '';
   saveDraft();
   growCompose();
+  const unsent = term.reading() ? convoUi.sent(text) : null;
   api('POST', `/agents/${id}/term/send`, { text, kind }).catch((err) => {
+    if (term.agentId === id) unsent?.();
     if (term.agentId === id && term.kind === kind) {
       box.value ||= text;
       saveDraft();

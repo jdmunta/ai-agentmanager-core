@@ -194,6 +194,7 @@
             <span id="term-agent" class="term-agent"></span>
             <div class="term-tabs" role="tablist">
               <button class="term-tab" data-kind="claude" role="tab">Claude</button>
+              <button class="term-tab" id="convo-tab" role="tab" title="The conversation as messages: what you asked, what it said, and its steps folded; you reply and answer from here too">Conversation</button>
               <button class="term-tab" data-kind="code" role="tab" title="The agent's files: browse, edit, search and compare (Monaco, the editor in VS Code)">Code</button>
               <span id="shell-tabs" class="term-tabs"></span>
               <button class="term-tab term-add" id="shell-new" title="Open another shell in the agent's folder">+ Shell</button>
@@ -214,6 +215,7 @@
             <button id="term-max" aria-label="Expand" class="ghost small desk-only" title="Expand to fill the window (Ctrl+Shift+E)">⤢<span class="lbl"> Expand</span></button>
             <button id="term-full" aria-label="Full screen" class="ghost small desk-only" title="Full screen (Esc to leave)">⛶<span class="lbl"> Full screen</span></button>
             <button id="term-next" class="ghost small term-next" hidden title="The next agent waiting for you (or swipe across its name)"></button>
+            <button id="convo-flip" class="ghost small convo-flip" title="Conversation or terminal"></button>
             <button id="term-more" class="ghost small term-more" aria-expanded="false" title="Tabs, Attach, Fit and Find">⋯</button>
             <button id="term-close" class="ghost small" title="Hide the terminal (the agent keeps running)">Hide<span class="wide-label"> terminal</span></button>
           </div>
@@ -230,6 +232,13 @@
             <div id="terminal" class="terminal">
               <button type="button" id="term-latest" class="term-latest" hidden title="Back to the newest output">↓ Latest</button>
             </div>
+            <div id="convo" class="convo" tabindex="0" role="log" aria-label="Conversation">
+              <button type="button" id="convo-earlier" class="ghost small" hidden>Show earlier</button>
+              <p id="convo-empty" class="convo-hint" hidden></p>
+              <div id="convo-list"></div>
+              <div id="convo-foot" class="convo-foot" hidden></div>
+            </div>
+            <button type="button" id="convo-latest" class="term-latest convo-latest" hidden title="Back to the newest message">↓ Latest</button>
             <div id="code" class="code"></div>
             <div id="browser" class="browser">
               <form id="browser-bar" class="browser-bar" autocomplete="off">
