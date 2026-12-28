@@ -49,20 +49,23 @@ export default {
    * and, with lean output on, the hook that trims long command output before the agent reads it
    * (lean.js). Both are commands run with this daemon's Node.
    */
-  settingsArgs(config, { statusLine = null, lean = null, sandbox = null } = {}) {
+  settingsArgs(config, { statusLine = null, lean = null, sandbox = null, limits = null } = {}) {
     const run = (script) => `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`;
     const s = {};
     if (statusLine && config.usage?.enabled !== false) s.statusLine = { type: 'command', command: run(statusLine) };
     if (lean && config.lean?.enabled === true) s.hooks = { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: run(lean), timeout: 15 }] }] };
     // The project's network limits (netlimit.js): its shell commands in Claude Code's sandbox.
     if (sandbox) s.sandbox = sandbox;
+    // The hub's policies (orgrules.js): what the person can't switch to inside the session either.
+    if (limits) Object.assign(s, limits);
     return Object.keys(s).length ? ['--settings', JSON.stringify(s)] : [];
   },
 
   /** Options for every launch: permissions, model, a folder it may write to, extra instructions. */
-  optionArgs({ permissionMode, model, writableDir, instructions, agents, allowedTools }) {
+  optionArgs({ permissionMode, pinMode, model, writableDir, instructions, agents, allowedTools }) {
     const args = [];
-    if (permissionMode && permissionMode !== 'default') args.push('--permission-mode', permissionMode);
+    // pinMode: said even when it is the default, so ~/.claude's own defaultMode doesn't decide.
+    if (permissionMode && (pinMode || permissionMode !== 'default')) args.push('--permission-mode', permissionMode);
     if (model) args.push('--model', model);
     const dirs = [writableDir ?? []].flat();
     if (dirs.length) args.push('--add-dir', ...dirs);
@@ -75,8 +78,8 @@ export default {
   },
 
   /** Full arguments for a launch: options, then the session. */
-  launchArgs({ extra = [], permissionMode, model, writableDir, instructions, agents, allowedTools, sessionId, resume, name, prompt }) {
-    return [...extra, ...this.optionArgs({ permissionMode, model, writableDir, instructions, agents, allowedTools }), ...this.sessionArgs({ sessionId, resume, name, prompt })];
+  launchArgs({ extra = [], permissionMode, pinMode, model, writableDir, instructions, agents, allowedTools, sessionId, resume, name, prompt }) {
+    return [...extra, ...this.optionArgs({ permissionMode, pinMode, model, writableDir, instructions, agents, allowedTools }), ...this.sessionArgs({ sessionId, resume, name, prompt })];
   },
 
   /**

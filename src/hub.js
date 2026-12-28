@@ -16,6 +16,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { challengePayload, fleetState, fleetUrls, isLoopback, isTailscaleHost, PROTOCOL } from './fleet.js';
 import { HubBacklog } from './hubbacklog.js';
+import { cleanReport, cleanRules } from './orgrules.js';
 import { Plugins } from './plugins.js';
 import { installLogRedaction, redact } from './redact.js';
 
@@ -233,6 +234,8 @@ export async function startHub({
       working: st.agents.filter((a) => a.working).length,
       needs: st.inbox.length,
       stale: !l?.hello && cached.has(id),
+      // The policies it says it keeps (orgrules.js); null: none, or a version from before them.
+      rules: l?.rules ?? r.rules ?? null,
       projects: l?.hello ? st.projects ?? [] : [],
       labels: l?.hello ? st.labels ?? [] : [],
     };
@@ -323,7 +326,7 @@ export async function startHub({
     '/session',
     wrap((req) => {
       const auth = authOf(req);
-      return { authenticated: Boolean(auth), name, google: Boolean(google), signIns: plugins.signInButtons(), user: auth && req.user ? { email: req.user.email ?? null, name: req.user.name ?? null, roles: req.user.roles ?? [] } : null };
+      return { authenticated: Boolean(auth), name, google: Boolean(google), signIns: plugins.signInButtons(), pages: auth ? plugins.pagesFor({ auth, user: req.user ?? null }) : [], user: auth && req.user ? { email: req.user.email ?? null, name: req.user.name ?? null, roles: req.user.roles ?? [] } : null };
     }),
   );
 
@@ -791,6 +794,29 @@ export async function startHub({
     l.terms.clear();
   }
 
+  /**
+   * The policies for one machine (from a plugin), sent when it connects and after a change. A machine
+   * is told when there are none, so it drops the ones it had. When they can't be worked out nothing is
+   * sent: it keeps what it has.
+   */
+  function sendRules(runnerId) {
+    const l = live.get(runnerId);
+    const r = store.data.runners[runnerId];
+    if (!l?.hello || !r) return;
+    let out = null;
+    try {
+      out = plugins.machineRules?.fn({ id: r.id, name: r.name }) ?? null;
+      out = out && { rules: cleanRules(out.rules), version: out.version ?? null };
+    } catch (e) {
+      return log(`policies for ${r.name} not sent: ${e.message}`);
+    }
+    l.ws.send(JSON.stringify({ t: 'rules', rules: out?.rules ?? null, version: out?.rules ? out.version : null }));
+  }
+  plugins.hub = {
+    machines: () => Object.keys(store.data.runners).map(runnerView).map(({ id, name, online, version, lastSeen, labels, rules }) => ({ id, name, online, version, lastSeen, labels, rules })),
+    pushRules: () => Object.keys(store.data.runners).forEach(sendRules),
+  };
+
   function onRunner(ws, req) {
     const nonce = crypto.randomBytes(24).toString('base64url');
     let runnerId = null;
@@ -838,6 +864,7 @@ export async function startHub({
         Object.assign(r, { lastSeen: now(), version: hello.version, platform: hello.platform, urls: hello.urls });
         store.save();
         send({ t: 'welcome', runnerId, name: r.name, hub: name, protocol: PROTOCOL });
+        sendRules(runnerId);
         log(`runner ${r.name} connected (agentmgr ${hello.version ?? '?'}, allows ${policy.allow.join(', ') || 'nothing'})`);
         return changed();
       }
@@ -857,6 +884,14 @@ export async function startHub({
         // The runner applies its own policy (it knows its project shortcuts); the hub
         // re-trims the fields, and drops everything if the runner said it doesn't share views.
         l.state = l.hello.policy.allow.includes('view') ? fleetState(msg) : { agents: [], inbox: [] };
+        const rules = cleanReport(msg.rules);
+        l.rules = rules;
+        const known = store.data.runners[runnerId];
+        // Kept for when it is offline: which policies it had when last seen.
+        if (known && (known.rules?.version ?? null) !== (rules?.version ?? null)) {
+          known.rules = rules;
+          store.save();
+        }
         backlog.onState(runnerId);
         return changed();
       }

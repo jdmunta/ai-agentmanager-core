@@ -439,8 +439,9 @@ const baseLabel = ({ ref, sha }) => `${ref} @ ${sha.slice(0, 9)}`;
 export const MACHINE = '__machine__';
 
 export class AgentManager extends EventEmitter {
-  constructor({ store, config, plugins = new Plugins() }) {
+  constructor({ store, config, plugins = new Plugins(), orgRules = null }) {
     super();
+    this.orgRules = orgRules; // policies from the hub this machine joined (orgrules.js)
     this.store = store;
     this.config = config;
     this.plugins = plugins; // policies before actions, listeners after (src/plugins.js)
@@ -955,6 +956,11 @@ export class AgentManager extends EventEmitter {
       project = entry.key.startsWith('custom:') ? entry.name : null;
     }
     if (!intent && !general && !staged.length) throw Object.assign(new Error('Intent is required'), { status: 400 });
+    // The hub's policies (orgrules.js): what was left empty becomes something allowed, and the rest is checked.
+    if (this.orgRules) {
+      ({ mode: permissionMode, model } = this.orgRules.defaults({ engine: engineId, modes: engineDef.permissionModes, mode: permissionMode, model, fallbackMode: this.config.permissionMode }));
+      this.orgRules.check({ kind, engine: engineId, permissionMode: permissionMode || this.config.permissionMode, model, repo: repo?.trim(), dir: dir?.trim() || workspace?.workdir }, { args: engineDef.extraArgs(this.config) });
+    }
     const id = crypto.randomBytes(3).toString('hex');
     // An imported session keeps its ID, so the first start resumes it.
     const sessionId = adopt || crypto.randomUUID();
@@ -2233,6 +2239,15 @@ export class AgentManager extends EventEmitter {
 
   // -------------------------------------------------------------- lifecycle
 
+  /** Checks an agent against the hub's policies before it runs; a mode or model it never chose is filled in. */
+  underOrgRules(agent) {
+    if (!this.orgRules) return;
+    const engine = engineOf(agent);
+    const { mode, model } = this.orgRules.defaults({ engine: engine.id, modes: engine.permissionModes, mode: agent.permissionMode, model: agent.model });
+    if ((mode ?? null) !== (agent.permissionMode ?? null) || (model ?? null) !== (agent.model ?? null)) agent = this.patch(agent.id, { permissionMode: mode ?? null, model: model ?? null });
+    this.orgRules.check(agent, { args: engine.extraArgs(this.config) });
+  }
+
   /**
    * Launch (or re-launch) claude for an agent. Resumes the current session if
    * its transcript exists; `fresh` starts a new session ID, `sessionId` switches
@@ -2248,6 +2263,7 @@ export class AgentManager extends EventEmitter {
       this.plugins.check('agent.start', { agent: this.auditView(agent), fresh });
       this.plugins.emit('agent.starting', { agent: this.auditView(agent), fresh });
     }
+    if (!live?.pty) this.underOrgRules(agent);
     if (live?.pty) {
       // "Start" on a planning session whose workspace is ready means: move it into the repo.
       if (live.planning && agent.workdir && agent.status !== 'preparing') return this.maybeHandoff(agent.id, { force: true });
@@ -2601,7 +2617,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     const sandbox = own ? sandboxFor(this.projectEntry(agent)?.network, { port: PORT, lane: this.laneFor(agent) }) : null;
-    return { extra: [...engine.extraArgs(this.config), ...(own ? engine.settingsArgs(this.config, { statusLine: statusLineScript(), lean: leanScript(), sandbox }) : []), ...attachArgs(agent, engine.id)], permissionMode: agent.permissionMode, model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
+    return { extra: [...engine.extraArgs(this.config), ...(engine.settingsArgs?.(this.config, { ...(own ? { statusLine: statusLineScript(), lean: leanScript(), sandbox } : {}), limits: this.orgRules?.claudeSettings(engine.id) }) ?? []), ...attachArgs(agent, engine.id)], permissionMode: agent.permissionMode, pinMode: Boolean(this.orgRules?.rules?.modes && !this.orgRules.rules.watch), model: agent.model, writableDir, instructions: prompts.join('\n\n') || null, agents, allowedTools };
   }
 
   /** Spawn the agent's engine in a PTY, reusing its terminal clients and scrollback. */
@@ -2733,6 +2749,7 @@ export class AgentManager extends EventEmitter {
     if (agent.planning?.handedOffAt) {
       throw Object.assign(new Error('This agent already moved into its workspace'), { status: 409 });
     }
+    this.underOrgRules(agent);
     fs.mkdirSync(paths.planning, { recursive: true });
     const sid = agent.sessionId;
     const engine = engineOf(agent);
@@ -3116,6 +3133,13 @@ export class AgentManager extends EventEmitter {
     if ('model' in fields) {
       allowed.model = String(fields.model ?? '').trim() || null;
       if (engineOf(agent).checkModel) allowed.model = engineOf(agent).checkModel(allowed.model, this.config);
+    }
+    // The hub's policies, on a change of these only: renaming an agent from before them is fine.
+    if (this.orgRules && ['permissionMode', 'model'].some((k) => k in allowed && (allowed[k] ?? null) !== (agent[k] ?? null))) {
+      const next = { ...agent, ...allowed };
+      const engine = engineOf(agent);
+      const fill = this.orgRules.defaults({ engine: engine.id, modes: engine.permissionModes, mode: next.permissionMode, model: next.model });
+      this.orgRules.check({ ...next, permissionMode: fill.mode, model: fill.model }, { args: engine.extraArgs(this.config) });
     }
     // How far it goes without you (autonomy.js); what was done for you so far is kept.
     if ('autonomy' in fields) {
@@ -4472,6 +4496,13 @@ export class AgentManager extends EventEmitter {
     // call that may use just these connector tools (and none of its own). `cwd`: where it runs, which
     // decides the project MCP servers it loads. `web`: Claude Code only, a call that may use just
     // these of its own tools (WebSearch, WebFetch).
+    if (this.orgRules) {
+      try {
+        model = this.orgRules.helper(engine.id, model);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
     if (web && !engine.webArgs) return Promise.reject(new Error(`${engine.label} can't search the web here; Claude Code can`));
     // `repoRead`: Claude Code only, a call that may only read the folder it runs in (`cwd`).
     if (repoRead && !engine.repoReadArgs) return Promise.reject(new Error(`${engine.label} can't read a repository here; Claude Code can`));

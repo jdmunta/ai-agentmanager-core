@@ -631,6 +631,93 @@ test('hub actions: permission per action, exact IDs, shared projects, no skipped
   assert.throws(() => terminalPermission('bash'), /Unknown terminal/);
 });
 
+test('hub policies: repositories, modes, engines and models an agent may use; watching only counts; unreadable ones refuse', async () => {
+  const { OrgRules, cleanRules, repoKey, against, cleanReport } = await import('../src/orgrules.js');
+  for (const u of ['git@github.com:Acme/Web.git', 'https://tok@github.com/acme/web', 'ssh://git@github.com:22/acme/web.git', 'github.com/acme/web/']) assert.equal(repoKey(u), 'github.com/acme/web', u);
+  for (const u of ['/Users/me/web', 'file:///x/web', '~/web', '', 'https://github.com/acme/../evil/x']) assert.equal(repoKey(u), null, u);
+  assert.equal(cleanRules({ watch: true }), null, 'nothing set');
+  assert.deepEqual(cleanRules({ repos: ['https://github.com/Acme/', 'git@gitlab.com:acme/web.git'] }).repos, ['github.com/acme/*', 'gitlab.com/acme/web']);
+  assert.throws(() => cleanRules({ modes: [] }), (e) => e.status === 400);
+  assert.throws(() => cleanRules({ repos: ['not a repo'] }), /should look like/);
+  assert.throws(() => cleanRules({ hosts: ['x'] }), /No policy "hosts"/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orgrules-'));
+  const file = path.join(dir, 'org-rules.json');
+  const o = new OrgRules({ file });
+  const rules = { repos: ['github.com/acme/*'], modes: ['default', 'plan'], engines: ['claude', 'local'], models: { claude: ['claude-opus-*', 'sonnet'] } };
+  assert.equal(o.set({ rules, version: '1', hub: 'https://h', hubName: 'Acme' }), true);
+  assert.equal(o.set({ rules, version: '1', hub: 'https://h', hubName: 'Acme' }), false, 'the same again changes nothing');
+  const ok = { engine: 'claude', permissionMode: 'plan', model: 'sonnet[1m]', repo: 'git@github.com:acme/web.git' };
+  o.check(ok);
+  o.check({ ...ok, engine: 'local-codex', model: 'ollama/qwen3' });
+  const no = (extra, re, opts) => assert.throws(() => o.check({ ...ok, ...extra }, opts), (e) => e.status === 403 && re.test(e.message), String(re));
+  no({ repo: 'https://github.com/acme-evil/web' }, /may not work in github\.com\/acme-evil\/web/);
+  no({ repo: 'https://github.com/a%63me/web' }, /may not work/);
+  no({ permissionMode: 'bypassPermissions' }, /Bypass permissions is not allowed; use Ask, Plan.*hub Acme/);
+  no({ engine: 'codex' }, /engine codex is not allowed/);
+  no({ model: 'haiku' }, /model haiku is not allowed/);
+  no({ model: null }, /Pick a model/);
+  no({}, /would get around/, { args: ['--dangerously-skip-permissions'] });
+  no({}, /model of its own/, { args: ['--model', 'haiku'] });
+
+  // A clone of a folder is followed to where that folder came from; a folder with no address passes unless told otherwise.
+  const side = path.join(dir, 'side');
+  const plain = path.join(dir, 'plain');
+  for (const d of [side, plain]) execFileSync('git', ['init', '-q', d]);
+  execFileSync('git', ['-C', side, 'remote', 'add', 'origin', 'https://github.com/someone/side.git']);
+  no({ repo: side }, /someone\/side/);
+  no({ repo: null, dir: side }, /someone\/side/);
+  o.check({ ...ok, repo: null, dir: plain });
+  o.check({ ...ok, kind: 'general', repo: null });
+  o.set({ rules: { ...rules, onlyRepos: true }, version: '2', hub: 'https://h' });
+  no({ repo: null, dir: plain }, /isn't in a repository/);
+  no({ kind: 'general', repo: null }, /isn't in a repository/);
+
+  // Left empty: something allowed is filled in. The app's own calls move to an allowed model.
+  const fill = (x) => o.defaults({ engine: 'claude', modes: ['default', 'plan', 'auto'], ...x });
+  assert.deepEqual(fill({ fallbackMode: 'auto' }), { mode: 'default', model: 'sonnet' });
+  assert.deepEqual(fill({ mode: 'auto', model: 'haiku' }), { mode: 'auto', model: 'haiku' }, 'what was chosen is refused, not changed');
+  assert.equal(o.helper('claude', 'haiku'), 'sonnet');
+  assert.equal(o.helper('claude', 'claude-opus-5-5'), 'claude-opus-5-5');
+  assert.throws(() => o.helper('codex', null), (e) => e.status === 403);
+  assert.throws(() => o.checkCloud('acme/web'), /without permission prompts/);
+
+  // What a person can't switch to inside a Claude Code session either.
+  assert.deepEqual(o.claudeSettings('claude'), { disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' }, availableModels: ['claude-opus', 'sonnet'] });
+  assert.equal(o.claudeSettings('local-claude').availableModels, undefined);
+  assert.equal(o.claudeSettings('codex'), null);
+  const { default: claude } = await import('../src/engines/claude.js');
+  assert.match(claude.settingsArgs({}, { limits: o.claudeSettings('claude') })[1], /"disableAutoMode":"disable"/);
+  assert.deepEqual(claude.optionArgs({ permissionMode: 'default', pinMode: true }), ['--permission-mode', 'default'], "~/.claude's own default doesn't decide");
+  assert.deepEqual(claude.optionArgs({ permissionMode: 'default' }), []);
+
+  // Counts only for the hub; running agents that don't fit are counted, not stopped.
+  o.set({ rules, version: '3', hub: 'https://h' });
+  assert.throws(() => o.check({ ...ok, repo: 'https://github.com/someone/side' }));
+  const rep = o.report([ok, { ...ok, model: 'haiku' }]);
+  assert.deepEqual([rep.version, rep.outside, rep.refused], ['3', 1, { repos: 1 }]);
+  assert.ok(!JSON.stringify(rep).includes('someone'));
+  assert.deepEqual(cleanReport({ version: 'x'.repeat(99), outside: -4, refused: { repos: '2', junk: 9 }, evil: '<b>' }), { version: 'x'.repeat(40), outside: 0, refused: { repos: 2 }, lastAt: null, unsupported: [] });
+
+  // Kept over a restart; watching refuses nothing; a part this version doesn't know is said, the rest holds.
+  assert.equal(new OrgRules({ file }).rules.repos[0], 'github.com/acme/*');
+  o.set({ rules: { ...rules, watch: true }, version: '4', hub: 'https://h' });
+  o.check({ ...ok, engine: 'codex' });
+  assert.equal(o.report().refused.engines, 1);
+  assert.deepEqual(fill({}), { mode: undefined, model: undefined });
+  o.set({ rules: { modes: ['plan'], hosts: ['x'] }, version: '5', hub: 'https://h' });
+  assert.deepEqual(o.report().unsupported, ['hosts']);
+  no({ permissionMode: 'default' }, /Ask is not allowed/);
+  fs.writeFileSync(file, '{ nope');
+  const broken = new OrgRules({ file });
+  assert.throws(() => broken.check(ok), (e) => e.status === 403 && /can't be read/.test(e.message));
+  assert.equal(broken.report().version, null);
+  broken.set({ rules: null });
+  broken.check({ ...ok, engine: 'codex' });
+  assert.ok(!fs.existsSync(file));
+  assert.deepEqual(against(null, {}), []);
+});
+
 test('hub backlog placement: constraints, capacity, warm start, then spread', async () => {
   const { pickRunner } = await import('../src/hubbacklog.js');
   const { projectRef } = await import('../src/fleet.js');

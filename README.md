@@ -2130,6 +2130,16 @@ agentmgr leave           # the hub forgets this Mac
 
 The conversation passes through the hub in pieces, in memory only for the move, so the hub keeps neither code nor transcripts. If any step fails, the copy made on the other machine is removed, and the agent opens again where it was. It needs a repository with a remote that both machines can reach; Claude Code agents only, for now.
 
+**Policies from the hub.** A hub with a plugin that sets them (`api.machineRules`, see [docs/plugins.md](docs/plugins.md)) can say what agents may use on the machines that joined it: which repositories, permission modes, engines and models. The core hub alone sets none, and nothing changes until an admin sets one.
+
+- **Checked on each machine.** They apply when an agent is created, started, resumed or edited, and to cloud runs started there. A refusal says what is allowed. They are kept in `~/.agentmanager/org-rules.json`, so they hold while the hub can't be reached. If that file can't be read, agents don't start until the hub sends them again.
+- **They only refuse.** They open nothing that this machine's `hub.allow` doesn't.
+- **Left empty** (no permission mode or model chosen), an agent gets an allowed one. The app's own calls, such as summaries and the AI judge, move to an allowed model too.
+- **Running agents are left alone** until their next start. Inside a Claude Code session, switching to Auto, Bypass permissions or another model is limited too, from its next launch.
+- **What the hub learns:** which version of the policies this machine holds, and counts of what was refused. Never which repository or agent.
+- **Where you see them:** the New agents dialog and `agentmgr hub status`.
+- **Limits.** They guide people who use Agent Manager; they don't lock the computer. Someone can still run `claude` in a terminal of their own, edit files here, or leave the hub (`agentmgr leave`), which drops them; the hub then no longer lists the machine. A session of another engine can still change its mode or model from inside. Agents built with the agent builder aren't covered.
+
 **How machines prove who they are.** Joining makes an Ed25519 key pair on the Mac. The private key stays in `~/.agentmanager/hub-link.json` (mode 600), and the hub keeps only the public key. Each connection signs a fresh challenge from the hub. Invite codes work once. **Remove** on the hub (or `agentmgr hub remove <machine>`) disconnects a machine, and it stops retrying until it joins again.
 
 **Signing in with Google.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (a Web application OAuth client whose redirect URI is `<hub address>/api/auth/google/callback`) and `AGENTMGR_HUB_GOOGLE_EMAILS` (comma-separated accounts allowed in). The sign-in page then offers **Sign in with Google**, with the access token folded away below it. It uses the authorization code flow with PKCE, state and nonce, and accepts only verified emails on that list. Without the list, Google sign-in stays off.

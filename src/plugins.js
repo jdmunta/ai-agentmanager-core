@@ -29,6 +29,9 @@ export class Plugins {
     this.authenticators = []; // { name, fn }
     this.signIns = []; // { name, fn, label }
     this.engines = []; // { name, def }
+    this.pages = []; // { name, label, url, show }
+    this.machineRules = null; // { name, fn }
+    this.hub = null; // set by the hub: { machines(), pushRules() }
   }
 
   /** Imports each plugin and lets it register. `base` resolves relative paths. */
@@ -72,6 +75,18 @@ export class Plugins {
        * kit.allowed(req) and kit.failed(req) for the hub's sign-in rate limit.
        */
       signIn: (fn, { label } = {}) => this.signIns.push({ name, fn, label: String(label ?? `Sign in with ${name}`).slice(0, 60) }),
+      /** Hub only. A page of this plugin, linked in the hub's top bar: url under /api/ext/<name>, show({ auth, user }) says for whom. */
+      page: ({ label, url, show = () => true }) => this.pages.push({ name, label: String(label).slice(0, 30), url: `/api/ext/${name}/${String(url).replace(/^\/+/, '')}`, show }),
+      /**
+       * Hub only. Policies for the machines on the hub: fn({ id, name }) -> { rules, version } or null
+       * (none). Each machine keeps and checks them itself (orgrules.js has their shape). Returns
+       * { push(), machines() }: send them again after a change, and what each machine reports.
+       */
+      machineRules: (fn) => {
+        if (this.machineRules) throw new Error(`machine policies are already set by the plugin ${this.machineRules.name}`);
+        this.machineRules = { name, fn };
+        return { push: () => this.hub?.pushRules(), machines: () => this.hub?.machines() ?? [] };
+      },
       /** Daemon only. An agent engine adapter (see src/engines/). */
       engine: (def) => this.engines.push({ name, def }),
     };
@@ -115,6 +130,17 @@ export class Plugins {
       fn(r, { ...kit, signIn: (req, res, who) => kit.signIn(req, res, { ...who, via: name }) });
       router.use(`/auth/ext/${name}`, r);
     }
+  }
+
+  /** The plugin pages this person may open, for the hub's top bar. */
+  pagesFor(who) {
+    return this.pages.filter((p) => {
+      try {
+        return p.show(who);
+      } catch {
+        return false;
+      }
+    }).map(({ label, url }) => ({ label, url }));
   }
 
   /** The login page's buttons for plugin sign-ins. */

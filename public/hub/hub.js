@@ -98,6 +98,12 @@ function ago(iso) {
 
 // ------------------------------------------------------------------ sign in
 
+/** Pages a plugin adds for this person (an admin's policies, say), in the top bar. */
+async function showPages() {
+  const s = await call('GET', '/session').catch(() => ({}));
+  $('#plugin-pages').replaceChildren(...(s.pages ?? []).map((p) => Object.assign(document.createElement('a'), { className: 'button', href: p.url, textContent: p.label })));
+}
+
 async function boot() {
   const login = location.hash.match(/^#login=(.+)$/);
   if (login) {
@@ -152,6 +158,7 @@ $('#logout-btn').addEventListener('click', async () => {
 
 let stream = null;
 function showApp() {
+  showPages();
   $('#login').hidden = true;
   $('#app').hidden = false;
   $('#top-actions').hidden = false;

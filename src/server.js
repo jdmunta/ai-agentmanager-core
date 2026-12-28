@@ -49,6 +49,7 @@ import { health, healthView, trimLog } from './health.js';
 import { Triggers, tokenMatches } from './triggers.js';
 import { installed, listEngines, localEngineId, registerAcpEngines, registerEngine } from './engines/index.js';
 import { LOCAL_ENGINES } from './engines/local.js';
+import { OrgRules } from './orgrules.js';
 import { Plugins, pluginSpecs } from './plugins.js';
 import { HubLink, linkUrls } from './hublink.js';
 import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack, useComputerName, useDevices } from './notify.js';
@@ -203,7 +204,9 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   for (const { def } of plugins.engines) registerEngine(def);
   // ACP agents (Gemini CLI, OpenCode, Goose, … and config's "acp") become engines.
   registerAcpEngines(config);
-  const manager = new AgentManager({ store, config, plugins });
+  // Policies from the hub this machine joined, kept for when the hub can't be reached (orgrules.js).
+  const orgRules = new OrgRules({ file: path.join(paths.home, 'org-rules.json'), log: (m) => console.log(`[agentmgr] ${m}`) });
+  const manager = new AgentManager({ store, config, plugins, orgRules });
   manager.setMaxListeners(40); // each feature below listens for changes
   // A company's model gateway (gateway.js): in this process's environment before anything is started,
   // so agents, the app's own model calls and terminals all go through it. Keys come from the vault.
@@ -1025,7 +1028,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     folders: () => [['Home', os.homedir()], ['Agents and data', paths.home]],
     version: pkgVersion,
   });
-  const hubLink = new HubLink({ manager, config, backlog, version: pkgVersion, urls: () => (remoteServer ? linkUrls(remote.remoteUrls(remotePort)) : []) });
+  const hubLink = new HubLink({ manager, config, backlog, rules: orgRules, version: pkgVersion, urls: () => (remoteServer ? linkUrls(remote.remoteUrls(remotePort)) : []) });
 
   /** Returns an error string if the request may not proceed, else null. Sets req.device for remote sessions. */
   function denied(req) {
@@ -1149,6 +1152,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   // GitHub's state and background jobs that failed, for the chip by the connection light (health.js).
   api.get('/background', wrap(() => healthView()));
   api.get('/agents', wrap(() => manager.list()));
+  api.get('/org-rules', wrap(() => orgRules.view()));
   api.get('/engines', wrap(async () => {
     await localModels.view(); // the "Local model" engine is offered while a server runs here
     return listEngines(config);

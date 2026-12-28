@@ -282,6 +282,11 @@ function printHubLink(st) {
     console.log(dim(`  this machine: ${st.name} (${st.runnerId}) · joined ${new Date(st.joinedAt).toLocaleString()}`));
   }
   console.log(dim(`  the hub may: ${allow}${st.policy?.projects?.includes('*') ? '' : ` · projects: ${st.policy?.projects?.join(', ')}`}  (set "hub" in config.json)`));
+  if (st.rules?.broken) console.log(yellow(`  ${st.rules.broken}`));
+  else if (st.rules) {
+    console.log(`  policies from ${st.rules.hubName ?? 'the hub'}${st.rules.watch ? yellow(' (only watching: nothing is refused)') : ''}`);
+    for (const line of st.rules.lines) console.log(dim(`    ${line}`));
+  }
 }
 
 export async function main(argv) {
