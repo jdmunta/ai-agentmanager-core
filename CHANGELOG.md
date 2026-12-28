@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.154.0 (2026-12-27)
+
+- **Policies from the hub.** A hub with a plugin that sets them can say which repositories, permission modes, engines and models agents may use on the machines that joined it. Each machine checks them itself, also while the hub is offline, and tells the hub counts only. Off until an admin sets one; without one, nothing changes.
+- **For plugins.** `api.machineRules` hands policies to machines, and `api.page` links a page of the plugin in the hub's top bar.
+
 ## 1.153.0 (2026-12-25)
 
 - **Conversation.** An agent's session as messages instead of terminal text, on a phone too: what you asked, what it said, its questions and plans, and its steps folded into one line. Reply, answer prompts, attach and stop from it, and read a closed agent without resuming it. Off until you choose it, on each device.
