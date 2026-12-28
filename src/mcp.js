@@ -248,6 +248,7 @@ export class Mcp {
     }
     if (!s) {
       const engine = ENGINES[DEFAULT_ENGINE];
+      this.manager.orgRules?.helper(engine.id, null);
       s = new McpSession({
         bin: engine.bin(this.manager.config),
         args: engine.extraArgs(this.manager.config),

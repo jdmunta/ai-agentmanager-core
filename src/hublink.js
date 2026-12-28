@@ -61,8 +61,9 @@ export function hubPolicy(config, env = process.env) {
 
 export class HubLink {
   /** urls(): this machine's UI addresses for "Open on <machine>" links (remote access). */
-  constructor({ manager, config, version, urls = () => [], backlog = null }) {
+  constructor({ manager, config, version, urls = () => [], backlog = null, rules = null }) {
     this.manager = manager;
+    this.rules = rules; // the hub's policies, kept and checked here (orgrules.js)
     this.backlog = backlog;
     this.config = config;
     this.version = version;
@@ -92,7 +93,8 @@ export class HubLink {
 
   status() {
     const l = this.link;
-    if (!l) return { joined: false, policy: this.policy() };
+    const rules = this.rules?.view() ?? null;
+    if (!l) return { joined: false, policy: this.policy(), rules };
     return {
       joined: true,
       url: l.url,
@@ -103,6 +105,7 @@ export class HubLink {
       connected: this.connected,
       lastError: this.lastError,
       policy: this.policy(),
+      rules,
     };
   }
 
@@ -130,6 +133,7 @@ export class HubLink {
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.runnerId) throw err(res.status === 401 ? 401 : 502, body.error || `The hub refused to join (HTTP ${res.status})`);
     this.disconnect();
+    if (this.link && this.link.url !== url) this.rules?.clear(); // another hub's
     writeLink({
       url,
       runnerId: body.runnerId,
@@ -154,6 +158,7 @@ export class HubLink {
     }
     this.disconnect();
     fs.rmSync(LINK(), { force: true });
+    this.rules?.clear();
     audit(`left hub ${l.url}`);
     this.lastError = null;
     return this.status();
@@ -196,6 +201,13 @@ export class HubLink {
         this.timers.ping = setInterval(() => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ t: 'ping' })), PING_EVERY_MS);
       } else if (!this.connected || msg.t === 'pong') {
         // nothing to do
+      } else if (msg.t === 'rules') {
+        try {
+          if (this.rules?.set({ rules: msg.rules, version: msg.version, hub: l.url, hubName: l.hubName })) audit(msg.rules ? `policies ${msg.version ?? ''} from hub ${l.url}` : `no policies from hub ${l.url} any more`);
+        } catch (e) {
+          audit(`policies from hub ${l.url} not taken: ${e.message}`);
+        }
+        this.send(true);
       } else if (msg.t === 'rpc') {
         this.onRpc(ws, msg);
       } else if (typeof msg.t === 'string' && msg.t.startsWith('term-')) {
@@ -421,7 +433,8 @@ export class HubLink {
 
   send(force = false) {
     if (!this.connected) return;
-    const raw = JSON.stringify({ t: 'state', ...this.state() });
+    const running = this.rules?.rules ? this.manager.store.list().filter((a) => this.manager.runtimes.get(a.id)?.pty) : [];
+    const raw = JSON.stringify({ t: 'state', ...this.state(), ...(this.rules ? { rules: this.rules.report(running) } : {}) });
     if (!force && raw === this.lastSent) return;
     this.lastSent = raw;
     this.ws.send(raw);

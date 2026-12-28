@@ -101,6 +101,8 @@ export default function register(api) {
 | `api.policy` with `hub.request` | Before every signed-in API request: `{ method, path, auth, user }`. `auth` is `bearer` (admin token), `session` (a browser signed in with the token, Google or a plugin's `signIn`) or `plugin` (`authenticate`). For a session signed in with Google or a plugin's `signIn`, `user` is `{ user, email, name, roles, via }`; with the access token, it's null. |
 | `api.policy` with `hub.terminal` | Before a browser terminal to a machine opens: `{ runner, user }`, with `user` as for `hub.request`. |
 | `api.on` | `hub.request` for every signed-in write. |
+| `api.machineRules((machine) => ({ rules, version }) \| null)` | Policies for the machines on this hub, called with `{ id, name }` when one connects. Each machine keeps and checks them itself. `rules`: `{ watch, repos, onlyRepos, modes, engines, models }`, every part optional (`src/orgrules.js` has the shape; `cleanRules` checks one). Returns `{ push(), machines() }`: `push()` sends them again after a change, `machines()` lists each machine with what it reports in `rules` (`version`, `outside`, `refused`, `unsupported`; null from a version that doesn't know policies). One plugin can set them. |
+| `api.page({ label, url, show })` | A page of the plugin linked in the hub's top bar, at `/api/ext/<name>/<url>`. `show({ auth, user })` says who sees the link; the route itself still needs its own check (a `hub.request` policy). |
 | `api.routes` | Served under `/api/ext/<name>` after sign-in and policies. |
 
 ## What plugins can't do

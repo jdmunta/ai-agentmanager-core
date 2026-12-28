@@ -274,6 +274,7 @@ export class Cloud {
     if (text.length > 20_000) throw err(400, 'That request is too long for a workflow input');
     const st = await this.status(ref, entry);
     if (!st.workflow) throw err(409, st.setupPr ? `Merge the setup pull request first: ${st.setupPr}` : 'Set up cloud runs for this project first');
+    this.manager.orgRules?.checkCloud(st.slug); // the hub's policies (orgrules.js)
     const id = crypto.randomBytes(5).toString('hex');
     // No pull request: asked of a workflow that has the input (3 on); an older one's is closed when collected.
     const noPr = !pr && st.version >= 3;

@@ -5358,7 +5358,26 @@ const staleSkillIntent = (d) =>
   `The skill "${d.name}" (.claude/skills/${d.id.split('/').pop()}/SKILL.md) is out of date with the code: ${d.drift.map((x) => `${x.ref} (${x.why})`).join('; ')}. ` +
   'Read it, find what works in the project now by running it, and propose its corrected version under "## Skill proposal" in your brief, with a "Changed:" line. Do not edit the skill yourself.';
 
+/**
+ * Policies from the hub this machine joined (src/orgrules.js), said in the dialog; what they don't
+ * allow can't be picked. The daemon checks them whatever the page sends.
+ */
+async function showOrgRules(form, line) {
+  const v = await api('GET', '/org-rules').catch(() => null);
+  line.hidden = !v;
+  line.textContent = !v ? '' : v.broken ?? `${v.watch ? 'Watched by' : 'Set by'} ${v.hubName ? `the hub ${v.hubName}` : 'your hub'}. ${v.lines.join('. ')}.`;
+  const r = v && !v.broken && !v.watch ? v.rules : null;
+  const mark = (sel, ok) => {
+    for (const o of sel?.options ?? []) o.disabled = Boolean(r) && !ok(o.value);
+    if (sel?.selectedOptions[0]?.disabled) sel.value = [...sel.options].find((o) => !o.disabled)?.value ?? '';
+  };
+  // Empty is "Default": the daemon fills in an allowed one.
+  mark(form.permissionMode, (m) => !m || !r.modes || r.modes.includes(m));
+  mark(form.engine, (e) => !r.engines || r.engines.includes(e || 'claude') || (e.startsWith('local-') && r.engines.includes('local')));
+}
+
 function openNewDialog(mode = 'now') {
+  showOrgRules($('#new-form'), $('#new-org-rules'));
   renderProjectOptions();
   newDrop.reset();
   $('#new-error').hidden = true;

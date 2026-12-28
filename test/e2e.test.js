@@ -6722,6 +6722,68 @@ test('hub control: each machine decides; actions, new agents and terminals throu
   }
 });
 
+test('hub policies: a plugin sets them, the machine enforces them on new, resumed and edited agents, and drops them on leaving', async () => {
+  const { startHub } = await import('../src/hub.js');
+  const { Plugins } = await import('../src/plugins.js');
+  const plugins = new Plugins({ log: () => {} });
+  const api = plugins.api('gov', {});
+  let policies = null;
+  const machines = api.machineRules(() => policies);
+  assert.throws(() => api.machineRules(() => null), /already set/);
+  api.page({ label: 'Policies', url: 'p', show: ({ auth }) => auth === 'bearer' });
+  const hub = await startHub({ port: 0, home: path.join(home, 'hub-policies'), name: 'Acme', log: () => {}, plugins });
+  const bearer = { authorization: `Bearer ${hub.token}` };
+  const set = async (rules, version) => {
+    policies = rules && { rules, version };
+    machines.push();
+    await waitFor(() => (machines.machines()[0]?.rules?.version ?? null) === (rules ? version : null), 8000, `policies ${version} held`);
+  };
+  try {
+    const origin = makeOrigin('polproj');
+    const [a] = (await call('POST', '/agents', { intent: 'Before the policies', repo: `file://${origin}` })).body;
+    await runningAgent(a.id);
+    const inv = await (await fetch(`${hub.url}/api/invites`, { method: 'POST', headers: bearer })).json();
+    assert.equal((await call('POST', '/hub/join', { url: hub.url, code: inv.code, name: 'mini' })).status, 200);
+    await waitFor(() => machines.machines()[0]?.online && machines.machines()[0].rules, 8000, 'joined');
+    assert.equal((await call('GET', '/org-rules')).body, null);
+    assert.deepEqual((await (await fetch(`${hub.url}/api/session`, { headers: bearer })).json()).pages, [{ label: 'Policies', url: '/api/ext/gov/p' }]);
+    assert.deepEqual((await (await fetch(`${hub.url}/api/session`)).json()).pages, [], 'nothing before signing in');
+
+    await set({ modes: ['plan'], models: { claude: ['sonnet'] } }, '1');
+    assert.match((await call('GET', '/org-rules')).body.lines.join(), /Permission modes: Plan/);
+    await waitFor(() => machines.machines()[0].rules.outside >= 1, 8000, 'the running agent is counted');
+    assert.equal((await call('GET', `/agents/${a.id}`)).body.status, 'running', 'and left alone');
+
+    const refused = await call('POST', '/agents', { intent: 'x', repo: `file://${origin}`, permissionMode: 'bypassPermissions' });
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /Bypass permissions is not allowed; use Plan.*the hub Acme/);
+    const [b] = (await call('POST', '/agents', { intent: 'Nothing chosen', repo: `file://${origin}` })).body;
+    assert.deepEqual([b.permissionMode, b.model], ['plan', 'sonnet'], 'what was left empty is something allowed');
+    await runningAgent(b.id);
+    assert.equal((await call('PATCH', `/agents/${b.id}`, { model: 'opus' })).status, 403);
+
+    // The agent from before: refused when it next starts, until it is edited.
+    await call('POST', `/agents/${a.id}/stop`);
+    await waitFor(async () => (await call('GET', `/agents/${a.id}`)).body.status === 'stopped', 8000, 'stopped');
+    const again = await call('POST', `/agents/${a.id}/start`);
+    assert.equal(again.status, 403);
+    assert.match(again.body.error, /Ask is not allowed/);
+    const { permissionMode, model } = (await call('GET', `/agents/${a.id}`)).body;
+    assert.equal((await call('PATCH', `/agents/${a.id}`, { name: 'renamed', permissionMode, model })).status, 200, 'the Edit dialog sends them unchanged');
+    assert.equal((await call('PATCH', `/agents/${a.id}`, { permissionMode: 'plan' })).status, 200);
+    assert.equal((await call('POST', `/agents/${a.id}/start`)).status, 200);
+
+    await set(null, null);
+    assert.equal((await call('GET', '/org-rules')).body, null);
+    await set({ engines: ['codex'] }, '2');
+    assert.equal((await call('POST', '/agents', { intent: 'x', repo: `file://${origin}` })).status, 403);
+  } finally {
+    await call('POST', '/hub/leave');
+    await hub.close();
+  }
+  assert.equal((await call('GET', '/org-rules')).body, null, 'gone with the hub');
+});
+
 test('hub sign-in links: only with "signin", one use, a minute, then the machine page is signed in', async () => {
   const { startHub } = await import('../src/hub.js');
   const remote = await import('../src/remote.js');
