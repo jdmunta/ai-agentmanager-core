@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.156.0 (2026-12-29)
+
+**Signed work records: proof others can check.** Off until you turn it on, in an agent's Traceability (step 6) or with `agentmgr signed on`.
+
+- **What a record says.** For each new commit of an agent's own pull request, and its merge: who asked and for what, which agent did it and what it was allowed to do, the checks, the decisions and who merged. Each check says whether the agent or the app vouches for it.
+- **Anyone can verify it.** `agentmgr signed verify` needs only your public key. It fails when the record was altered, the key isn't trusted or the pull request has newer code.
+- **Nothing is sent without your click.** Records stay on your computer. Posting one to a pull request shows you the exact comment first.
+- **Its limits.** A signature proves which computer wrote the record, not that an agent's own claims are true, and a program running as you could reach the key.
+
+**Fixed**
+
+- Learning never saw standards checks that failed.
+- Posting a scorecard or Eval again could overwrite a signed record's comment.
+
 ## 1.155.0 (2026-12-28)
 
 **Learning: what one agent's work teaches the others.** Off until you turn it on, under Quality → Learning or with `agentmgr learning on`.
