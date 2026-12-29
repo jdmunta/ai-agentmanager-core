@@ -1307,6 +1307,142 @@ export async function main(argv) {
       if (o.full ? t.gaps.length : t.counts.gaps) process.exitCode = 1;
     });
 
+  // Signed work records (signedrecord.js): made by the daemon for each pull request; verified here without it.
+  const signedCmd = program.command('signed').description('Signed work records: for each pull request, who asked, which agent did it, what it was allowed, checked and decided, signed by this computer so others can verify it (off until turned on)');
+  signedCmd
+    .command('show', { isDefault: true })
+    .description("An agent's latest record in words; without an agent, the settings, this computer's key and the last records")
+    .argument('[agent]')
+    .option('--json', 'print it as JSON; with an agent, the signed record itself, to save as a file and hand over')
+    .action(async (ref, o) => {
+      await daemon();
+      if (ref) {
+        const a = await resolveAgent(ref);
+        const v = await api('GET', `/agents/${a.id}/signed`);
+        if (!v.latest) throw new Error(v.enabled ? 'No record yet: one is made when its pull request is open' : 'No record: signed work records are off (agentmgr signed on)');
+        if (o.json) return console.log(JSON.stringify(await api('GET', `/signed/${v.latest.number}`)));
+        if (!v.latest.good) throw new Error(`Record ${v.latest.number} was changed after it was signed`);
+        const { openEnvelope, recordMarkdown } = await import('./signedrecord.js');
+        const words = recordMarkdown(openEnvelope(await api('GET', `/signed/${v.latest.number}`)).statement, { terminal: true });
+        console.log(`${bold(`Record ${v.latest.number}`)} ${dim(v.latest.url)}${v.latest.behind ? yellow('  the pull request has newer code') : ''}\n\n${words}`);
+        return;
+      }
+      const v = await api('GET', '/signed');
+      if (o.json) return console.log(JSON.stringify(v, null, 2));
+      console.log(`Signed work records are ${v.enabled ? green('on') : `off ${dim('(agentmgr signed on)')}`}`);
+      if (v.key) console.log(`This computer's key: ${v.key}`);
+      for (const t of v.trusted) console.log(`${dim('trusted')} ${t.name}  ${dim(t.key)}`);
+      for (const r of v.records) console.log(`  ${dim(String(r.number).padStart(4))}  ${r.at.slice(0, 16).replace('T', ' ')}  ${r.agentName}  ${r.event === 'merged' ? 'merged' : 'pull request'}  ${dim(`${r.commit.slice(0, 10)}  ${r.url}`)}`);
+    });
+  for (const [name, on] of [['on', true], ['off', false]]) {
+    signedCmd
+      .command(name)
+      .description(on ? 'Make a signed record for each new commit of an agent\'s pull request, and one when it merges. Makes this computer a key the first time; nothing is sent anywhere' : 'Make no more; the ones there stay')
+      .action(async () => {
+        await daemon();
+        const v = await api('PUT', '/signed', { enabled: on });
+        console.log(on ? `${green('✓')} On. This computer's key, to give to those who verify: ${v.key}` : `${green('✓')} Off`);
+      });
+  }
+  signedCmd
+    .command('make')
+    .description('Make a record of an agent\'s pull request now (none is made when nothing changed since the last)')
+    .argument('<agent>')
+    .action(async (ref) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const before = (await api('GET', `/agents/${a.id}/signed`)).latest?.number;
+      const { latest } = await api('POST', `/agents/${a.id}/signed`);
+      console.log(latest.number === before ? `Nothing changed since record ${before}` : `${green('✓')} Record ${latest.number} ${dim(`(agentmgr signed show ${a.name})`)}`);
+    });
+  signedCmd
+    .command('post')
+    .description("Put an agent's latest record on its pull request, as a comment everyone who sees the pull request can read; again replaces that comment. Without --yes it only prints the comment")
+    .argument('<agent>')
+    .option('--yes', 'post it')
+    .action(async (ref, o) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { latest } = await api('GET', `/agents/${a.id}/signed`);
+      if (!latest?.comment) throw new Error('No good record to post (agentmgr signed make)');
+      if (!o.yes) return console.log(`${latest.comment}\n${dim(`Not posted. To put this on ${latest.url}: agentmgr signed post ${a.name} --yes`)}`);
+      const r = await api('POST', `/agents/${a.id}/signed/post`, { number: latest.number });
+      console.log(`${green('✓')} ${r.edited ? 'Replaced' : 'Posted'}: ${r.url}`);
+    });
+  signedCmd
+    .command('verify')
+    .description("Check a record: a file, - for stdin, or a pull request's address (read with gh). Good when it is signed by this computer or a key you trust, unchanged, and about the pull request's latest commit. Works without the daemon, on any computer. Exit 1 when it is not good")
+    .argument('<file or url>')
+    .option('--key <key>', 'the signer\'s key (ed25519:…), when it is not one trusted here')
+    .option('--commit <sha>', 'the full commit it has to be about')
+    .option('--json', 'print JSON')
+    .action(async (what, o) => {
+      const s = await import('./signedrecord.js');
+      const dir = path.join(paths.home, 'signed');
+      if (o.commit && !/^[0-9a-f]{40,64}$/.test(o.commit)) throw new Error('--commit takes the full commit id (git rev-parse HEAD)');
+      // A key given is the only one that counts: the asker says whose record it has to be.
+      const trusted = o.key ? [{ name: 'the key given', key: s.readKey(o.key).text }] : [...s.ownKeys(dir).map((k) => ({ name: 'this computer', key: k.key })), ...s.signedSettings(loadConfig()).trusted];
+      let text;
+      let commit = o.commit ?? null;
+      let pr = null;
+      if (/^https?:\/\//.test(what)) {
+        pr = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+/.exec(what)?.[0];
+        if (!pr) throw new Error('That is not the address of a pull request');
+        const [git, { ghBin }] = [await import('./git.js'), await import('./tracker.js')];
+        const j = JSON.parse(await git.run(ghBin(), ['pr', 'view', pr, '--json', 'comments,headRefOid']));
+        commit ??= j.headRefOid;
+        text = (j.comments ?? []).map((x) => x.body);
+      } else text = [fs.readFileSync(what === '-' ? 0 : what, 'utf8')];
+      const all = text.flatMap((t) => s.envelopesIn(t)).map((env) => s.verify(env, { trusted, commit, pr }));
+      // Anyone can comment: one good record is enough, and a stranger's says nothing about it.
+      const v = all.findLast((x) => x.ok) ?? all.findLast((x) => x.by) ?? all.at(-1);
+      if (!v) throw new Error(pr ? 'No signed work record on that pull request' : 'No signed work record in it');
+      if (o.json) console.log(JSON.stringify(v, null, 2));
+      else {
+        console.log(v.ok ? `${green('✓ Good')}: signed by ${v.by}, unchanged${commit ? ", and about this commit" : ''}` : `${red('✗ Not good')}\n${v.problems.map((p) => `  ${p}`).join('\n')}`);
+        if (v.ok && !commit) console.log(dim(`  It is about commit ${v.statement.subject[0].digest.gitCommit}; --commit checks that against yours`));
+        if (v.statement) console.log(`\n${s.recordMarkdown(v.statement, { terminal: true })}`);
+      }
+      if (!v.ok) process.exitCode = 1;
+    });
+  signedCmd
+    .command('check')
+    .description("Check this computer's whole log: every record signed, in order, none changed or missing. Exit 1 when something is wrong")
+    .action(async () => {
+      await daemon();
+      const r = await api('GET', '/signed/check');
+      console.log(r.ok ? `${green('✓')} ${r.count} record${r.count === 1 ? '' : 's'}, all signed and in order` : `${red('✗')} Record ${r.at}: ${r.why}`);
+      if (!r.ok) process.exitCode = 1;
+    });
+  signedCmd
+    .command('key')
+    .description("This computer's public key, to give to those who verify its records")
+    .action(async () => {
+      const { ownKeys } = await import('./signedrecord.js');
+      const k = ownKeys(path.join(paths.home, 'signed')).at(-1);
+      if (!k) throw new Error('No key yet: it is made when you turn records on (agentmgr signed on)');
+      console.log(k.key);
+    });
+  signedCmd
+    .command('new-key')
+    .description('Sign with a new key from now on (the old one was lost or seen by others); give the new one to those who verify')
+    .action(async () => {
+      await daemon();
+      console.log(`${green('✓')} New key: ${(await api('POST', '/signed/key', {})).key}`);
+    });
+  signedCmd
+    .command('trust')
+    .description("Take a key as somebody's, so their records verify here")
+    .argument('<name>')
+    .argument('[key]', 'ed25519:…, as their "agentmgr signed key" prints it')
+    .option('--remove', 'no longer trust the key with this name')
+    .action(async (name, key, o) => {
+      await daemon();
+      if (o.remove) await api('DELETE', `/signed/trust/${encodeURIComponent(name)}`);
+      else await api('POST', '/signed/trust', { name, key });
+      console.log(`${green('✓')} ${o.remove ? `No longer trusted: ${name}` : `Records signed with ${name}'s key verify here`}`);
+    });
+
   program
     .command('outcome')
     .description('Outcome proof: the one number an agent\'s work is for, read by a command before it merges and again some days after, against a target you agree on. Achieved, not achieved or unclear; no model decides it. Exit 1 when not achieved.')

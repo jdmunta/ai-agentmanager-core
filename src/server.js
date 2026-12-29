@@ -49,7 +49,7 @@ import { health, healthView, trimLog } from './health.js';
 import { Triggers, tokenMatches } from './triggers.js';
 import { installed, listEngines, localEngineId, registerAcpEngines, registerEngine } from './engines/index.js';
 import { LOCAL_ENGINES } from './engines/local.js';
-import { OrgRules } from './orgrules.js';
+import { OrgRules, repoKey } from './orgrules.js';
 import { Plugins, pluginSpecs } from './plugins.js';
 import { HubLink, linkUrls } from './hublink.js';
 import { Notifier, isWorkflowUrl, loadNotify, newTopic, publicNotify, saveNotify, sendAlert, sendSlack, announceSlack, useComputerName, useDevices } from './notify.js';
@@ -82,7 +82,7 @@ import { Echo } from './echo.js';
 import { calibration, calibrationLines, calibrationMarkdown, cleanGuess } from './calibration.js';
 import { NightWatch, nightMarkdown, nightSettings } from './nightwatch.js';
 import { Outcomes } from './outcome.js';
-import { chainMarkdown, chainOf } from './traceability.js';
+import { TEST_FILE, chainMarkdown, chainOf } from './traceability.js';
 import { glance, glanceLine, glanceMarkdown } from '../public/glance.js';
 import { traceMarkdown, traceOf } from './trace.js';
 import { conversation } from './conversation.js';
@@ -90,6 +90,7 @@ import { timelineMarkdown, timelineOf } from './timeline.js';
 import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
 import { Standards } from './standards.js';
 import { Learning } from './learning.js';
+import { SignedRecords } from './signedrecord.js';
 import { Practice } from './practice.js';
 import { checkRunner, sandboxStatus, patchSandbox } from './sandbox.js';
 import { Proof, proofMarkdown } from './proof.js';
@@ -727,6 +728,65 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     designDoc: (id) => readSpecDoc(id, 'designdoc'),
     onChange: () => pushPlan(),
   });
+  // Signed work records (signedrecord.js): who asked, what did the work, what it was allowed, checked and
+  // decided, signed by this computer for each pull request. Off until turned on.
+  const signed = new SignedRecords({
+    dir: path.join(paths.home, 'signed'),
+    config,
+    keep: manager.vault.store,
+    agentOf: (ref) => manager.mustGet(ref),
+    prsOf: (a) => (NO_REPO.has(a.kind) ? [] : Object.values(a.prs ?? {}).filter((p) => p.source !== 'mentioned')),
+    patch: (id, fields) => manager.patch(id, fields),
+    gh: (args) => git.run(ghBin(), args, { timeout: 60_000 }),
+    check: (a, url) => manager.plugins.check('agent.pr', { agent: manager.auditView(a), url, title: 'signed record comment', draft: false }),
+    save: (v) => saveConfig({ signedRecords: v }),
+    onChange: (a) => a && manager.changed(manager.store.get(a.id) ?? a),
+    log: (m) => console.log(`[agentmgr] ${m}`),
+    // Where its folder is now, or has been (the reflog is the folder's own, not the shared clone's).
+    holds: async (a, sha) => {
+      if (!a.workdir || !fs.existsSync(a.workdir)) return false;
+      const at = { cwd: a.workdir, timeout: 30_000 };
+      if (await git.run('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], at).then(() => true, () => false)) return true;
+      return (await git.run('git', ['log', '-g', '--format=%H', 'HEAD'], at).catch(() => '')).split('\n').includes(sha);
+    },
+    facts: async (a, pr) => {
+      const there = Boolean(a.workdir && fs.existsSync(a.workdir));
+      const ask = (...args) => git.run('git', args, { cwd: a.workdir, timeout: 30_000 }).catch(() => null);
+      const base = a.baseRef?.split(' @ ')[1];
+      const [head, dirty, data, fork] = there
+        ? await Promise.all([ask('rev-parse', 'HEAD'), ask('status', '--porcelain'), review.get(a.id).catch(() => null), base ? ask('merge-base', base, pr.head) : null])
+        : [];
+      const files = fork ? (await ask('-c', 'core.quotepath=off', 'diff', '--name-only', `${fork}..${pr.head}`))?.split('\n').filter(Boolean) : null;
+      // What was checked was this commit only when the folder is at it, clean, and unchanged since the check.
+      const here = there && head === pr.head && dirty === '' && Boolean(data?.diffHash);
+      const sc = a.docs?.scorecard;
+      const p = manager.proof.forScore(a);
+      const rules = orgRules.view();
+      return {
+        agent: a,
+        pr,
+        commit: pr.head,
+        repo: repoKey(pr.url.replace(/\/pull\/\d+.*$/, '')),
+        at: new Date().toISOString(),
+        version: pkgVersion,
+        person: await me,
+        issue: manager.issueOf(a),
+        rows: traceOf(a, p.entries, p.rerun).rows,
+        proof: p.entries.map((e) => ({ ...e, rerun: p.rerun && !p.rerun.stale ? (p.rerun.results ?? []).find((r) => r.command && r.command === e.command && r.title === e.title)?.status : null })),
+        bar: a.standards?.bar ? { ...a.standards.bar, onThisCode: here && a.standards.diffHash === data.diffHash } : null,
+        scorecard: sc?.data ? { overall: sc.data.overall ?? null, recommendation: sc.data.recommendation ?? null, onThisCode: here && sc.diffHash === data.diffHash } : null,
+        networkLimited: Boolean(manager.projectEntry(a)?.network),
+        policies: rules && !rules.broken ? { version: rules.version, watch: Boolean(rules.watch) } : null,
+        decisions: (decisions.sync(), Object.values(decisions.state.items))
+          .filter((d) => d.agentId === a.id && !d.superseded && d.kind !== 'design')
+          .sort((x, y) => String(x.at).localeCompare(String(y.at)))
+          .map((d) => ({ at: d.at, title: d.title, decision: d.decision, by: d.by === 'auto' || (d.kind === 'answer' && a.answers?.[d.id.split(':').slice(2).join(':')]?.by === 'autonomy') ? 'a model, for the person' : 'the person' })),
+        changes: files ? { files: files.length, tests: files.filter((f) => TEST_FILE.test(f)).length } : null,
+      };
+    },
+  });
+  manager.signed = signed;
+  manager.on('prs', (a) => a && signed.seen(a));
   // Decide: a recommendation on what waits for you, standing decisions, impact, trade-offs (advisor.js).
   let pushAdvisor = () => {};
   const advisor = new Advisor({
@@ -1397,6 +1457,21 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
       return req.query.format === 'md' ? { markdown: chainMarkdown(c) } : c;
     }),
   );
+  // Signed work records (signedrecord.js): read by anyone; made, trusted and put on a pull request by the person.
+  const yourRecords = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'Signed work records are made and shared by the person, not by an agent');
+    return req.body ?? {};
+  };
+  api.get('/signed', wrap((req) => ({ ...signed.view(), records: signed.list().slice(0, Math.min(Number(req.query.last) || 20, 500)) })));
+  api.put('/signed', wrap((req) => signed.set(yourRecords(req))));
+  api.get('/signed/check', wrap(() => signed.checkLog()));
+  api.post('/signed/key', wrap((req) => (yourRecords(req), signed.newKey())));
+  api.post('/signed/trust', wrap((req) => signed.trust(yourRecords(req))));
+  api.delete('/signed/trust/:name', wrap((req) => (yourRecords(req), signed.untrust(req.params.name))));
+  api.get('/signed/:number', wrap((req) => signed.get(req.params.number)));
+  api.get('/agents/:id/signed', wrap((req) => signed.of(req.params.id)));
+  api.post('/agents/:id/signed', wrap(async (req) => (yourRecords(req), await signed.make(manager.mustGet(req.params.id).id), signed.of(req.params.id))));
+  api.post('/agents/:id/signed/post', wrap((req) => signed.post(req.params.id, yourRecords(req).number)));
   // Proof (proof.js): what the agent recorded of its checks. Running the commands again is the
   // person's call: they were written by the agent, and here they run without its permission prompts.
   api.get('/agents/:id/proof', wrap((req) => {

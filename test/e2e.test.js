@@ -1723,6 +1723,85 @@ test('memo first: nothing is built until you agree; then the prototype by its ti
   for (const x of [plain, a, b]) await call('DELETE', `/agents/${x.id}`);
 });
 
+test('signed records: off makes nothing; on, a pull request gets one, only you share it, another computer verifies it, and the merge closes it', async () => {
+  const origin = makeOrigin('signed');
+  const [a] = (await call('POST', '/agents', { intent: 'Add the signed feature', repo: `file://${origin}`, start: false })).body;
+  const ready = await waitFor(async () => ((await agentNow(a.id)).status === 'stopped' ? agentNow(a.id) : null), 20000, 'ready');
+  const g = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: ready.workdir }).toString().trim();
+  fs.writeFileSync(path.join(ready.workdir, 'signed.test.js'), '1;\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'Add it');
+  const url = 'https://github.com/acme/demo/pull/41';
+  const pr = { number: 41, url, title: 'Add it', state: 'OPEN', headRefName: g('branch', '--show-current'), headRefOid: g('rev-parse', 'HEAD'), baseRefName: 'main', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' };
+  const ghState = path.join(home, 'fake-gh-signed.json');
+  const ghLog = path.join(home, 'fake-gh-signed.log');
+  const set = (x) => fs.writeFileSync(ghState, JSON.stringify({ prs: [Object.assign(pr, x)] }));
+  const saved = { AGENTMGR_GH_BIN: process.env.AGENTMGR_GH_BIN, AGENTMGR_NO_GH: process.env.AGENTMGR_NO_GH, FAKE_GH_STATE: process.env.FAKE_GH_STATE, FAKE_GH_LOG: process.env.FAKE_GH_LOG };
+  Object.assign(process.env, { AGENTMGR_GH_BIN: path.join(here, 'fake-gh.js'), FAKE_GH_STATE: ghState, FAKE_GH_LOG: ghLog });
+  delete process.env.AGENTMGR_NO_GH;
+  const of = async () => (await call('GET', `/agents/${a.id}/signed`)).body;
+  const look = () => call('POST', `/agents/${a.id}/refresh`);
+  const agentSays = { 'x-agentmgr': '1', 'x-agentmgr-agent': a.id };
+  // Another computer: a home of its own, only the key.
+  const other = path.join(home, 'signed-other');
+  const verify = (...args) => {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, [path.join(here, '..', 'bin', 'agentmgr.js'), 'signed', 'verify', ...args], { env: { ...process.env, AGENTMGR_HOME: other }, stdio: ['ignore', 'pipe', 'pipe'] }).toString() };
+    } catch (e) {
+      return { code: e.status, out: `${e.stdout}${e.stderr}` };
+    }
+  };
+  try {
+    set({});
+    await look();
+    await waitFor(async () => (await agentNow(a.id)).prs.some((p) => p.url === url), 8000, 'the pull request');
+    assert.deepEqual([(await of()).enabled, (await of()).latest, fs.existsSync(path.join(home, 'signed'))], [false, null, false], 'off: no record, no key');
+    for (const [m, r] of [['PUT', '/signed'], ['POST', '/signed/key'], ['POST', '/signed/trust'], ['POST', `/agents/${a.id}/signed`], ['POST', `/agents/${a.id}/signed/post`]]) assert.equal((await call(m, r, { enabled: true }, agentSays)).status, 403, r);
+    const { key } = (await call('PUT', '/signed', { enabled: true })).body;
+    await look();
+    const first = await waitFor(async () => (await of()).latest, 8000, 'a record');
+    assert.deepEqual([first.number, first.commit, first.behind], [1, pr.headRefOid, false]);
+    assert.match(first.markdown, /Asked:\*\* Add the signed feature[\s\S]*Changed:\*\* 1 file, 1 of them tests/);
+    await look();
+    assert.equal((await of()).records.length, 1);
+    assert.ok(!readLog(ghLog).some((c) => c[1] === 'comment'), 'nothing is sent by itself');
+
+    const file = path.join(home, 'signed.json');
+    fs.writeFileSync(file, JSON.stringify((await call('GET', '/signed/1')).body));
+    assert.equal(verify(file, '--key', key, '--commit', pr.headRefOid).code, 0);
+    const stranger = verify(file);
+    assert.deepEqual([stranger.code, /not one you trust/.test(stranger.out)], [1, true]);
+
+    const posted = await call('POST', `/agents/${a.id}/signed/post`, { number: 1 });
+    assert.equal(posted.status, 200, JSON.stringify(posted.body));
+    const c = readLog(ghLog).find((x) => x[1] === 'comment');
+    set({ comments: [{ body: c[c.indexOf('--body') + 1] }, { body: 'Nice' }] });
+    assert.equal(verify(url, '--key', key).code, 0);
+    // New code: a new record, and the one on the pull request no longer fits.
+    fs.writeFileSync(path.join(ready.workdir, 'more.js'), '1;\n');
+    g('add', '.');
+    g('commit', '-q', '-m', 'More');
+    set({ headRefOid: g('rev-parse', 'HEAD') });
+    assert.match(verify(url, '--key', key).out, /the code changed after it was made/);
+    await look();
+    await waitFor(async () => (await of()).records.length === 2, 8000, 'the second');
+    // Merged here, by you.
+    const merged = await call('POST', `/agents/${a.id}/land/merge`, { url });
+    assert.equal(merged.status, 200, JSON.stringify(merged.body));
+    const last = await waitFor(async () => ((await of()).latest.event === 'merged' ? (await of()).latest : null), 8000, 'the merge');
+    assert.match(last.markdown, /Merged:\*\* .*by the person, in Agent Manager/);
+    assert.match(last.markdown, /2 files, 1 of them tests/);
+    assert.deepEqual((await call('GET', '/signed/check')).body, { ok: true, count: 3, at: null, why: null });
+  } finally {
+    await call('PUT', '/signed', { enabled: false });
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+  await call('DELETE', `/agents/${a.id}`);
+});
+
 test('learning: a finished agent teaches, the lesson is practiced blind against the original tests, here and on another computer, and taught on your yes', async () => {
   const { told, restore } = recordTold();
   const origin = makeOrigin('practice');

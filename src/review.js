@@ -34,6 +34,9 @@ const ghSaid = (e, args) => {
   return e.message.startsWith(head) ? e.message.slice(head.length) : e.message.replace(/^\S+ [\s\S]*? failed: /, '');
 };
 
+/** A signed work record went on the pull request after `at`: "edit my last comment" would overwrite it. */
+const signedSince = (agent, at) => Boolean(agent.signedPost) && !(Date.parse(agent.signedPost.at) < Date.parse(at));
+
 /** The branch a pull request should target, from the ref the agent branched from. */
 export function prBase(ref) {
   if (!ref || ref === 'HEAD' || /^[0-9a-f]{7,40}$/.test(ref)) return null;
@@ -175,7 +178,7 @@ export class Review {
     this.manager.plugins.check('agent.pr', { agent: this.manager.auditView(agent), title: 'scorecard comment', draft: false });
     const opts = { cwd: agent.workdir, timeout: 60_000 };
     const args = ['pr', 'comment', pr.url, '--body', sc.markdown];
-    const again = sc.postedTo === pr.url;
+    const again = sc.postedTo === pr.url && !signedSince(agent, sc.postedAt);
     try {
       await git.run(ghBin(), again ? [...args, '--edit-last'] : args, opts);
     } catch (e) {
@@ -233,7 +236,7 @@ export class Review {
     this.manager.plugins.check('agent.pr', { agent: this.manager.auditView(agent), title: 'eval comment', draft: false });
     const opts = { cwd: agent.workdir, timeout: 60_000 };
     const args = ['pr', 'comment', pr.url, '--body', markdown];
-    const again = agent.eval?.postedTo === pr.url;
+    const again = agent.eval?.postedTo === pr.url && !signedSince(agent, agent.eval.postedAt);
     try {
       await git.run(ghBin(), again ? [...args, '--edit-last'] : args, opts);
     } catch (e) {

@@ -2817,6 +2817,10 @@ body.held .toast { bottom: 76px; }
 .trc-gaps { padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; }
 .trc-gaps ul { margin: 4px 0 0; padding-left: 18px; }
 .trc-none { color: var(--green); }
+.trc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.trc-record { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.trc-record ul { margin: 4px 0; padding-left: 18px; }
+.trc-record summary { cursor: pointer; }
 
 /* Search agents (search.js) */
 .search-dialog .search-input { flex: 1 1 260px; min-width: 0; font-size: 16px; padding: 6px 10px; }
