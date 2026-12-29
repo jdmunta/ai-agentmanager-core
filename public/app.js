@@ -261,7 +261,7 @@ const firstUseUi = initFirstUse({ dialog: $('#firstuse-dialog'), api, esc, toast
 const behaviorUi = initBehavior({ dialog: $('#behavior-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const acceptUi = initAcceptance({ dialog: $('#accept-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
 const outcomeUi = initOutcome({ dialog: $('#outcome-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id), upsert: (a) => upsert(a) });
-const traceUi = initTraceability({ dialog: $('#trace-dialog'), api, esc, toast, agentOf: (id) => agents.get(id), openOutcome: (id) => outcomeUi.open(id) });
+const traceUi = initTraceability({ dialog: $('#trace-dialog'), api, esc, toast, agentOf: (id) => agents.get(id), openOutcome: (id) => outcomeUi.open(id), md: (t) => md(t), download });
 const proofUi = initProof({ dialog: $('#proof-dialog'), api, esc, toast, ago, agentOf: (id) => agents.get(id) });
 // Timeline: the agent's asks closed and pull requests, dated, from its start to now.
 const timelineUi = initTimeline({ dialog: $('#timeline-dialog'), api, esc, toast, agentOf: (id) => agents.get(id) });

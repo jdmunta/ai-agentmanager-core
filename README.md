@@ -2465,6 +2465,49 @@ A point with a gap stands out and counts in the [Read first](#read-first-where-y
 
 The gaps are listed at the end. **Copy as Markdown** gives the same for an audit or a pull request. A point is linked to a file only when its evidence or its checks name it; nothing is guessed and no model is called. `agentmgr trace --full` exits with 1 when there is a gap. Also `GET /api/agents/<id>/traceability` (`?format=md`).
 
+## Signed work records: proof others can check
+
+A record of an agent's work on a pull request, signed by your computer, so a colleague, a customer or an auditor can check that it came from you and that nobody changed it since. Off until you turn it on, on an agent's page under **More → Traceability**, step 6, or with `agentmgr signed on`.
+
+**When one is made.** For each new commit of an agent's open pull request, and once more when it merges. Only for commits the agent's own folder has held: a pull request it merely mentions gets none.
+
+**What it says:**
+- who it was for, what was asked, and the ticket;
+- which agent, engine and model, on which commit;
+- what it was allowed: permission mode, how far it goes without you, container, network limits, company policies;
+- what done means, point by point, and the scorecard;
+- the checks, each with who vouches for it: *reported by the agent*, *the app ran it again*, or *the app ran it*. A check that isn't known to be on this very commit says so;
+- the decisions, and whether you or a model made each one;
+- who merged it.
+
+Secrets are masked, and folders on your computer aren't named. What the app doesn't know is left empty.
+
+**Sharing it.** Records stay on your computer. **Put on the pull request…** shows what will be posted and waits for your click: everyone who can see the pull request can read it, including your name and request. **Save as a file** gives the signed record to hand over another way.
+
+**Verifying one**, on any computer with Node, without Agent Manager running:
+
+```bash
+agentmgr signed key                                    # you: your public key, to give to whoever checks
+npx ai-agentmanager signed verify record.json --key ed25519:…
+npx ai-agentmanager signed verify https://github.com/o/r/pull/12 --key ed25519:…
+agentmgr signed trust "Ann" ed25519:…                  # keep a key under a name, and leave --key out
+```
+
+It exits with 1 unless the record is unchanged, signed with a key you trust, and (for a pull request) about its latest commit, so it can be a step in CI. Give your key to people another way than the pull request itself: anyone could post a comment with a key of their own.
+
+```bash
+agentmgr signed                       # on or off, your key, the last records
+agentmgr signed show my-agent         # its latest record (--json: the signed record itself)
+agentmgr signed make my-agent         # one now
+agentmgr signed post my-agent         # what would be posted; --yes posts it
+agentmgr signed check                 # the whole log: changed, removed or missing records show
+agentmgr signed new-key               # when the key was lost, or seen by somebody else
+```
+
+**What it does and doesn't show.** A good signature means your computer wrote exactly this. It doesn't mean the work is good, or that what an agent reported is true. Agents run as you, so a program on your computer determined to act as you could reach the key or press the same buttons; run agents you don't trust that far [in a container](#agents-in-containers).
+
+The key (Ed25519) is kept in the macOS keychain, or in a file only you can read elsewhere. Records are in `~/.agentmanager/signed/log.jsonl`, each holding the hash of the one before. Each is an [in-toto](https://in-toto.io) statement in a [DSSE](https://github.com/secure-systems-lab/dsse) envelope; what it says about the work is a format of our own, `signed-work-record/v1`.
+
 ## Outcome proof: did it do what it was for?
 
 Acceptance, proof and the scorecard check the change before it merges. A task like "cut checkout errors" can pass all of them and still not move anything for users. An outcome is the one number the work was for, read before and after it ships:

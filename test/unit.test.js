@@ -12188,6 +12188,144 @@ test('traceability: the chain from the request to the outcome, each point with t
   for (const s of ['## 1. Request', 'PROJ-7', '**A1** Totals round to cents', 'Code: `src/cart.js`', 'Tests: `test/cart.test.js`', '`npm test` (exit 0), same result run again', '`src/logger.js`', '#3', '**Not achieved**', '## Gaps']) assert.ok(md.includes(s), s);
 });
 
+test('signed records: what is signed verifies elsewhere, a change shows, keys are the reader\'s to trust, and the text is safe to hand over', async () => {
+  const s = await import('../src/signedrecord.js');
+  const { signedStepHtml } = await import('../public/outcomeui.js');
+  const crypto = await import('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signed-'));
+  const values = {};
+  const keep = { kind: 'a test', get: (n) => values[n] ?? null, set: (n, v) => (values[n] = v) };
+  const url = 'https://github.com/o/r/pull/3';
+  const sha = (c) => c.repeat(40);
+  const agent = {
+    id: 'a1', name: 'fix-cart', engine: 'claude', model: null, permissionMode: 'default', createdAt: '2026-01-01T00:00:00Z', workdir: '/work/tree',
+    intent: `Fix @bob's cart in /work/tree and ${os.homedir()}/x, key npm_${'a'.repeat(36)} <img src=x>`,
+    acceptance: { status: 'agreed' }, brief: { results: { notDone: ['the docs'] } },
+    prs: { [url]: { url, number: 3, state: 'OPEN', head: sha('a'), checks: { state: 'passed' } } },
+  };
+  const calls = [];
+  let held = true;
+  const facts = async (a, pr) => ({
+    agent: a, pr, commit: pr.head, repo: 'github.com/o/r', at: new Date().toISOString(), version: '1.0.0', person: 'Ann', issue: { key: 'P-1' },
+    rows: [{ id: 'A1', text: 'Totals round', status: 'met' }],
+    proof: [{ title: 'Tests', command: 'npm test', exit: 0, rerun: 'same' }],
+    bar: { onThisCode: false, results: [{ name: 'Lint', command: 'npm run lint', ok: false, code: 1 }] },
+    decisions: [{ at: '2026-01-01T00:00:00Z', title: 'Plan', decision: 'Approved', by: 'the person' }],
+    changes: { files: 2, tests: 1 },
+  });
+  const make = (config = {}) =>
+    new s.SignedRecords({ dir, config, keep, facts, holds: async () => held, agentOf: () => agent, prsOf: (a) => Object.values(a.prs), patch: (id, f) => Object.assign(agent, f), gh: async (args) => (calls.push(args), `${url}#issuecomment-77`) });
+  const r = make();
+  await r.seen(agent);
+  assert.equal(r.list().length, 0, 'off: nothing is made');
+  assert.equal(fs.readdirSync(dir).length, 0, 'and no key');
+  await assert.rejects(r.make('a1'), /are off/);
+  assert.match(r.set({ enabled: true }).key, /^ed25519:[\w-]{43}$/);
+  const mine = r.view().key;
+  held = false;
+  await r.seen(agent);
+  assert.equal(r.list().length, 0, 'a commit that was never in its folder is not vouched for');
+  held = true;
+  await Promise.all([r.seen(agent), r.seen(agent)]);
+  await r.seen(agent);
+  assert.equal(r.list().length, 1, 'one for each commit');
+  assert.equal((await r.make('a1')).made, false, 'nothing changed: no other one');
+
+  // Verified by somebody else, with only the key.
+  const env = r.get(1);
+  const trusted = [{ name: 'Ann', key: mine }];
+  assert.deepEqual([s.verify(env, { trusted, commit: sha('a'), pr: url }).ok, s.verify(env, { trusted }).by], [true, 'Ann']);
+  assert.match(s.verify(env).problems[0], /not one you trust/);
+  assert.match(s.verify(env, { trusted, commit: sha('b') }).problems[0], /the code changed after/);
+  assert.match(s.verify(env, { trusted, pr: `${url}1` }).problems[0], /another pull request/);
+  const edit = (f) => {
+    const st = JSON.parse(Buffer.from(env.payload, 'base64'));
+    f(st);
+    return { ...env, payload: Buffer.from(JSON.stringify(st)).toString('base64') };
+  };
+  assert.equal(s.verify(edit((x) => (x.predicate.request.for = 'Eve')), { trusted }).signature, 'bad');
+  // Signed again by another key, under the same words: good only for whoever trusts that key.
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  const st = JSON.parse(Buffer.from(env.payload, 'base64'));
+  assert.equal(s.verify(s.sign(st, privateKey), { trusted }).signature, 'bad', 'it still names the first key');
+  for (const x of [null, {}, 'x', { ...env, signatures: [{}] }, { ...env, signatures: [null] }, { ...env, payload: '' }, { ...env, payloadType: 'x' }]) assert.equal(s.verify(x, { trusted }).ok, false);
+  // The signature is DSSE's: over the type and the payload with their lengths.
+  assert.equal(s.pae('http://example.com/HelloWorld', Buffer.from('hello world')).toString(), 'DSSEv1 29 http://example.com/HelloWorld 11 hello world');
+
+  // What it says: secrets and this computer's folders are not in it, and who vouches for each check is.
+  const p = st.predicate;
+  assert.equal(p.request.text, "Fix @bob's cart in . and ~/x, key [redacted] <img src=x>");
+  assert.deepEqual(p.checks.map((c) => [c.by, c.command]), [['agent', 'npm test'], ['app', 'npm run lint']]);
+  const md = s.recordMarkdown(st);
+  assert.ok(!/@bob|<img/.test(md), 'mentions nobody, and no markup');
+  for (const w of ['Ann', 'reported by the agent (exit 0); the app ran it again: same result', '❌ `npm run lint`: the app ran it, on earlier code', 'Not done: the docs', 'Approved (the person)']) assert.ok(md.includes(w), w);
+  assert.ok(s.recordMarkdown(st, { terminal: true }).includes("Fix @bob's cart in . and ~/x, key [redacted] <img src=x>"));
+  st.predicate.agent.name = 'a\u001b[2Jb';
+  assert.ok(!s.recordMarkdown(st, { terminal: true }).includes('\u001b'), 'a record from somebody else cannot redraw the terminal');
+  // However long the texts, it fits a comment on GitHub.
+  const long = await facts({ ...agent, intent: '"é'.repeat(9000) }, agent.prs[url]);
+  Object.assign(long, { rows: Array(60).fill({ id: 'A1', text: '"é'.repeat(400), status: 'met' }), proof: Array(60).fill({ title: '"é'.repeat(400), command: '"é'.repeat(400) }), decisions: Array(60).fill({ title: '"é'.repeat(400), decision: '"é'.repeat(400), by: 'the person' }) });
+  const big = s.sign(s.statementOf(long, { signer: { key: mine } }), crypto.createPrivateKey({ key: Buffer.from(values['agentmgr-signing-key'], 'base64'), format: 'der', type: 'pkcs8' }));
+  assert.ok(s.recordComment(big, url).length < 65_000, String(s.recordComment(big, url).length));
+
+  // On the pull request: only the one read, and the same comment the next time.
+  const done = await r.post('a1', 1);
+  assert.deepEqual([done.edited, calls[0].slice(0, 3)], [false, ['pr', 'comment', url]]);
+  assert.deepEqual(s.envelopesIn(calls[0].at(-1)), [env], 'the comment carries the record itself');
+  assert.equal(s.envelopesIn(`${JSON.stringify(env)}\n`).length, 1, 'and so does a file');
+  assert.equal((await r.post('a1', 1)).edited, true);
+  assert.deepEqual(calls[1].slice(0, 4), ['api', '-X', 'PATCH', 'repos/o/r/issues/comments/77']);
+  agent.prs[url].head = sha('c');
+  await assert.rejects(r.post('a1', 1), /newer code/);
+  assert.equal(r.of('a1').latest.behind, true);
+  await r.seen(agent);
+  // Merged: closed off once, with who merged.
+  r.noteMerge(agent, url, { person: true, auto: false });
+  Object.assign(agent.prs[url], { state: 'MERGED', mergedAt: '2026-01-02T00:00:00Z' });
+  await r.seen(agent);
+  await r.seen(agent);
+  assert.deepEqual(r.list().map((x) => [x.number, x.event]), [[3, 'merged'], [2, 'pull request'], [1, 'pull request']]);
+  assert.match(r.of('a1').latest.markdown, /by the person, in Agent Manager/);
+  const old = { url: `${url}9`, state: 'MERGED', head: sha('d') };
+  agent.prs[old.url] = old;
+  await r.seen(agent);
+  assert.equal(r.list().length, 3, 'merged before it was followed: left alone');
+
+  // The log: a new key keeps the old records good; a change, a removal and a cut end show.
+  r.newKey();
+  assert.notEqual(r.view().key, mine);
+  delete agent.prs[old.url];
+  agent.name = 'renamed';
+  await r.make('a1', url);
+  assert.deepEqual(r.checkLog(), { ok: true, count: 4, at: null, why: null });
+  const file = path.join(dir, 'log.jsonl');
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  const with_ = (l) => (fs.writeFileSync(file, `${l.join('\n')}\n`), make().checkLog());
+  assert.equal(with_([lines[0], lines[2], lines[3]]).at, 2);
+  assert.equal(with_([JSON.stringify(edit((x) => (x.predicate.at = ''))), ...lines.slice(1)]).at, 1);
+  assert.equal(with_([lines[0], '{', ...lines.slice(2)]).at, 2);
+  assert.match(with_(lines.slice(0, 3)).why, /newest are missing/);
+  assert.equal(with_(lines).ok, true);
+  // The key gone from where it is kept: said, not quietly replaced.
+  delete values['agentmgr-signing-key'];
+  agent.name = 'again';
+  await assert.rejects(r.make('a1', url), /could not be read/);
+
+  // Trust, and the page.
+  assert.throws(() => r.trust({ name: 'Bo', key: 'ed25519:short' }), /A key looks like/);
+  r.trust({ name: 'Bo', key: mine });
+  assert.deepEqual(r.trust({ name: 'Bob', key: mine }).trusted, [{ name: 'Bob', key: mine }], 'one name a key');
+  assert.deepEqual(r.untrust('Bob').trusted, []);
+  const page = { esc: (x) => String(x).replace(/</g, '&lt;'), md: (x) => x };
+  assert.match(signedStepHtml({ enabled: false, latest: null }, page), /data-trc="signed-on"/);
+  assert.match(signedStepHtml({ enabled: true, latest: null, canMake: true }, page), /data-trc="signed-make"/);
+  const latest = { number: 1, event: 'pull request', url, commit: sha('a'), at: st.predicate.at, good: true, markdown: 'words', comment: 'c' };
+  assert.match(signedStepHtml({ enabled: true, latest, canPost: true, keyid: 'k' }, page), /Put on the pull request/);
+  assert.match(signedStepHtml({ enabled: true, latest, canPost: true, keyid: 'k' }, { ...page, post: true }), /everyone who can see[\s\S]*signed-send/);
+  assert.ok(!/signed-post/.test(signedStepHtml({ enabled: true, latest: { ...latest, good: false }, canPost: true, keyid: 'k' }, page)), 'a changed record cannot be posted');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('bughunt: a team hunt: a hunter per lens on a share of the limit, findings put together and checked once', async () => {
   const { BugHunts, LENSES, TEAM, hunterPrompt, mergeTeam, normalizeFindings, sameBug, splitBudget, teamLenses } = await import('../src/bughunt.js');
   // Lenses: the default three, or 2 to 5 known ones; each hunter is told its own.

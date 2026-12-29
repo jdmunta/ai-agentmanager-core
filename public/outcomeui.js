@@ -137,8 +137,31 @@ export function initOutcome({ dialog, api, esc, toast, ago, agentOf, upsert }) {
   };
 }
 
-/** The traceability viewer: the chain from the request to the outcome. */
-export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome }) {
+/** The signed work record (src/signedrecord.js) as the last step: what `GET /agents/:id/signed` gives, `post` the comment being read before it is sent. */
+export function signedStepHtml(s, { esc, md, post = false, busy = false }) {
+  const btn = (act, label, cls = '') => `<button type="button" class="small ${cls}" data-trc="${act}"${busy ? ' disabled' : ''}>${label}</button>`;
+  if (!s) return '<p class="hint">Loading…</p>';
+  const r = s.latest;
+  const intro = '<p class="hint">A record of who asked, which agent did the work, what it was allowed, what was checked and who decided, signed by this computer so others can check nobody changed it.</p>';
+  if (!s.enabled && !r) return `${intro}<div class="trc-actions">${btn('signed-on', 'Sign a record for each pull request')}</div><p class="hint">Records stay on this computer until you put one on a pull request.</p>`;
+  if (!r) return `${intro}<p>No record yet. ${s.canMake ? '' : 'One is made when the pull request is open.'}</p><div class="trc-actions">${s.canMake ? btn('signed-make', 'Make a record') : ''}${btn('signed-off', 'Turn off', 'ghost')}</div>`;
+  const posted = s.posted?.url === r.url ? s.posted : null;
+  const state = !r.good
+    ? '<p class="trc-gap">This record was changed after it was signed.</p>'
+    : r.behind
+      ? '<p class="trc-gap">The pull request has newer code than this record.</p>'
+      : '';
+  if (post && r.comment)
+    return `<p>This goes on <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https:\/\/github\.com\//, ''))}</a>, where everyone who can see the pull request can read it, including your request and name:</p>
+      <div class="trc-record">${md(r.markdown)}</div><p class="hint">The signed record is attached below it, with how to verify it.</p>
+      <div class="trc-actions">${btn('signed-send', posted ? 'Replace the comment' : 'Post this comment', 'primary')}${btn('signed-back', 'Cancel', 'ghost')}</div>`;
+  return `<p>Record ${r.number}: ${r.event === 'merged' ? 'the merge' : 'the pull request'}, commit <code>${esc(r.commit.slice(0, 10))}</code>, signed ${esc(new Date(r.at).toLocaleString())} with key <code>${esc(String(s.keyid).slice(0, 16))}</code>.${posted ? ` Record ${posted.number} is on the pull request.` : ''}</p>${state}
+    ${r.good ? `<details class="trc-record"><summary>What it says</summary>${md(r.markdown)}</details>` : ''}
+    <div class="trc-actions">${s.canPost && r.good && !r.behind && !(posted?.number === r.number) ? btn('signed-post', 'Put on the pull request…') : ''}${btn('signed-save', 'Save as a file')}${s.enabled && s.canMake ? btn('signed-make', 'Make a new record') : ''}${s.enabled ? btn('signed-off', 'Turn off', 'ghost') : btn('signed-on', 'Turn on')}</div>`;
+}
+
+/** The traceability viewer: the chain from the request to the outcome, and the signed record of it. */
+export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome, md, download }) {
   let st = null;
   const files = (list, cls) => list.map((f) => `<code class="${cls}" title="${esc(f)}">${esc(f.split('/').pop())}</code>`).join(' ');
 
@@ -177,6 +200,7 @@ export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome
       ${step(3, 'Changes', `<p>${c.changes.files} file${c.changes.files === 1 ? '' : 's'} changed, ${c.changes.tests} of them tests.</p>${c.changes.untraced.length ? `<p class="hint">No point names these:</p><div class="trc-files">${files(c.changes.untraced.slice(0, 30), 'trc-code')}${c.changes.untraced.length > 30 ? ` <span class="hint">and ${c.changes.untraced.length - 30} more</span>` : ''}</div>` : ''}`, c.changes.untraced.length ? 'warn' : '')}
       ${step(4, 'Pull request', c.prs.length ? `<ul>${c.prs.map((p) => `<li><a href="${esc(p.url)}" target="_blank" rel="noopener">${p.number ? `#${p.number}` : 'PR'}</a> ${esc(p.title ?? '')} ${p.state ? `<span class="tag">${esc(String(p.state).toLowerCase())}</span>` : ''}</li>`).join('')}</ul>` : '<p class="hint">None yet.</p>', c.prs.some((p) => p.state === 'MERGED') ? 'ok' : '')}
       ${step(5, 'Outcome', outcome, o?.verdict === 'achieved' ? 'ok' : o?.verdict === 'not_achieved' ? 'bad' : '')}
+      ${step(6, 'Signed record', signedStepHtml(st.signed, { esc, md, post: st.post, busy: st.busy }), !st.signed?.latest ? '' : !st.signed.latest.good ? 'bad' : st.signed.latest.behind ? 'warn' : 'ok')}
     </ol>
     ${c.gaps.length ? `<div class="trc-gaps"><b>Gaps</b><ul>${c.gaps.map((g) => `<li>${esc(g)}</li>`).join('')}</ul></div>` : '<p class="trc-none">No gaps: every step is backed.</p>'}`;
   }
@@ -184,18 +208,56 @@ export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome
   async function load() {
     const id = st.id;
     try {
-      const c = await api('GET', `/agents/${id}/traceability`);
-      if (st?.id === id) Object.assign(st, { chain: c, error: null });
+      const [c, signed] = await Promise.all([api('GET', `/agents/${id}/traceability`), api('GET', `/agents/${id}/signed`)]);
+      if (st?.id === id) Object.assign(st, { chain: c, signed, error: null });
     } catch (err) {
       if (st?.id === id) st.error = err.message;
     }
     render();
   }
 
+  // The signed record's buttons: what each asks of the daemon, and what is said when it is done.
+  async function signedAct(act) {
+    const cur = st;
+    const { id } = cur;
+    const r = cur.signed?.latest;
+    if (act === 'signed-post' || act === 'signed-back') {
+      cur.post = act === 'signed-post';
+      return render();
+    }
+    if (cur.busy) return;
+    cur.busy = true;
+    render();
+    try {
+      let said;
+      if (act === 'signed-on' || act === 'signed-off') {
+        await api('PUT', '/signed', { enabled: act === 'signed-on' });
+        if (act === 'signed-on' && cur.signed?.canMake) await api('POST', `/agents/${id}/signed`);
+        said = act === 'signed-on' ? 'On: each pull request gets a signed record' : 'Off: no more records are made; the ones there stay';
+      } else if (act === 'signed-make') {
+        await api('POST', `/agents/${id}/signed`);
+      } else if (act === 'signed-save') {
+        download(new Blob([`${JSON.stringify(await api('GET', `/signed/${r.number}`))}\n`], { type: 'application/json' }), `signed-record-${r.number}.json`);
+      } else if (act === 'signed-send') {
+        const done = await api('POST', `/agents/${id}/signed/post`, { number: r.number });
+        cur.post = false;
+        said = done.edited ? 'The comment on the pull request was replaced' : 'The record is on the pull request';
+      }
+      if (said) toast(said);
+      cur.signed = await api('GET', `/agents/${id}/signed`);
+    } catch (err) {
+      toast(err.message, 8000);
+      await api('GET', `/agents/${id}/signed`).then((s) => (cur.signed = s), () => {});
+    }
+    cur.busy = false;
+    if (st === cur) render();
+  }
+
   dialog.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-trc]')?.dataset.trc;
     if (!act || !st) return;
     if (act === 'close') return dialog.close();
+    if (act.startsWith('signed-')) return signedAct(act);
     if (act === 'outcome') {
       const id = st.id;
       dialog.close();
@@ -215,7 +277,7 @@ export function initTraceability({ dialog, api, esc, toast, agentOf, openOutcome
 
   return {
     open(id) {
-      st = { id, chain: null, error: null };
+      st = { id, chain: null, signed: null, post: false, busy: false, error: null };
       render();
       if (!dialog.open) dialog.showModal();
       return load();

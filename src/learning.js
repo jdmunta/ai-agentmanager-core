@@ -38,7 +38,7 @@ export function outcomeFacts(agent, { quality = null, corrections = [] } = {}) {
   const out = [];
   const sc = agent.docs?.scorecard?.data;
   if (Number.isFinite(sc?.overall)) out.push(`review scorecard: ${sc.overall} of 100${sc.recommendation ? `, ${sc.recommendation}` : ''}`);
-  for (const c of agent.standards?.bar?.checks ?? []) if (c.ok === false) out.push(`the app ran "${c.name}" and it failed`);
+  for (const c of agent.standards?.bar?.results ?? []) if (c.ok === false) out.push(`the app ran "${c.name}" and it failed`);
   if (agent.preReview?.rounds?.length > 1) out.push(`it took ${agent.preReview.rounds.length} rounds of review`);
   if (agent.firstUse?.last && !['works', 'none'].includes(agent.firstUse.last.verdict)) out.push(`a new user tried it: ${line(agent.firstUse.last.summary, 300)}`);
   if (quality && !['clean', 'watching', 'unchecked'].includes(quality)) out.push(`after its pull request merged: ${quality}`);

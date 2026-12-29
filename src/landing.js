@@ -436,6 +436,7 @@ export class Landing {
       throw err(502, e.message.replace(/^\S+ pr merge .*? failed: /, ''));
     }
     this.manager.plugins.emit('agent.merge', { agent: this.manager.auditView(agent), url: pr.url, method, auto: Boolean(auto) });
+    this.manager.signed?.noteMerge(this.manager.store.get(agent.id) ?? agent, pr.url, { person, auto: Boolean(auto) });
     this.log(`landing: ${auto ? 'auto-merge on for' : 'merged'} ${pr.url}`);
     await this.manager.refresh(agent.id, { withPrs: true }).catch(() => {});
     return { url: pr.url, merged: !auto, auto: Boolean(auto) };
