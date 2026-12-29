@@ -77,6 +77,7 @@ import { initQuality } from '/quality.js';
 import { initOps } from '/ops.js';
 import { initNews } from '/news.js';
 import { initAdapt, suggestionHtml } from '/adapt.js';
+import { learningNeedHtml } from '/learning.js';
 import { initPlan } from '/plan.js';
 import { initSystem } from '/system.js';
 import { adviceHtml, initDecide } from '/decide.js';
@@ -1564,7 +1565,7 @@ function agentItem(a, { project = false } = {}) {
     ${a.status === 'preparing' && a.progress ? `<div class="progress-line">${esc(progressText(a.progress))}</div>` : ''}
     <div class="meta">
       <span class="mono">${a.id}</span>
-      ${a.builds ? `<span class="tag assistant" title="Develops the agent ${esc(a.builds.name)} (Built tab)">⚙ builds agent</span> ` : ''}${a.trying ? `<span class="tag assistant" title="Tries what ${esc(a.trying.name)} built, as a new user">tries ${esc(a.trying.name)}</span> ` : a.kind === 'general' ? '<span class="tag">general</span> ' : a.kind === 'assistant' ? '<span class="tag assistant">assistant</span> ' : a.startedBy ? '<span class="tag assistant" title="Started by the assistant">🤖 by assistant</span> ' : a.trigger ? `<span class="tag assistant" title="Started from ${a.trigger.source === 'github' ? 'a labeled GitHub issue' : 'the webhook'}${a.trigger.url ? `: ${esc(a.trigger.url)}` : ''}">⚡ ${a.trigger.source === 'github' ? 'GitHub' : 'webhook'}</span> ` : a.playbook ? `<span class="tag assistant" title="Started by the playbook ${esc(a.playbook.name)}">▶ ${esc(a.playbook.name)}</span> ` : ''}${a.engine && a.engine !== 'claude' ? `<span class="tag engine">${esc(ENGINE_LABEL[a.engine] ?? a.engine)}</span> ` : ''}${a.isolation === 'container' ? '<span class="tag engine" title="Runs in its own Docker container: it sees only its own folder">📦 container</span> ' : ''}
+      ${a.builds ? `<span class="tag assistant" title="Develops the agent ${esc(a.builds.name)} (Built tab)">⚙ builds agent</span> ` : ''}${a.practicing ? `<span class="tag assistant" title="Does a finished task again, to see whether a lesson helps (Quality → Learning)">practice: ${esc(a.practicing.name)}</span> ` : a.trying ? `<span class="tag assistant" title="Tries what ${esc(a.trying.name)} built, as a new user">tries ${esc(a.trying.name)}</span> ` : a.kind === 'general' ? '<span class="tag">general</span> ' : a.kind === 'assistant' ? '<span class="tag assistant">assistant</span> ' : a.startedBy ? '<span class="tag assistant" title="Started by the assistant">🤖 by assistant</span> ' : a.trigger ? `<span class="tag assistant" title="Started from ${a.trigger.source === 'github' ? 'a labeled GitHub issue' : 'the webhook'}${a.trigger.url ? `: ${esc(a.trigger.url)}` : ''}">⚡ ${a.trigger.source === 'github' ? 'GitHub' : 'webhook'}</span> ` : a.playbook ? `<span class="tag assistant" title="Started by the playbook ${esc(a.playbook.name)}">▶ ${esc(a.playbook.name)}</span> ` : ''}${a.engine && a.engine !== 'claude' ? `<span class="tag engine">${esc(ENGINE_LABEL[a.engine] ?? a.engine)}</span> ` : ''}${a.isolation === 'container' ? '<span class="tag engine" title="Runs in its own Docker container: it sees only its own folder">📦 container</span> ' : ''}
       ${!idle && project && a.activeAt ? `<span title="Last used">${ago(a.activeAt)}</span>` : ''}
       ${idle && a.activeAt ? `<span title="Idle: no work and no input from you for over a day">💤 ${ago(a.activeAt)}</span>` : ''}
       ${p ? `<span class="branch proj-name" title="Project: ${esc(p.full || p.name)}${a.git?.branch ? ` · branch ${esc(a.git.branch)}` : ''}">${esc(p.name)}</span>` : ''}
@@ -1965,11 +1966,15 @@ let inboxClass = 'all'; // all | judgement | chore
 let adaptState = { open: [] };
 const adaptUi = initAdapt({ api, esc, ago, toast, onChange: (v) => ((adaptState = v), renderInbox()) });
 $('#adapt-btn').onclick = () => adaptUi.open();
+// Learning: lessons that did better in practice, to teach the agents or not (src/learning.js).
+let learningReady = [];
+const learningNeeds = () => learningReady.map((s) => ({ a: { id: 'learning', name: s.repo, priority: 3 }, kind: 'learning', key: `learning:${s.lesson.id}`, s }));
+api('GET', '/learning/ready').then((v) => ((learningReady = v), renderInbox()), () => {});
 const adaptNeeds = () => adaptState.open.map((s) => ({ a: { id: 'adapt', name: s.trend.title, priority: 3 }, kind: 'adapt', key: `adapt:${s.id}`, s }));
 const loadCloud = () => cloudUi.load().then((list) => ((cloudRuns = list), renderInbox()), () => {});
 loadCloud();
 setInterval(loadCloud, 60_000);
-const NEED_ORDER = { cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, behavior: 1, behaviorrun: 2, firstuse: 2, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
+const NEED_ORDER = { learning: 2, cloud: 2, secret: 1, approval: 0, prompt: 0, limit: 1, waiting: 1, plan: 1, memo: 1, prototype: 1, behavior: 1, behaviorrun: 2, firstuse: 2, acceptance: 1, question: 1, team: 1, rule: 2, auto: 2, review: 2, prereview: 2, autopilot: 2, stuck: 3, conflict: 4, reminder: 5, close: 5, repeat: 5, update: 4 , idea: 2, skill: 4, skilldrift: 5, adapt: 5 };
 /** What an agent needs from the user. `both`: overlaps on both agents (detail), else only the one that should rebase (inbox). */
 function needsFor(a, { both = false } = {}) {
   const items = [];
@@ -2034,11 +2039,11 @@ function cloudNeeds() {
   return cloudRuns.filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !r.seen).map((r) => ({ a: { id: `cloud-${r.id}`, name: `☁ ${r.slug}`, priority: 2 }, kind: 'cloud', key: `cloud:${r.id}`, r }));
 }
 function inboxItems() {
-  return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds(), ...adaptNeeds()]
+  return [...cloudNeeds(), ...approvalNeeds(), ...[...agents.values()].flatMap((a) => needsFor(a)), ...teamNeeds(), ...ruleNeeds(), ...autopilotNeeds(), ...repeatNeeds(), ...skillDriftNeeds(), ...adaptNeeds(), ...learningNeeds()]
     .sort((x, y) => NEED_ORDER[x.kind] - NEED_ORDER[y.kind] || (x.a.priority ?? 2) - (y.a.priority ?? 2));
 }
 
-const NEED_LABEL = { cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', behaviorrun: 'Behavior checked', firstuse: 'First use', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
+const NEED_LABEL = { learning: 'Teach the agents?', cloud: 'Cloud run', secret: 'Secret', update: 'Update to send', limit: 'Limit', reminder: 'Follow up', close: 'Close session?', repeat: 'Make it a playbook?', skill: 'Skill proposal', pagenote: 'Page notes', skilldrift: 'Skill out of date', adapt: 'Suggestion', autopilot: 'Autopilot held', rule: 'Always allow?', approval: 'Approval', team: 'Team', prompt: 'Needs input', waiting: 'Waiting on you', memo: 'Memo', prototype: 'Prototype', behavior: 'Behavior', behaviorrun: 'Behavior checked', firstuse: 'First use', acceptance: 'Done means', auto: 'Done for you', plan: 'Plan review', question: 'Question', review: 'AI review', prereview: 'Not approved', stuck: 'Stuck?', conflict: 'Overlap' , idea: 'Possibly patentable' };
 /** Why the AI judge thinks so, as a small tag. */
 const aiTag = (confidence, what = 'AI') => `<span class="tag ai" title="Judged by a model from the agent's activity; your reactions tune later calls">🤖 ${what}${confidence != null ? ` ${Math.round(confidence * 100)}%` : ''}</span>`;
 /** What a permission prompt asks about: the command, file or tool. */
@@ -2073,6 +2078,8 @@ function needCard(it, { inDetail = false } = {}) {
     ? `<span class="need-agent" title="${esc(it.r.repo)}">${esc(a.name)}</span>`
     : it.kind === 'adapt'
     ? '<span class="hint">Adapt</span>'
+    : it.kind === 'learning'
+    ? '<span class="hint">Learning</span>'
     : it.kind === 'repeat' || it.kind === 'skilldrift'
     ? `<span class="need-agent">${esc(a.name)}</span>`
     : `<a href="#${a.id}" class="need-agent" data-goto="${a.id}">${prioChip(a.priority ?? 2)}${esc(a.name)}</a>${a.projectInfo?.name ? ` <span class="hint">${esc(a.projectInfo.name)}</span>` : ''}`;
@@ -2090,6 +2097,8 @@ function needCard(it, { inDetail = false } = {}) {
       <ul class="need-files">${r.examples.map((x) => `<li>${esc(x.length > 140 ? `${x.slice(0, 140)}…` : x)}</li>`).join('')}</ul>
       <p class="hint">Save it as a playbook to run it again in one click, or on a schedule.</p>
       <div class="need-actions"><button class="small primary" data-ib="repeat-save">Save as playbook…</button><button class="small" data-ib="repeat-dismiss">Not now</button></div>`;
+  } else if (it.kind === 'learning') {
+    body = learningNeedHtml(it, { esc });
   } else if (it.kind === 'adapt') {
     body = suggestionHtml(it.s, esc, { draft: needDrafts.get(`${it.key}:note`) ?? '', key: it.key });
   } else if (it.kind === 'cloud') {
@@ -2502,6 +2511,23 @@ async function onNeed(e) {
         skillDriftState = await api('POST', '/skills/drift/dismiss', { id: key.slice('skilldrift:'.length) });
         renderInbox();
       }, 'Dismissed until what is found changes');
+    case 'learning-open': {
+      const s = learningReady.find((x) => x.lesson.id === key.slice('learning:'.length));
+      return qualityUi.openLearning(s?.key, s?.practice.id);
+    }
+    case 'learning-teach':
+    case 'learning-later':
+    case 'learning-no': {
+      const s = learningReady.find((x) => x.lesson.id === key.slice('learning:'.length));
+      const what = el.dataset.ib.slice('learning-'.length);
+      if (!s) return;
+      return act(async () => {
+        if (what === 'no') await api('DELETE', `/standards/lessons/${s.lesson.id}?key=${encodeURIComponent(s.key)}`);
+        else await api('POST', `/learning/${what}`, { key: s.key, id: s.lesson.id });
+        learningReady = await api('GET', '/learning/ready');
+        renderInbox();
+      }, { teach: 'Taught: later agents start with it, and those at work there were told', later: 'It stays in Quality → Learning', no: 'Dismissed' }[what]);
+    }
     case 'adapt-yes':
     case 'adapt-later':
     case 'adapt-no': {
@@ -5976,6 +6002,10 @@ function handleEvent(msg) {
     valueUi.changed();
   } else if (msg.t === 'quality') {
     qualityUi.changed();
+  } else if (msg.t === 'learning') {
+    learningReady = msg.ready;
+    renderInbox();
+    qualityUi.learningChanged();
   } else if (msg.t === 'news') {
     newsUi.changed();
   } else if (msg.t === 'adapt') {

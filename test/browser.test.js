@@ -2538,9 +2538,9 @@ test('Without you and ground rules: the level on a new agent and on one that run
   assert.match(await js(`document.querySelector('#settings-ground').textContent.replace(/\\s+/g, ' ')`), /Ground rules Your own rules for every agent, in every repository, one per line/);
   await js(`(() => { ${form}.groundRules.value = '- Ask before adding a dependency\\nNever force-push'; ${form}.autoModels.value = 'opus, sonnet'; })()`);
   // The sandbox for checks: off, not set up here, which checks it takes, and hosts named.
-  await until(`!document.querySelector('#settings-sandbox').hidden && document.querySelectorAll('[data-sandbox-kind]').length === 5`, 'the sandbox for checks');
+  await until(`!document.querySelector('#settings-sandbox').hidden && document.querySelectorAll('[data-sandbox-kind]').length === 6`, 'the sandbox for checks');
   assert.match(await js(`document.querySelector('#settings-sandbox-state').textContent`), /Not set up yet .*agentmgr sandbox checks setup/);
-  assert.deepEqual(await js(`[...document.querySelectorAll('[data-sandbox-kind]')].map((b) => b.dataset.sandboxKind + (b.checked ? '+' : ''))`), ['stack+', 'proof+', 'nightwatch+', 'outcome+', 'mutate']);
+  assert.deepEqual(await js(`[...document.querySelectorAll('[data-sandbox-kind]')].map((b) => b.dataset.sandboxKind + (b.checked ? '+' : ''))`), ['stack+', 'proof+', 'nightwatch+', 'outcome+', 'mutate', 'practice']);
   await js(`(() => { ${form}.sandboxOn.checked = true; document.querySelector('[data-sandbox-kind="outcome"]').checked = false; ${form}.sandboxNet.value = 'registry.npmjs.org'; })()`);
   await width(390);
   assert.ok(await js(`['#settings-ground', '#settings-autonomy', '#settings-sandbox'].every((q) => document.querySelector(q).getBoundingClientRect().right <= 390 && document.querySelector(q).scrollWidth <= document.querySelector(q).clientWidth + 1)`), 'both fit a phone');

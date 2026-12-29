@@ -3094,6 +3094,107 @@ export async function main(argv) {
       console.log(`quality: ${v.settings.enabled ? 'on' : 'off'}, ${v.settings.watchDays} days watched after each merge`);
     });
 
+  // Learning (learning.js): what agents' work taught Agent Manager, tried in practice and taught to the others.
+  const learningCmd = program.command('learning').description("What agents' work taught Agent Manager: see it, try it in practice, teach it to the agents (off until turned on)");
+  const lessonIn = async (ref) => {
+    const v = await api('GET', '/learning');
+    const hits = v.repos.flatMap((r) => [...r.proposed, ...r.taught].filter((l) => l.id.startsWith(ref)).map((l) => ({ key: r.key, l })));
+    if (hits.length !== 1) throw new Error(hits.length ? `"${ref}" fits ${hits.length} lessons: give more of its id` : `No lesson "${ref}" (see: agentmgr learning)`);
+    return hits[0];
+  };
+  learningCmd
+    .command('show', { isDefault: true })
+    .description('What was learned and waits for your word, what was taught, and how each did in practice')
+    .option('--json', 'print it as JSON')
+    .action(async (opts) => {
+      await daemon();
+      const v = await api('GET', '/learning');
+      if (opts.json) return console.log(JSON.stringify(v, null, 2));
+      const { VERDICTS, STATUS } = await import('./practice.js');
+      const s = v.settings;
+      console.log(s.enabled ? `${green('Learning is on')} ${dim(`${v.callsToday} of ${s.dailyCalls} calls today · ${v.attemptsThisWeek} of ${s.weeklyAttempts} practice sessions in the last 7 days`)}` : `Learning is off ${dim('(agentmgr learning on)')}`);
+      const how = (l) => {
+        const p = v.practice.find((x) => x.id === l.practiceId);
+        return p ? dim(`  [${p.status === 'done' ? VERDICTS[p.result.verdict] : STATUS[p.status]}: agentmgr learning result ${p.id}]`) : '';
+      };
+      for (const r of v.repos) {
+        console.log(`\n${bold(r.name)}`);
+        for (const l of r.proposed) console.log(`  ${yellow('learned')} ${dim(l.id)} ${l.text || dim('(not worded yet)')}${how(l)}\n          ${dim([l.source?.title, l.source?.detail].filter(Boolean).join(' · '))}`);
+        for (const l of r.taught) console.log(`  ${green('taught')}  ${dim(l.id)} ${l.text}${how(l)}`);
+      }
+    });
+  for (const [name, on] of [['on', true], ['off', false]]) {
+    const c = learningCmd.command(name).description(on ? "Learn from every agent's work from now on" : 'Stop learning; what was taught stays');
+    if (on) c.option('--calls <n>', 'at most this many model calls a day to learn (20)').option('--sessions <n>', 'at most this many agent sessions a week to practice by itself (12; 0 for only when you ask)');
+    c.action(async (opts) => {
+      await daemon();
+      const n = (x) => (x === undefined ? undefined : Number(x));
+      const s = await api('PUT', '/learning', { enabled: on, dailyCalls: n(opts.calls), weeklyAttempts: n(opts.sessions) });
+      console.log(on ? `${green('✓')} It learns from each agent that finishes: at most ${s.dailyCalls} calls a day, and ${s.weeklyAttempts} practice sessions a week` : `${green('✓')} Learning is off`);
+    });
+  }
+  learningCmd
+    .command('from')
+    .description('Read one agent\'s work for lessons now')
+    .argument('<agent>')
+    .action(async (ref) => {
+      await daemon();
+      const a = await resolveAgent(ref);
+      const { lessons } = await api('POST', `/learning/from/${a.id}`, {});
+      if (!lessons.length) return console.log('Nothing in it that the next agent should do differently.');
+      for (const l of lessons) console.log(`${yellow('learned')} ${dim(l.id)} ${l.text}\n        ${dim(l.source.detail)}`);
+    });
+  learningCmd
+    .command('practice')
+    .description('Agents redo finished tasks with a lesson and without it, to see whether it helps')
+    .argument('<lesson>', 'its id, or the start of it')
+    .option('--tasks <agents>', 'the finished agents whose tasks to redo, comma separated (up to 3 are picked)')
+    .option('--repeats <n>', 'how often each side does each task, 1 to 3', '1')
+    .option('--check <command>', 'the test command, run in a fresh copy: "npm ci && npm test" (found from the repository)')
+    .option('--hosts', 'also on the other computers of your hub that allow it')
+    .option('--dry-run', 'only show the tasks and how many sessions it takes')
+    .action(async (ref, opts) => {
+      await daemon();
+      const { key, l } = await lessonIn(ref);
+      const o = await api('POST', '/practice/options', { key, lessonId: l.id });
+      const wanted = opts.tasks?.split(',').map((x) => x.trim()).filter(Boolean);
+      const can = o.tasks.filter((t) => t.can);
+      const picked = wanted ? wanted.map((w) => can.find((t) => t.agentId === w || t.name === w) ?? (() => { throw new Error(`"${w}" can't be done again (see --dry-run)`); })()) : [...can].sort((a, b) => b.tests - a.tests).slice(0, 3);
+      const command = opts.check ?? o.command;
+      const n = picked.length * Number(opts.repeats) * 2;
+      for (const t of picked) console.log(`  ${t.name} ${dim(t.tests ? 'came with tests' : 'no tests: scored by a model only')}`);
+      if (opts.dryRun) {
+        for (const t of o.tasks.filter((x) => !x.can)) console.log(dim(`  left out: ${t.name}, ${t.why}`));
+        return console.log(`${n} agent sessions${command ? `, scored with: ${command}` : ''}`);
+      }
+      const r = await api('POST', '/practice', { key, lessonId: l.id, tasks: picked.map((t) => t.agentId), repeats: Number(opts.repeats), command, hosts: Boolean(opts.hosts) });
+      console.log(`${green('✓')} Started: ${n} agent sessions${dim(`   (agentmgr learning result ${r.id})`)}`);
+    });
+  learningCmd
+    .command('result')
+    .description('How a practice went')
+    .argument('<practice>')
+    .option('--stop', 'stop it; what is finished counts')
+    .option('--json', 'print it as JSON')
+    .action(async (id, opts) => {
+      await daemon();
+      const { practiceMarkdown } = await import('./practice.js');
+      const r = opts.stop ? await api('POST', `/practice/${encodeURIComponent(id)}/stop`, {}) : await api('GET', `/practice/${encodeURIComponent(id)}`);
+      process.stdout.write(opts.json ? `${JSON.stringify(r, null, 2)}\n` : practiceMarkdown(r));
+    });
+  learningCmd
+    .command('teach')
+    .description('Give a lesson to every later agent in its repository, and tell those at work there now')
+    .argument('<lesson>')
+    .option('--text <text>', 'in your words')
+    .option('--later-only', 'do not tell the agents at work now')
+    .action(async (ref, opts) => {
+      await daemon();
+      const { key, l } = await lessonIn(ref);
+      const { lesson, told } = await api('POST', '/learning/teach', { key, id: l.id, text: opts.text ?? l.text, tellNow: !opts.laterOnly });
+      console.log(`${green('✓')} Taught: ${lesson.text}${told.length ? dim(`   (told ${told.map((a) => a.name).join(', ')})`) : ''}`);
+    });
+
   const standardsCmd = program.command('standards').description('What every change in a repository has to meet: lessons from what went wrong, high-risk paths that are never merged without you, and the checks the app runs itself');
   standardsCmd
     .command('show [repo]', { isDefault: true })
