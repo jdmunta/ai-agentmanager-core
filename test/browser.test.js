@@ -1253,9 +1253,16 @@ test("Screen: off until turned on here, the screen sharing sign-in, the screen d
   await touch('touchEnd');
   await settle(() => pointer[1] >= 36 && pointer[2] === 24, 'moved right, not down');
   assert.deepEqual(clicks, [], 'a drag is not a click');
+  // The drag's last moves can still be on their way: wait until none arrive and the arrow is drawn where they end.
+  const arrowAt = () => js(`(() => { const c = document.querySelector('#screen-view canvas').getBoundingClientRect(); const a = document.querySelector('.screen-pointer').getBoundingClientRect(); return ((a.left - c.left) / c.width) * 64; })()`);
+  let arrow = NaN;
+  for (let i = 0, last = null; i < 20 && !(pointer === last && Math.abs(arrow - pointer[1]) < 2); i++) {
+    last = pointer;
+    await sleep(300);
+    arrow = await arrowAt();
+  }
   const [, px, py] = pointer;
-  // Drawn on the next frame or so: waited for.
-  await until(`(() => { const c = document.querySelector('#screen-view canvas').getBoundingClientRect(); const a = document.querySelector('.screen-pointer').getBoundingClientRect(); return Math.abs(a.left - (c.left + c.width * ${px} / 64)) < c.width / 32; })()`, 'the arrow drawn where the pointer is', 5000);
+  assert.ok(Math.abs(arrow - px) < 2, `the arrow drawn where the pointer is: ${arrow} for ${px}`);
   // A tap clicks where the pointer is, not under the finger.
   await touch('touchStart', [at.x, at.y]);
   await sleep(40);
