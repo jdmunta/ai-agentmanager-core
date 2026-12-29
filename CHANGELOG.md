@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.155.0 (2026-12-28)
+
+**Learning: what one agent's work teaches the others.** Off until you turn it on, under Quality → Learning or with `agentmgr learning on`.
+
+- **It learns.** When an agent finishes, Agent Manager reads how the work went and proposes at most two lessons for the next agent in that repository, each with what happened that shows it.
+- **It practices.** Agents redo finished tasks with the lesson and without it, in copies with no history. The original tests, which they never see, help score the results, and a model judges them without being told which side it sees. The result says how likely luck alone is.
+- **It teaches, on your yes.** A lesson that did better comes to your inbox. Teach it, and later agents start with it and those at work are told.
+- **On your other computers too.** Practice can use the computers of your hub that allow `"practice"` in their hub settings. The hub and those computers need this version.
+- **Within limits you set.** By itself: at most 20 learning calls a day and 12 practice sessions a week, only while your other agents are idle.
+
 ## 1.154.0 (2026-12-27)
 
 - **Policies from the hub.** A hub with a plugin that sets them can say which repositories, permission modes, engines and models agents may use on the machines that joined it. Each machine checks them itself, also while the hub is offline, and tells the hub counts only. Off until an admin sets one; without one, nothing changes.
