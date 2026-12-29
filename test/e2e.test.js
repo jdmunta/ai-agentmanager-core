@@ -1723,6 +1723,147 @@ test('memo first: nothing is built until you agree; then the prototype by its ti
   for (const x of [plain, a, b]) await call('DELETE', `/agents/${x.id}`);
 });
 
+test('learning: a finished agent teaches, the lesson is practiced blind against the original tests, here and on another computer, and taught on your yes', async () => {
+  const { told, restore } = recordTold();
+  const origin = makeOrigin('practice');
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir }).toString().trim();
+  const lesson = 'Never write money to the console log';
+  const make = async (intent) => {
+    const [a] = (await call('POST', '/agents', { intent, repo: `file://${origin}`, practicing: { run: 'x' } })).body;
+    assert.ok(!('practicing' in a), 'nobody says from outside that they practice');
+    const wd = (await waitFor(async () => ((await agentNow(a.id)).workdir ? agentNow(a.id) : null), 20000, 'workdir')).workdir;
+    // The fake engine writes a brief of its own as it starts: ours comes after it.
+    await waitFor(async () => (await agentNow(a.id)).brief, 20000, 'its first brief');
+    return { ...a, wd };
+  };
+  const brief = (id) => fs.writeFileSync(path.join(home, 'briefs', id, 'BRIEF.md'), '# T\n**Status:** done\n\n## Problem\nx\n');
+  const learning = async () => (await call('GET', '/learning')).body;
+
+  // A finished task with a test, and one that will teach.
+  const done = await make('Add a tax function to the invoice code');
+  fs.writeFileSync(path.join(done.wd, 'tax.js'), 'module.exports = (n) => n * 1.2;\n');
+  fs.writeFileSync(path.join(done.wd, 'tax.test.js'), "if (require('./tax.js')(10) !== 12) process.exit(1);\n");
+  git(done.wd, 'add', '-A');
+  git(done.wd, 'commit', '-qm', 'tax');
+  brief(done.id);
+  const teacher = await make(`Show the invoice total #lesson(${lesson})`);
+  await waitFor(async () => (await agentNow(done.id)).brief?.status === 'done', 30000, 'done');
+
+  // Off: nothing is read. Only the person turns it on.
+  assert.equal((await learning()).settings.enabled, false);
+  for (const [method, route] of [['PUT', '/learning'], ['POST', '/learning/teach'], ['POST', '/practice'], ['POST', `/learning/from/${teacher.id}`]]) {
+    assert.equal((await call(method, route, {}, { 'x-agentmgr': '1', 'x-agentmgr-agent': teacher.id })).status, 403, route);
+  }
+  assert.equal((await call('PUT', '/learning', { dailyCalls: -1 })).status, 400);
+  assert.equal((await call('PUT', '/learning', { enabled: true, weeklyAttempts: 0 })).body.enabled, true);
+  brief(teacher.id);
+  const l = await waitFor(async () => (await learning()).repos.flatMap((r) => r.proposed.map((x) => ({ ...x, key: r.key }))).find((x) => x.text === lesson), 25000, 'the lesson');
+  assert.equal(l.source.title, `Learned from ${teacher.name}`);
+  assert.equal((await call('PUT', '/learning', { enabled: false })).body.enabled, false);
+
+  // The task it was learned from is not used to test it.
+  const o = (await call('POST', '/practice/options', { key: l.key, lessonId: l.id })).body;
+  assert.deepEqual(o.tasks.map((t) => [t.agentId, t.can, t.can ? t.tests : t.why]).sort(), [[done.id, true, true], [teacher.id, false, 'the lesson was learned from it']].sort());
+
+  const p = manager.learning.practice;
+  const work = async (id, { log, sum = '1.2' }) => {
+    const s = await waitFor(async () => (manager.store.get(id)?.status === 'running' && manager.store.get(id).practicing.start ? manager.store.get(id) : null), 20000, 'the attempt runs');
+    fs.writeFileSync(path.join(s.workdir, 'tax.js'), `${log ? 'console.log("money");\n' : ''}module.exports = (n) => n * ${sum};\n`);
+    const file = path.join(fs.realpathSync(path.join(home, 'briefs', id)), 'PRACTICE.json');
+    fs.writeFileSync(file, '{"done": true, "summary": "Added it."}');
+    return s;
+  };
+  const start = (body) => call('POST', '/practice', { key: l.key, lessonId: l.id, tasks: [done.id], command: 'node tax.test.js', ...body });
+  const run = (await start({})).body;
+  assert.equal(run.status, 'checking', JSON.stringify(run));
+  assert.equal((await start({})).status, 409, 'one at a time');
+  const live = await waitFor(() => (p.runs[run.id].attempts.length === 2 && p.runs[run.id].attempts.every((a) => a.agentId) ? p.runs[run.id] : null), 30000, () => `both sides start: ${JSON.stringify(p.runs[run.id])}`);
+  assert.deepEqual([live.tasks[0].tests, live.tasks[0].why], [true, null], 'its test passes on the original and fails without it');
+  const by = (arm) => live.attempts.find((a) => a.arm === arm);
+  const system = async (id) => {
+    const x = await waitFor(() => launches().find((y) => y.args?.includes(manager.store.get(id).sessionId) && y.args.includes('--append-system-prompt')), 20000, 'launched');
+    return x.args[x.args.indexOf('--append-system-prompt') + 1];
+  };
+  assert.match(await system(by('with').agentId), /Never write money to the console log/);
+  assert.doesNotMatch(await system(by('without').agentId), /Never write money/);
+  const env = manager.childEnv(manager.store.get(by('with').agentId));
+  assert.deepEqual([env.GH_TOKEN, env.GIT_TERMINAL_PROMPT, env.GH_CONFIG_DIR.includes('practice-')], ['', '0', true]);
+  const copy = manager.store.get(by('with').agentId).workdir;
+  assert.deepEqual([fs.existsSync(path.join(copy, 'tax.test.js')), git(copy, 'remote'), git(copy, 'log', '--format=%s')], [false, '', 'The project'], 'no hidden test, no remote, no history');
+  await work(by('with').agentId, {});
+  await work(by('without').agentId, { log: true, sum: '1.3' });
+  const end = await waitFor(() => (p.runs[run.id].status === 'done' ? p.view(run.id) : null), 30000, () => `scored: ${JSON.stringify(p.runs[run.id].attempts)}`);
+  const got = (arm) => (({ pass, asked, lesson: x, peeked: k }) => [pass, asked, x, k])(end.attempts.find((a) => a.arm === arm));
+  assert.deepEqual([got('with'), got('without')], [[true, 'yes', 'followed', false], [false, 'yes', 'broken', false]]);
+  assert.equal(end.result.verdict, 'hint', 'one pair can be luck, and it says so');
+  await waitFor(() => !manager.store.get(by('with').agentId) && !fs.existsSync(path.join(home, 'workspaces', `practice-${by('with').agentId}`)), 10000, 'the session and its copy are gone');
+  assert.match((await call('GET', `/practice/${run.id}/diff/${end.attempts[0].n}`)).body.diff, /tax\.js/);
+  assert.deepEqual((await call('GET', '/learning/ready')).body, [], 'the inbox is for what it practiced by itself');
+
+  // On another computer of the hub: through the same fixed actions a hub may ask for, once it allows "practice".
+  const { runAction } = await import('../src/hubactions.js');
+  const policy = { allow: ['view', 'practice'], projects: ['*'] };
+  const base = git(done.wd, 'rev-parse', 'HEAD^');
+  const { projectRef } = await import('../src/fleet.js');
+  const ask = { repo: projectRef(manager.projectInfo(manager.store.get(done.id))), base, intent: 'Add a tax function', engine: 'claude', permissionMode: 'bypassPermissions', run: 'aa', n: 1, lessons: [] };
+  await assert.rejects(runAction(manager, { ...policy, allow: ['view', 'create'] }, 'practice-start', ask), /doesn't allow "practice"/);
+  await assert.rejects(runAction(manager, { ...policy, projects: ['other'] }, 'practice-start', ask), /not one of the projects/);
+  await assert.rejects(runAction(manager, policy, 'practice-start', { ...ask, base: 'main; rm -rf' }), /must be a commit/);
+  await assert.rejects(runAction(manager, policy, 'practice-look', { attempt: done.id }), (e) => e.status === 404, 'only attempts can be read');
+  const [oldHub, oldMe] = [p.hub, p.me];
+  p.me = () => 'me';
+  const asked = [];
+  p.hub = async (method, route, body) => {
+    if (route === '/fleet') return { runners: [{ id: 'me', name: 'here', online: true }, { id: 'mini', name: 'mini', online: true, policy }, { id: 'old', name: 'old', online: true, policy: { allow: ['view'] } }] };
+    asked.push(body.action);
+    return JSON.parse(JSON.stringify(await runAction(manager, policy, body.action, body.args)));
+  };
+  assert.deepEqual((await p.hosts()).map((h) => [h.name, h.can]), [['mini', true], ['old', false]]);
+  const placeFor = p.placeFor;
+  p.placeFor = () => 'mini';
+  const far = (await start({ hosts: true })).body;
+  const both = await waitFor(() => (p.runs[far.id].attempts.length === 2 && p.runs[far.id].attempts.every((a) => a.agentId) ? p.runs[far.id].attempts : null), 20000, () => `started there: ${JSON.stringify(p.runs[far.id])}`);
+  const s = manager.store.get(both[0].agentId);
+  assert.deepEqual([s.practicing.from, both[0].place], ['hub', 'mini']);
+  assert.notEqual(s.permissionMode, 'bypassPermissions');
+  for (const a of both) await work(a.agentId, {});
+  const back = await waitFor(() => (p.runs[far.id].status === 'done' ? p.view(far.id) : null), 45000, () => `came back: ${JSON.stringify(p.runs[far.id].attempts)}`);
+  assert.deepEqual([back.attempts.map((a) => [a.pass, a.on]), back.result.verdict], [[[true, 'mini'], [true, 'mini']], 'same']);
+  assert.ok(asked.includes('practice-end'));
+  Object.assign(p, { hub: oldHub, me: oldMe, placeFor });
+
+  // Stopped: its sessions go, and it says so.
+  const third = (await start({})).body;
+  await waitFor(() => p.runs[third.id].attempts.some((a) => a.agentId), 20000, 'started');
+  const open = p.runs[third.id].attempts.map((a) => a.agentId).filter(Boolean);
+  assert.equal((await call('POST', `/practice/${third.id}/stop`, {})).body.status, 'stopped');
+  await waitFor(() => open.every((id) => !manager.store.get(id)), 10000, 'gone');
+
+  // A skill an agent proposed is practiced alike: in the copy of one side, and not in the other's.
+  fs.writeFileSync(path.join(home, 'briefs', teacher.id, 'BRIEF.md'), '# T\n**Status:** done\n\n## Problem\nx\n\n## Skill proposal\n- **Name:** money-tests\n- **When to use:** testing amounts\n\n1. Run node tax.test.js\n');
+  await waitFor(async () => (await learning()).repos.some((r) => r.skills.some((x) => x.folder === 'money-tests')), 20000, 'the skill is offered');
+  const sk = (await start({ lessonId: undefined, skillFrom: teacher.id })).body;
+  const two = await waitFor(() => {
+    const list = p.runs[sk.id]?.attempts ?? [];
+    return list.length === 2 && list.every((a) => manager.store.get(a.agentId)?.practicing.start) ? list : null;
+  }, 30000, () => `the skill's sessions: ${JSON.stringify(p.runs[sk.id])}`);
+  assert.deepEqual(two.map((a) => [a.arm, fs.existsSync(path.join(manager.store.get(a.agentId).workdir, '.claude/skills/money-tests/SKILL.md'))]).sort(), [['with', true], ['without', false]]);
+  assert.match(await system(two.find((a) => a.arm === 'with').agentId), /skills\/money-tests\/SKILL\.md/);
+  assert.equal((await call('POST', `/practice/${sk.id}/stop`, {})).body.status, 'stopped');
+
+  // Taught on your yes: later agents start with it, and the one at work is told; the finished one is not.
+  const working = await make('Print the invoice');
+  await waitFor(async () => (await agentNow(working.id)).status === 'running', 20000, 'at work');
+  const n = told.length;
+  const t = (await call('POST', '/learning/teach', { key: l.key, id: l.id, text: `${lesson}s` })).body;
+  assert.deepEqual([t.lesson.state, t.told.map((x) => x.id)], ['accepted', [working.id]]);
+  assert.match(told.slice(n).join('\n'), /approved by the person you work for: Never write money to the console logs/);
+  const later = await make('Another one');
+  assert.match(await system(later.id), /Never write money to the console logs/);
+  restore();
+  for (const x of [done, teacher, working, later]) await call('DELETE', `/agents/${x.id}`);
+});
+
 test('first use: tried from a clean copy by someone who is told nothing of the inside; reported, sent back, tried again when done, and not merged by the app until it works', async () => {
   const { told, restore } = recordTold();
   const fu = manager.firstUse;

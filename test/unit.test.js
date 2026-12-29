@@ -8416,6 +8416,108 @@ test('memo: read, cleaned and turned into the points the work is checked against
   assert.match(page.memoNeedHtml({ kind: 'memo', a: { memo: { memo: { ...memo, what: '<img src=x>', questions: [] } } } }, { esc, ago: () => 'now' }), /&lt;img src=x>[\s\S]*data-ib="memo-agree"/);
 });
 
+test('practice: chance, the verdict over all measures, what is told and what is read back', async () => {
+  const m = await import('../src/practice.js');
+  // Exact, task by task: 3 of 3 against 0 of 3 in one task is 1 in 20; three tasks once each is 1 in 8.
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+  near(m.luck([{ with: [3, 3], without: [0, 3] }]).better, 1 / 20);
+  near(m.luck([1, 2, 3].map(() => ({ with: [1, 1], without: [0, 1] }))).better, 1 / 8);
+  near(m.luck([{ with: [0, 1], without: [1, 1] }]).worse, 1 / 2);
+  near(m.luck([{ with: [2, 2], without: [2, 2] }]).better, 1);
+  near(m.luck([{ with: [1, 1], without: [0, 0] }]).better, 1, 'a side with nothing says nothing');
+  const at = (task, arm, o) => ({ task, arm, status: 'done', pass: true, asked: 'yes', lesson: 'followed', tokens: 100, minutes: 2, ...o });
+  const many = (n, w, o) => Array.from({ length: n }, (_, i) => [at(`t${i}`, 'with', w), at(`t${i}`, 'without', o)]).flat();
+  const v = (list) => m.compare(list).verdict;
+  assert.equal(v([]), 'unclear');
+  assert.equal(v(many(3, {}, {})), 'same');
+  assert.equal(v(many(3, {}, { pass: false })), 'hint', 'three for three once each can still be luck');
+  assert.equal(v(many(4, {}, { pass: false })), 'better');
+  assert.equal(v(many(4, { pass: false }, {})), 'worse');
+  assert.equal(v(many(2, { pass: false }, {})), 'hint-worse');
+  assert.equal(v(many(4, { pass: false }, { lesson: 'broken' })), 'worse', 'keeping to the lesson does not make up for failing tests');
+  assert.equal(v([...many(4, {}, { lesson: 'broken' }), at('x', 'with', { pass: false }), at('x', 'without')]), 'mixed');
+  assert.equal(v([...many(4, {}, { pass: false }).map((a) => ({ ...a, peeked: a.arm === 'with' }))]), 'unclear', 'one that looked up the answer is not counted');
+  assert.equal(v(many(2, { pass: null, lesson: 'not_applicable' }, { pass: null, lesson: 'not_applicable' })), 'same');
+  const r = m.compare([...many(2, {}, {}), { task: 't0', arm: 'with', status: 'failed' }]);
+  assert.deepEqual([r.counted, r.of, r.failed, r.tokens.with], [4, 5, 1, 100]);
+
+  const told = m.practicePrompt('/b/PRACTICE.json', { lessons: [{ text: 'Never log money' }] });
+  assert.match(told, /Never log money[\s\S]*\/b\/PRACTICE\.json/);
+  assert.doesNotMatch(m.practicePrompt('/b/x'), /Lessons from|skill for you/);
+  const judge = m.judgePrompt({ intent: 'Add tax', lesson: 'Never log money', diff: '+x' });
+  assert.doesNotMatch(judge, /without|practice|other side/i, 'it is not told which side it looks at, or that there are sides');
+  assert.deepEqual(m.parseJudge('Here: {"asked":"partly","rule":"broken","why":"a\nb"}'.replace('\n', '\\n')), { asked: 'partly', lesson: 'broken', why: 'a b' });
+  assert.throws(() => m.parseJudge('{"asked":"sure"}'), /no verdict/);
+
+  assert.equal(m.taskText({ intent: 'https://x.atlassian.net/browse/AB-1' }), null);
+  assert.equal(m.taskText({ intent: 'https://x.atlassian.net/browse/AB-1', synopsis: { text: 'Totals are rounded wrong' } }), 'Totals are rounded wrong');
+  assert.equal(m.taskText({ intent: 'Make it look like this\n\nAttached files (read them):\n- a.png' }), null);
+  assert.equal(m.taskText({ intent: 'Add a tax line to the invoice' }), 'Add a tax line to the invoice');
+  const did = (name, input) => m.actionsOf(`${JSON.stringify({ type: 'user', message: { content: 'see https://github.com/o/r/pull/3 and /repos/invoice' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } })}`);
+  assert.ok(m.peeked(did('Bash', { command: 'git clone https://github.com/o/r', description: 'Get the code' })), 'by the command, whatever it calls it');
+  assert.ok(m.peeked(did('Read', { file_path: '/repos/invoice/tax.js' }), ['/repos/invoice']));
+  assert.ok(m.peeked(did('Bash', { command: 'ls ~/.agentmanager/repos' }), [`${os.homedir()}/.agentmanager/repos`]));
+  assert.ok(!m.peeked(did('Bash', { command: 'npm test' }), ['/repos/invoice']), 'a link in the request is not looking');
+  assert.ok(!m.peeked(did('Edit', { file_path: '/ws/practice-1/work/a.js' }), ['/ws'], '/ws/practice-1'), 'its own folder is its own');
+  assert.ok(m.peeked(m.actionsOf('', '[user] x\n[action] ran `gh pr list`')));
+});
+
+test('learning: settings, lessons read strictly, the same one again adds to the first, what is decided stays, and the page', async () => {
+  const m = await import('../src/learning.js');
+  const page = await import('../public/learning.js');
+  assert.deepEqual(m.learningSettings({}), { enabled: false, dailyCalls: 20, weeklyAttempts: 12 });
+  assert.deepEqual(m.learningSettings({ learning: { enabled: 'yes', dailyCalls: -1, weeklyAttempts: 9999 } }), { enabled: false, dailyCalls: 20, weeklyAttempts: 200 });
+  const l = (o) => ({ text: 'Run npm run build before npm test', evidence: 'dist/ was missing', kind: 'detour', ...o });
+  assert.deepEqual(m.parseLessons(JSON.stringify({ lessons: [l(), l({ evidence: '' }), l()] })), [l()], 'two at most, each with what shows it');
+  assert.deepEqual(m.parseLessons('{"lessons": []}'), []);
+  assert.throws(() => m.parseLessons('{"ok":1}'), /no lessons/);
+  const prompt = m.learnPrompt({ intent: 'x', repo: 'o/r', digest: 'd', facts: m.outcomeFacts({ docs: { scorecard: { data: { overall: 40 } } } }, { quality: 'reverted', corrections: [{ text: 'use fetch' }] }), known: ['Never log money'] });
+  assert.match(prompt, /- Never log money[\s\S]*40 of 100[\s\S]*merged: reverted[\s\S]*"use fetch"/);
+
+  const repos = { k: { name: 'o/r', lessons: [] } };
+  const store = { data: {}, save() {}, list: () => [], get: () => null };
+  const L = new m.Learning({ manager: { runtimes: new Map() }, store, config: {}, standards: { ensure: (k) => repos[k], repo: (k) => repos[k], state: { repos } }, practice: { active: () => null, lastFor: () => null } });
+  const agent = (id) => ({ id, name: `agent ${id}` });
+  const first = L.add('k', l(), agent('a'));
+  assert.equal(first.source.title, 'Learned from agent a');
+  assert.equal(L.add('k', l(), agent('a')), null, 'the same agent says nothing new');
+  assert.equal(L.add('k', l({ text: 'Always run npm run build before running npm test' }), agent('b')).id, first.id);
+  assert.deepEqual([first.source.agents.length, first.source.title, repos.k.lessons.length], [2, 'Learned from 2 agents: agent a, agent b', 1]);
+  first.state = 'dismissed';
+  assert.equal(L.add('k', l(), agent('c')), null, 'dismissed: not proposed again');
+  // Off: an agent that finishes is not read, and nothing is practiced.
+  L.finished({ id: 'a', kind: 'task', brief: { status: 'done' } });
+  assert.deepEqual([L.queue, await L.practiceNext()], [[], null]);
+  store.data.learning.practice.p1 = { by: 'app', at: new Date().toISOString(), attempts: [{ agentId: 'x' }, { agentId: null }] };
+  store.data.learning.practice.p2 = { by: 'you', at: new Date().toISOString(), attempts: [{ agentId: 'y' }] };
+  store.data.learning.practice.p3 = { by: 'app', at: new Date(Date.now() - 8 * 86_400_000).toISOString(), attempts: [{ agentId: 'z' }] };
+  assert.equal(L.attemptsThisWeek(), 1, 'what you asked for yourself does not use up the week');
+
+  // On: the lesson most agents showed is practiced once, within the week, and only while nobody works.
+  const started = [];
+  const busy = new Map();
+  const lessons = [{ id: 'one', text: 'A lesson of one', state: 'proposed', at: '1', source: { agents: [{}] } }, { id: 'two', text: 'A lesson of two', state: 'proposed', at: '2', source: { agents: [{}, {}] } }];
+  const A = new m.Learning({
+    manager: { runtimes: busy },
+    store: { data: {}, save() {}, list: () => [{ id: 'w' }] },
+    config: { learning: { enabled: true, weeklyAttempts: 5 } },
+    standards: { state: { repos: { k: { lessons } } } },
+    practice: { active: () => null, options: async () => ({ tasks: ['a', 'b', 'c'].map((x) => ({ agentId: x, can: true, tests: x === 'c' })), command: 'npm test' }), start: async (key, o, by) => started.push([o.lessonId, o.tasks, o.hosts, by.by]) },
+  });
+  busy.set('w', { busy: true });
+  assert.equal(await A.practiceNext(), null, 'your agents come first');
+  busy.clear();
+  await A.practiceNext();
+  await A.practiceNext();
+  await A.practiceNext();
+  assert.deepEqual(started, [['two', ['c', 'a'], true, 'app'], ['one', ['c', 'a'], true, 'app']], 'with tests first, no more than the week has left, each once');
+
+  const esc = (s) => String(s).replace(/</g, '&lt;');
+  const card = page.learningNeedHtml({ s: { repo: 'o/r', lesson: { text: '<b>x', source: { title: 'Learned from a', detail: 'd' } }, practice: { verdict: 'hint', measures: { tests: { with: [3, 3], without: [1, 3], gap: 0.6, chance: 0.2 } } } } }, { esc });
+  assert.match(card, /&lt;b>x[\s\S]*could be luck[\s\S]*3 of 3<\/td><td>1 of 3<\/td><td>20%/);
+  assert.deepEqual(Object.keys(page.VERDICT).sort(), Object.keys((await import('../src/practice.js')).VERDICTS).sort());
+});
+
 test('first use: the report read strictly, the verdict ours, what holds a merge, what the agents are told, and the page', async () => {
   const m = await import('../src/firstuse.js');
   const page = await import('../public/firstuse.js');

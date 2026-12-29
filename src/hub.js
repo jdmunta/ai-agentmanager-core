@@ -39,6 +39,7 @@ export const ACTION_PERMS = {
   'answer-waiting': 'inbox', 'dismiss-waiting': 'inbox', 'ack-review': 'inbox',
   tell: 'control', start: 'control', stop: 'control', checkpoint: 'control', priority: 'control', create: 'create', push: 'create',
   signin: 'signin',
+  'practice-start': 'practice', 'practice-look': 'practice', 'practice-end': 'practice',
   'handoff-export': 'move', 'handoff-chunk': 'move', 'handoff-done': 'move', 'handoff-import': 'move', 'handoff-put': 'move', 'handoff-finish': 'move', 'handoff-cancel': 'move',
 };
 // Run only as steps of a move (POST /api/runners/:id/agents/:agent/move), never one by one.

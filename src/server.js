@@ -89,6 +89,8 @@ import { conversation } from './conversation.js';
 import { timelineMarkdown, timelineOf } from './timeline.js';
 import { PRIVATE_MESSAGE, keptPrivate, mustBeShareable } from './private.js';
 import { Standards } from './standards.js';
+import { Learning } from './learning.js';
+import { Practice } from './practice.js';
 import { checkRunner, sandboxStatus, patchSandbox } from './sandbox.js';
 import { Proof, proofMarkdown } from './proof.js';
 import { Looks } from './look.js';
@@ -613,6 +615,38 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     echo.run(key, lesson).catch((e) => console.log(`[agentmgr] bug echo: ${e.message}`));
     return lesson;
   };
+  // Learning: what each agent's work teaches the others (learning.js), tried in practice first (practice.js). Off until turned on.
+  let pushLearning = () => {};
+  const practice = new Practice({
+    manager,
+    store,
+    standards,
+    host: manager.practiceHost,
+    mergedAs: (id) => quality.view().items.find((it) => it.agentId === id)?.facts?.mergeCommit ?? null,
+    check: checkRunner('practice', { config }),
+    judge: (prompt) => manager.oneShot(null, prompt, { ...manager.writerFor({}), timeoutMs: 300_000 }),
+    hub: (method, route, body) => hubApi({ token: hubToken(), timeoutMs: 60_000 }, method, route, body),
+    me: () => joinedHub()?.runnerId ?? null,
+    onChange: () => pushLearning(),
+    log: (m) => console.log(`[agentmgr] ${m}`),
+  });
+  const learning = new Learning({
+    manager,
+    store,
+    config,
+    standards,
+    practice,
+    ask: (prompt) => manager.oneShot(null, prompt, { ...manager.writerFor({}), timeoutMs: 300_000 }),
+    verdict: (id) => quality.view().items.find((it) => it.agentId === id)?.verdict ?? null,
+    echo: (key, lesson) => echoLesson(key, lesson),
+    save: (v) => saveConfig({ learning: v }),
+    onChange: () => (pushLearning(), pushQuality()),
+    log: (m) => console.log(`[agentmgr] ${m}`),
+  });
+  manager.learning = learning;
+  manager.on('finished', (a) => a && learning.finished(a));
+  setInterval(() => learning.tick(), 1000).unref();
+  manager.inboxSources.push(() => learning.inbox());
   // A week's work and achievements on one page, for management (weekly.js); written as a draft file when the week is over.
   const weekly = new Weekly({ manager, store, worklog, value, quality, who: me, config });
   // A self review for a year, a half or a quarter (selfreview.js): your commits in every repository,
@@ -1160,7 +1194,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   api.post(
     '/agents',
     wrap(async (req) => {
-      const { intents, intent, startedBy, trying, ...opts } = req.body ?? {};
+      const { intents, intent, startedBy, trying, practicing, ...opts } = req.body ?? {};
       if (opts.kind === 'assistant') throw fail(400, 'Start the assistant with POST /assistant/start');
       // With your l2 on: it runs on an attached intent file first, and the agent is not started when it cannot (l2design.js).
       if (manager.l2.settings().on && opts.attachments && !NO_REPO.has(opts.kind) && !opts.builds && !opts.reviewing && !opts.hunting) await manager.designIntent(manager.intentIn(opts.attachments));
@@ -2606,6 +2640,29 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
     const l = standards.setLesson(key, req.params.id, { state: req.body.state, text: req.body.text, keep: req.body.keep === true });
     return (was === 'accepted' && req.body.text === undefined) || l.state !== 'accepted' ? l : echoLesson(key, l);
   }));
+  // Learning (learning.js) and Practice (practice.js): read by anyone; what is learned, practiced and taught is the person's to say.
+  const yourLearning = (req) => {
+    if (req.headers['x-agentmgr-agent']) throw fail(403, 'What agents are taught is decided by the person, not by an agent');
+    return req.body ?? {};
+  };
+  api.get('/learning', wrap(() => learning.view()));
+  api.get('/learning/ready', wrap(() => learning.ready()));
+  api.get('/learning/hosts', wrap(async () => ({ hosts: await practice.hosts().catch((e) => [{ id: null, name: 'The hub', can: false, why: e.message.split('\n')[0].slice(0, 200) }]) })));
+  api.put('/learning', wrap((req) => learning.set(yourLearning(req))));
+  api.post('/learning/teach', wrap((req) => {
+    const b = yourLearning(req);
+    return learning.teach(standards.find(String(b.key ?? '')), String(b.id ?? ''), { text: b.text, tellNow: b.tellNow !== false });
+  }));
+  api.post('/learning/later', wrap((req) => learning.later(standards.find(String(yourLearning(req).key ?? '')), String(req.body.id ?? ''))));
+  api.post('/learning/from/:id', wrap(async (req) => (yourLearning(req), { lessons: await learning.learnFrom(manager.mustGet(req.params.id).id) })));
+  api.post('/practice/options', wrap((req) => practice.options(standards.find(String(req.body?.key ?? '')), { lessonId: req.body?.lessonId, skillFrom: req.body?.skillFrom })));
+  api.post('/practice', wrap((req) => {
+    const b = yourLearning(req);
+    return practice.start(standards.find(String(b.key ?? '')), { lessonId: b.lessonId, skillFrom: b.skillFrom, tasks: Array.isArray(b.tasks) ? b.tasks.map(String) : undefined, repeats: b.repeats, command: b.command, hosts: b.hosts === true });
+  }));
+  api.get('/practice/:id', wrap((req) => practice.view(req.params.id)));
+  api.get('/practice/:id/diff/:n', wrap((req) => practice.diff(req.params.id, req.params.n)));
+  api.post('/practice/:id/stop', wrap((req) => (yourLearning(req), practice.stop(req.params.id))));
   // Check the agents at work against an accepted lesson again (bug echo), or act on one flagged.
   api.post('/standards/lessons/:id/echo', wrap(async (req) => {
     const key = standards.find(String(yours(req).key ?? ''));
@@ -3547,6 +3604,7 @@ export async function startServer({ port = PORT, host = HOST, evalTimer = true }
   pushStandup = (latest) => broadcast({ t: 'standup', latest });
   pushValue = () => broadcast({ t: 'value' });
   pushQuality = () => broadcast({ t: 'quality' });
+  pushLearning = () => broadcast({ t: 'learning', ready: learning.ready() });
   pushNews = () => broadcast({ t: 'news' });
   pushAdapt = () => broadcast({ t: 'adapt' });
   pushPlan = () => broadcast({ t: 'plan' });

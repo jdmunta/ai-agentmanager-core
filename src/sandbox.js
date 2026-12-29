@@ -21,9 +21,9 @@ export const UNKERNEL_VERSION = '0.3.0-261202-b033dc7';
 // The checks that can run in it, and the ones that do once it is on: the commands an agent or a
 // model wrote (its proof, the night watch running them again, an outcome's read) and a stack's parts.
 // Test the tests runs a command once per small break, so it stays here unless you add it.
-export const KINDS = ['stack', 'proof', 'nightwatch', 'outcome', 'mutate'];
+export const KINDS = ['stack', 'proof', 'nightwatch', 'outcome', 'mutate', 'practice'];
 export const DEFAULT_FOR = ['stack', 'proof', 'nightwatch', 'outcome'];
-const KIND_WORDS = { stack: "a stack's parts", proof: "an agent's proof commands", nightwatch: 'the night watch', outcome: "an outcome's read", mutate: 'Test the tests' };
+const KIND_WORDS = { stack: "a stack's parts", proof: "an agent's proof commands", nightwatch: 'the night watch', outcome: "an outcome's read", mutate: 'Test the tests', practice: 'scoring practice' };
 const RUNNER = fileURLToPath(new URL('./sandbox-runner.mjs', import.meta.url));
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 

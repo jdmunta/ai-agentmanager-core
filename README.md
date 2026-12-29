@@ -1149,6 +1149,39 @@ curl -X POST -H 'x-agentmgr: 1' -H 'content-type: application/json' http://127.0
 
 **Limits.** There is no built-in connector to a particular tool: point your tool's webhook, or a small script, at the route above. The daemon listens on this computer, so a tool in the cloud needs a script that forwards to it. Matching by files picks the latest pull request that touched them, which can be the wrong one when several did.
 
+## Learning: what one agent's work teaches the others
+
+Agent Manager learns from every agent's work, checks what it learned, and teaches the other agents in that repository. It is off until you turn it on, under **Quality → Learning** or with `agentmgr learning on`.
+
+1. **It learns.** When an agent finishes, one model call reads how it went: its session, your corrections, failed checks, review rounds, what became of its pull request. It proposes at most two lessons for the next agent there, and usually none, each with what happened that shows it. The same lesson from another agent adds to the first ("Learned from 3 agents"). One you dismissed is not proposed again.
+2. **It practices.** Agents do finished tasks of the repository again from where each one started, some with the lesson and some without, and what comes out is compared. See below.
+3. **You decide.** A lesson that did better in practice comes to your inbox: **Teach it**, **Not now** or **Dismiss**. Nothing is taught without your yes.
+4. **It teaches.** Every later agent in the repository starts with the lesson, those at work there are told now, and [Bug echo](#bug-echo) checks their changes against it.
+
+Lessons are kept in the repository's [Standards](#standards-what-every-change-in-a-repository-has-to-meet), next to the ones proposed from reverted pull requests and corrections you repeat. Those can be practiced and taught the same way, and so can a skill an agent proposed.
+
+```bash
+agentmgr learning on --calls 20 --sessions 12     # at most 20 model calls a day, and 12 agent sessions a week to practice by itself
+agentmgr learning                                 # what was learned, what was taught, and how each did
+agentmgr learning from my-agent                   # read one agent's work for lessons now
+agentmgr learning practice 768a --dry-run         # which tasks, and how many sessions
+agentmgr learning practice 768a --repeats 2 --hosts --check "npm ci && npm test"
+agentmgr learning result p3a3248                  # how it went (--stop ends it)
+agentmgr learning teach 768a                      # give it to the agents
+```
+
+### Practice: does a lesson really help
+
+- **Finished tasks, done again.** Each attempt is an ordinary session in a copy of the files as they were when the task started: no history, no remote, `gh` signed out. The task a lesson was learned from is not used to test it.
+- **The original tests decide.** The tests that came with the original change are kept from the agents, put over each result in a fresh copy and run with your test command. First the app checks that they pass on the original answer and fail without it; a task whose tests don't is scored by a model only, and it says so.
+- **A judge that doesn't know.** A model says whether each result does what was asked and keeps to the lesson, without being told which side it is looking at.
+- **Chance is counted.** Next to each result is how often luck alone would give a difference that big. Two or three attempts can't show much, and the verdict says so: "It may help, but this could be luck".
+- **What it costs.** Tasks × repeats × 2 agent sessions, shown before you start: three tasks once each is six. At most 6 tasks and 3 repeats, two sessions at a time on each computer, $5 for each session where the engine reports its cost. By itself it takes up to 3 tasks once each, only while none of your agents is working, within the week's sessions.
+
+**On your other computers.** Attempts also run on the computers of your [hub](#several-machines-the-hub) that allow it: add `"practice"` to `"hub": { "allow": [...] }` in that computer's config.json. It makes its own copy from the repository's remote, works in its own default permission mode (never without permission prompts), and gives back only the changes, which are scored on the computer that asked. Both sides of a task always run on the same computer. The hub and both computers need this version, and the asking computer needs the hub's token, as for [big tasks](#big-tasks).
+
+**Limits.** A practice needs finished tasks whose starting commit is known. An attempt's session may ask you for permissions like any other. Not looking for the original is an instruction plus a check of what the session did, not a lock: one that looked is not counted. Your test command runs the agents' code on this computer with your rights, unless the [sandbox for checks](#sandbox-for-checks) takes **scoring practice**. Follow-up messages you sent during the original task are not replayed. Repo memory is left out on both sides, since it may hold the answer.
+
 ## Track record: was the confidence right?
 
 An agent writes "Confidence: 85%" and the scorecard says "Ready to approve". The track record shows how much those were worth.
@@ -2109,6 +2142,7 @@ agentmgr leave           # the hub forgets this Mac
 | `terminal` | Open the live Claude terminal |
 | `shell` | Open shells in an agent's folder. These run any command, so grant with care. |
 | `signin` | Open this machine's own page already signed in: **Open on <machine>** asks for a one-time link (single use, valid for a minute) instead of the access token. That page has full control, beyond the rest of this policy, so grant it only on a hub that only you can sign in to. |
+| `practice` | Do a finished task of a shared project again in a copy, for a practice on another of your machines, and give back the changes. See [Practice](#practice-does-a-lesson-really-help). |
 | `move` | Move agents to and from other machines that also allow it (**Move to…** on the hub, or `agentmgr fleet move`). See **Moving an agent** below. |
 
 `projects` (names or shortcuts) limits all of it to those projects: other agents aren't shown and can't be touched. `"allow": []` stops sharing but stays joined. The machine checks every request itself, even if the hub thinks it's allowed, matches agents by exact ID, and only runs a fixed list of actions (deleting agents isn't one). Each request, and every refusal, is written to `~/.agentmanager/hub-audit.log`; the hub keeps its own `audit.log` too.

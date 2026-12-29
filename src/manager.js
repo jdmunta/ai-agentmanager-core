@@ -172,6 +172,7 @@ import { failedAs, ghWaitUntil } from './health.js';
 import { held } from './hold.js';
 import { Behaviors, changePrint } from './behavior.js';
 import { FirstUse } from './firstuse.js';
+import { PracticeHost } from './practice.js';
 import { Memos, memoInstructions, memoScope, memoWaits, newMemo, prototypeHold, withoutLeftOut } from './memo.js';
 import { lockPrint, makeReady, readyPrompt, readySummary, runSetup, samePrint } from './ready.js';
 import { LOGICAL_HEAD, addLinks, componentMap, isTest, logicalNotesFrom, logicalPrompt, logicalSig, logicalView } from './logical.js';
@@ -462,6 +463,8 @@ export class AgentManager extends EventEmitter {
     });
     // What an agent built, tried by another one as a new user would (firstuse.js).
     this.firstUse = new FirstUse({ manager: this, config, print: (a, head) => this.changePrint(a, head), log: (m) => console.log(`[agentmgr] ${m}`) });
+    // Attempts at a finished task, for a practice here or on another computer of the hub (practice.js).
+    this.practiceHost = new PracticeHost({ manager: this, log: (m) => console.log(`[agentmgr] ${m}`) });
     // Rattle, Anthropic's language with machine-checked proofs, when you turn it on (rattle.js).
     this.rattle = new Rattle({
       config,
@@ -882,6 +885,7 @@ export class AgentManager extends EventEmitter {
     behaviors,
     firstUse,
     trying,
+    practicing,
     outcome,
     autonomy,
     designDoc,
@@ -1023,6 +1027,8 @@ export class AgentManager extends EventEmitter {
       ...(plainTask && (firstUse ?? (!startedBy && !trigger && !imported && this.config.firstUse)) ? { firstUse: { auto: true, autos: 0, running: null, last: null } } : {}),
       // Tries another agent's product as a new user: { of, name, at } (firstuse.js).
       ...(kind === 'general' && trying ? { trying } : {}),
+      // Redoes a finished task, to see whether a lesson helps (practice.js).
+      ...(kind === 'general' && practicing ? { practicing } : {}),
       // Measure the outcome after it ships (outcome.js): the agent proposes the number and how to read it. null = not asked.
       outcome: !general && !team && !builds && !reviewing && !hunting && outcome ? { status: 'asked' } : null,
       // Runs without you past that point: { level, log, seen } (autonomy.js). null = asks, as before.
@@ -2020,6 +2026,7 @@ export class AgentManager extends EventEmitter {
     });
     // Its copy of the product is made when it is created; cut short by a restart, it is not made here (firstuse.js).
     if (agent.trying) throw new Error('A restart cut it short: have it tried again');
+    if (agent.practicing) throw new Error('A restart cut it short');
     if (agent.kind === 'general') {
       fs.mkdirSync(paths.general, { recursive: true });
       return { workdir: paths.general };
@@ -2544,6 +2551,12 @@ export class AgentManager extends EventEmitter {
       writableDir ??= dir;
       prompts.push(text);
     }
+    // Redoes a finished task, to see whether a lesson helps (practice.js).
+    if (agent.practicing) {
+      const { dir, text } = this.practiceHost.instructions(agent);
+      writableDir ??= dir;
+      prompts.push(text);
+    }
     if (agent.kind === 'assistant') {
       writableDir = fs.realpathSync((fs.mkdirSync(assistantDir(), { recursive: true }), assistantDir()));
       const p = currentPrompt(this.config);
@@ -3042,7 +3055,7 @@ export class AgentManager extends EventEmitter {
     const own = agent && Object.hasOwn(ENGINES, agent.engine ?? '') ? ENGINES[agent.engine].env?.(this.config) : null;
     // Secrets the person allowed for it or its project (vault.js).
     const allowed = agent && this.vault ? this.vault.envFor(agent.id, projectOf(agent).key) : {};
-    const env = { ...process.env, ...own, ...allowed, ...this.firstUse?.env(agent), ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), { ...laneSettings(this.config), ...(agent.trying ? { port: false } : {}) }) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
+    const env = { ...process.env, ...own, ...allowed, ...this.firstUse?.env(agent), ...this.practiceHost?.env(agent), ...(agent ? { AGENTMGR_AGENT_ID: agent.id, AGENTMGR_LEAN_DIR: leanDir(agent.id), ...laneEnv(this.laneFor(agent), { ...laneSettings(this.config), ...(agent.trying ? { port: false } : {}) }) } : {}), TERM: 'xterm-256color', COLORTERM: 'truecolor', AGENTMGR_TERMINAL: '1', AGENTMGR_USAGE_FILE: usageFile(), AGENTMGR_USER_STATUSLINE: ownStatusLine() };
     for (const key of STRIP_ENV) delete env[key];
     return env;
   }
@@ -6130,6 +6143,7 @@ export class AgentManager extends EventEmitter {
     this.remindBrief(t);
     this.memos.tick(t);
     this.firstUse.tick(t);
+    this.practiceHost.tick(t);
     this.scanSignIns();
     if (this.judge.enabled) {
       const idleMs = this.judge.settings.idleSec * 1000;

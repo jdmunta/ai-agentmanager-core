@@ -4,6 +4,7 @@
 // guess, so each pull request can be marked as not a problem, or as one.
 
 import { expandButton, expandable } from './expand.js';
+import { initLearning } from './learning.js';
 import { initStandards } from './standards.js';
 
 const PERIODS = [
@@ -28,6 +29,15 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
   let mode = 'after'; // or 'standards': what every change in a repository has to meet (standards.js); or 'record': what was said against what held (record.js)
   let record = null;
   const std = initStandards({
+    api,
+    esc,
+    toast,
+    rerender: (force) => {
+      if (force) document.activeElement?.blur();
+      render();
+    },
+  });
+  const learn = initLearning({
     api,
     esc,
     toast,
@@ -169,9 +179,10 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
     const modes = `<div class="chips" role="tablist" aria-label="Quality">
         <button class="chip ${mode === 'after' ? 'active' : ''}" role="tab" aria-selected="${mode === 'after'}" data-quality-mode="after">After the merge</button>
         <button class="chip ${mode === 'standards' ? 'active' : ''}" role="tab" aria-selected="${mode === 'standards'}" data-quality-mode="standards" title="What every change in a repository has to meet: lessons from what went wrong, high-risk paths, and the checks the app runs itself">Standards${n ? ` <span class="badge">${n}</span>` : ''}</button>
+        <button class="chip ${mode === 'learning' ? 'active' : ''}" role="tab" aria-selected="${mode === 'learning'}" data-quality-mode="learning" title="What agents' work taught Agent Manager, tried in practice, and taught to the others">Learning</button>
         <button class="chip ${mode === 'record' ? 'active' : ''}" role="tab" aria-selected="${mode === 'record'}" data-quality-mode="record" title="What was said when each pull request merged, against what held up; and the level of Without you each project's record supports">Track record</button>
       </div>`;
-    if (mode === 'standards') {
+    if (mode === 'standards' || mode === 'learning') {
       body.innerHTML = `
       <div class="issues-head">
         <h2>Quality</h2>
@@ -180,7 +191,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
         ${expandButton(dialog)}
         <button class="small head-close" data-quality="close" title="Close (Esc)">Close</button>
       </div>
-      ${std.html()}`;
+      ${mode === 'learning' ? learn.html() : std.html()}`;
       return;
     }
     if (mode === 'record') {
@@ -248,9 +259,10 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
     if (m) {
       mode = m.dataset.qualityMode;
       render();
-      return mode === 'standards' ? std.load() : mode === 'record' ? loadRecord() : load();
+      return mode === 'standards' ? std.load() : mode === 'learning' ? learn.load() : mode === 'record' ? loadRecord() : load();
     }
     if (mode === 'standards' && std.click(e)) return;
+    if (mode === 'learning' && learn.click(e, { openAgent: (id) => (dialog.close(), openAgent(id)) })) return;
     const lvl = e.target.closest('[data-record-level]');
     if (lvl) {
       try {
@@ -320,6 +332,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
 
   body.addEventListener('change', (e) => {
     if (mode === 'standards' && std.change(e)) return;
+    if (mode === 'learning' && learn.change(e)) return;
     if (!e.target.matches('[data-quality-only]')) return;
     only = e.target.checked;
     e.target.blur();
@@ -328,6 +341,7 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
 
   body.addEventListener('submit', async (e) => {
     if (mode === 'standards' && std.submit(e)) return;
+    if (mode === 'learning' && learn.submit(e)) return;
     e.preventDefault();
     const f = e.target;
     try {
@@ -355,6 +369,22 @@ export function initQuality({ api, $, esc, toast, ago, openAgent }) {
     again = setTimeout(() => (load(), std.load(), mode === 'record' && loadRecord()), 800);
   }
 
+  /** Learning moved on (a practice, a lesson): look again, while it is what is shown. */
+  let learnAgain = null;
+  function learningChanged() {
+    if (!dialog.open || mode !== 'learning') return;
+    learnAgain ??= setTimeout(() => ((learnAgain = null), learn.load()), 800);
+  }
+
+  /** Open on Learning, at one practice of one repository. */
+  function openLearning(key, practiceId) {
+    mode = 'learning';
+    learn.show(key, practiceId);
+    if (!dialog.open) open();
+    else render();
+    learn.load();
+  }
+
   expandable(dialog, render);
-  return { open, changed, isOpen: () => dialog.open };
+  return { open, changed, openLearning, learningChanged, isOpen: () => dialog.open };
 }

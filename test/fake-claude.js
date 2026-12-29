@@ -119,6 +119,17 @@ if (args.includes('--input-format') && args.includes('stream-json')) {
     }
     // The AI judge: JSON verdicts (see src/judge.js).
     const json = (o) => process.stdout.write(JSON.stringify(o), () => process.exit(0));
+    if (input.startsWith('You keep the lessons that AI coding agents')) {
+      // Learning: one lesson for a session of a task that says "#lesson(...)"; else none.
+      const text = /#lesson\(([^)]+)\)/.exec(section('task') ?? '')?.[1];
+      return json({ lessons: text ? [{ text, evidence: 'npm test failed: money was logged', kind: 'mistake' }] : [] });
+    }
+    if (input.startsWith('Judge one change to a code repository')) {
+      // Practice: "#nojudge" in the diff gives no verdict; a console.log in it goes against the rule.
+      const diff = input.slice(input.indexOf('<diff>'));
+      if (diff.includes('#nojudge')) return process.stdout.write('Hm.', () => process.exit(0));
+      return json({ asked: 'yes', rule: /^\+.*console\.log/m.test(diff) ? 'broken' : 'followed', why: 'Seen in src/tax.js' });
+    }
     if (input.startsWith('Split one change to a code repository into a stack')) {
       // Stacks: the files under src/ first, then the rest, each part with its tests.
       const files = [...(section('files').matchAll(/^(\S+) \(/gm) ?? [])].map((m) => m[1]);

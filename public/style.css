@@ -3189,3 +3189,25 @@ body.held .toast { bottom: 76px; }
 .fu-field { margin: 6px 0; font-size: 13px; }
 .fu-field > .hint { display: block; }
 .fu-field pre { white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 2px 0 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+
+/* Learning (learning.js) */
+.learn-settings { padding: 2px 0 8px; }
+.learn-settings p { margin: 4px 0; }
+.learn-settings .check, .learn-form .check { display: flex; gap: 8px; align-items: baseline; margin: 4px 0; }
+.learn-settings .check input, .learn-form .check input { width: auto; flex: none; margin: 0; }
+.learn-limits { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.learn-form { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 8px 0; background: var(--panel-2); }
+.learn-form p { margin: 4px 0 6px; }
+.learn-form select { width: auto; }
+.learn-field { display: block; margin: 8px 0 0; }
+.learn-practice { margin: 6px 0; }
+.learn-practice > summary { cursor: pointer; }
+.learn-table { border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+.learn-table th, .learn-table td { padding: 3px 12px 3px 0; text-align: left; font-weight: normal; border-bottom: 1px solid var(--border); }
+.learn-table thead th { color: var(--muted); }
+.tag.learn-good { color: var(--ok, #3fb950); border-color: currentColor; }
+.tag.learn-bad { color: var(--red); border-color: currentColor; }
+.learn-problem { color: var(--red); margin: 4px 0; }
+.learn-attempts li { padding: 4px 0; }
+.learn-diff { max-height: 320px; overflow: auto; font-size: 12px; white-space: pre; }
+.learn .std-line textarea { flex: 1 1 260px; min-width: 0; box-sizing: border-box; margin: 0; resize: vertical; field-sizing: content; min-height: 2.6em; }

@@ -11,6 +11,7 @@
 //   shell     shells in an agent's folder (runs any command: grant with care)
 //   signin    one-time sign-in links to this machine's own page (full access there: grant with care)
 //   move      move agents to and from other machines (their work goes through the repo's remote)
+//   practice  redo a finished task of a shared project in a copy, and give back the diff (practice.js)
 //
 // With "create", the hub may also start an agent from a branch (base) and have an agent's work pushed
 // to the repo's remote on an agentmgr/big-* branch (push): a big task's part done on this machine.
@@ -20,7 +21,7 @@ import { createTicket } from './remote.js';
 import { Handoff } from './handoff.js';
 import * as git from './git.js';
 
-export const PERMISSIONS = ['view', 'inbox', 'control', 'create', 'terminal', 'shell', 'signin', 'move'];
+export const PERMISSIONS = ['view', 'inbox', 'control', 'create', 'terminal', 'shell', 'signin', 'move', 'practice'];
 // The hub may not start agents that skip permission prompts.
 const HUB_PERMISSION_MODES = new Set(['default', 'acceptEdits', 'plan']);
 
@@ -66,6 +67,10 @@ export const ACTIONS = {
   create: { perm: 'create', agentless: true, run: (m, _a, args, policy) => createAgent(m, args, policy) },
   push: { perm: 'create', raw: true, run: (m, a, args) => pushWork(a, args) },
   signin: { perm: 'signin', agentless: true, run: () => ({ ticket: createTicket() }) },
+  // One attempt of a practice on another computer; an attempt is named by `attempt`, and only the hub's own answer.
+  'practice-start': { perm: 'practice', agentless: true, raw: true, run: (m, _a, args, policy) => m.practiceHost.openFor(args, (...names) => allowedProject(policy.projects, ...names)) },
+  'practice-look': { perm: 'practice', agentless: true, raw: true, run: (m, _a, args) => m.practiceHost.lookFor(args.attempt) },
+  'practice-end': { perm: 'practice', agentless: true, raw: true, run: (m, _a, args) => m.practiceHost.closeFor(args.attempt) },
   // Moving an agent between machines (src/handoff.js); both machines must allow "move".
   'handoff-export': { perm: 'move', raw: true, run: (m, a) => handoffOf(m).export(a) },
   'handoff-chunk': { perm: 'move', agentless: true, raw: true, run: (m, _a, args) => handoffOf(m).chunk(args.exportId, args.i) },

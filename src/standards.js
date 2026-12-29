@@ -548,6 +548,7 @@ export class Standards {
     const l = this.lesson(key, id);
     if (!l.source) throw err(400, 'This lesson did not come from a pull request');
     if (l.source.kind === 'correction') return this.draftCorrection(key, l);
+    if (l.source.kind === 'learned') throw err(409, 'It is worded already: change it as you like');
     const agent = this.store.get(l.source.agentId) ?? this.agentsOf(key)[0];
     if (!agent) throw err(409, 'No agent of this repository is left to ask a model with: write the lesson yourself');
     let pr = null;
