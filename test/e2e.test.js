@@ -1845,7 +1845,7 @@ test('learning: a finished agent teaches, the lesson is practiced blind against 
   const sk = (await start({ lessonId: undefined, skillFrom: teacher.id })).body;
   const two = await waitFor(() => {
     const list = p.runs[sk.id]?.attempts ?? [];
-    return list.length === 2 && list.every((a) => manager.store.get(a.agentId)?.practicing.start) ? list : null;
+    return list.length === 2 && list.every((a) => manager.store.get(a.agentId)?.practicing.start && manager.store.get(a.agentId).workdir) ? list : null;
   }, 30000, () => `the skill's sessions: ${JSON.stringify(p.runs[sk.id])}`);
   assert.deepEqual(two.map((a) => [a.arm, fs.existsSync(path.join(manager.store.get(a.agentId).workdir, '.claude/skills/money-tests/SKILL.md'))]).sort(), [['with', true], ['without', false]]);
   assert.match(await system(two.find((a) => a.arm === 'with').agentId), /skills\/money-tests\/SKILL\.md/);
